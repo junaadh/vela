@@ -288,5 +288,5 @@ class WeakMap<K extends WeakKey, V> {
     return value;
   }
 }
-const { get: weakMapGet, set: weakMapSet, has: weakMapHas } = WeakMap.prototype;
+const { get: weakMapGet, set: weakMapSet, has: weakMapHas, delete: weakMapDelete } = WeakMap.prototype;
 __vela_native("defineProperty", WeakMap.prototype, Symbol.toStringTag, "WeakMap", 4);

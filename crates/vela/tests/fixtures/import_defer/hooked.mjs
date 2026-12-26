@@ -1,0 +1,10 @@
+import { t, log } from './log.mjs';
+import defer * as made from 'made:x';
+import defer * as uses from './uses.mjs';
+import defer * as awaited from './awaited.mjs';
+import defer * as d from './d.json' with { type: 'json' };
+log('main');
+t('made', () => made.v);
+t('uses', () => uses.x);
+t('awaited', () => awaited.z);
+t('json', () => d.default);

@@ -171,11 +171,14 @@ pub(crate) fn jsx_requires(body: &mut [ast::ModuleItem]) {
 
 /// The global a module's namespace object lives in, inside that module.
 pub(crate) const NAMESPACE: &str = "%namespace";
+/// The one with what a deferred namespace becomes once its module has run.
+pub(crate) const DEFERRED: &str = "%deferred";
 
 /// `const %namespace = %namespace_object(); %define_getter(%namespace, "name", () => alias);
 /// ... %seal_namespace(%namespace);`: the statements that build a namespace object whose
-/// property `name` reads the binding `alias`, for each `(name, alias)`.
-pub(crate) fn namespace_statements(exports: &[(String, String)]) -> Vec<ast::Stmt> {
+/// property `name` reads the binding `alias`, for each `(name, alias)`. `global`: where it lives,
+/// [NAMESPACE] or [DEFERRED].
+pub(crate) fn namespace_statements(global: &str, exports: &[(String, String)]) -> Vec<ast::Stmt> {
     let call = |callee: &str, args: Vec<Box<ast::Expr>>| -> Box<ast::Expr> {
         Box::new(ast::Expr::Call(ast::CallExpr {
             span: DUMMY_SP,
@@ -188,7 +191,7 @@ pub(crate) fn namespace_statements(exports: &[(String, String)]) -> Vec<ast::Stm
             type_args: None,
         }))
     };
-    let namespace = || Box::new(ast::Expr::Ident(ident(NAMESPACE)));
+    let namespace = || Box::new(ast::Expr::Ident(ident(global)));
     let mut statements = vec![ast::Stmt::Decl(ast::Decl::Var(Box::new(ast::VarDecl {
         span: DUMMY_SP,
         ctxt: SyntaxContext::empty(),
@@ -196,7 +199,7 @@ pub(crate) fn namespace_statements(exports: &[(String, String)]) -> Vec<ast::Stm
         declare: false,
         decls: vec![ast::VarDeclarator {
             span: DUMMY_SP,
-            name: ast::Pat::Ident(ident(NAMESPACE).into()),
+            name: ast::Pat::Ident(ident(global).into()),
             init: Some(call("%namespace_object", Vec::new())),
             definite: false,
         }],
@@ -215,7 +218,7 @@ pub(crate) fn namespace_statements(exports: &[(String, String)]) -> Vec<ast::Stm
     }
     statements.push(ast::Stmt::Expr(ast::ExprStmt {
         span: DUMMY_SP,
-        expr: call("%seal_namespace", vec![namespace()]),
+        expr: call(if global == DEFERRED { "%seal_deferred" } else { "%seal_namespace" }, vec![namespace()]),
     }));
     statements
 }
@@ -2183,6 +2186,10 @@ pub(crate) fn json_source(text: &str, file: &str, binding: &str) -> String {
 /// module of its own too.
 pub(crate) const TEXT: &str = "\0text";
 
+/// Ends what `import defer` asks for: the module that has the deferred namespace of what comes
+/// before (see `Compiler::deferred`).
+pub(crate) const DEFER: &str = "\0defer";
+
 /// The `type` in import attributes: what they say a module is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Attribute {
@@ -2324,6 +2331,8 @@ pub(crate) struct Dynamic {
     pub(crate) patterns: HashMap<usize, Vec<String>>,
     /// Those that are `import.source(...)`, by position.
     pub(crate) sources: std::collections::HashSet<usize>,
+    /// Those that are `import.defer(...)`, by position.
+    pub(crate) defers: std::collections::HashSet<usize>,
 }
 
 /// `require("specifier")` in a built-in source, as Node's internal modules `require`
@@ -2399,11 +2408,15 @@ pub(crate) fn dynamic_imports(body: &mut [ast::ModuleItem]) -> Dynamic {
                     // Options but `{ with: { type: "json" } }` and `"text"`, and spelled-out ones, are
                     // looked at when it runs.
                     let options = call.args.get(1).map(|options| type_option(&options.expr));
-                    let source = matches!(call.callee, ast::Callee::Import(ast::Import { phase: ast::ImportPhase::Source, .. }));
-                    if source {
-                        self.0.sources.insert(self.0.imports.len());
+                    let ast::Callee::Import(ast::Import { phase, .. }) = call.callee else { unreachable!("asked above") };
+                    match phase {
+                        ast::ImportPhase::Source => drop(self.0.sources.insert(self.0.imports.len())),
+                        ast::ImportPhase::Defer => drop(self.0.defers.insert(self.0.imports.len())),
+                        ast::ImportPhase::Evaluation => {}
                     }
-                    let specifier = call.args.first().and_then(|first| literal(&first.expr)).filter(|_| options != Some(None) && !source);
+                    // What another phase asks for is found when it runs.
+                    let phased = phase != ast::ImportPhase::Evaluation;
+                    let specifier = call.args.first().and_then(|first| literal(&first.expr)).filter(|_| options != Some(None) && !phased);
                     // Asked for the other way as well: it is found when it runs, by both.
                     let json = options == Some(Some(Attribute::Json));
                     let text = options == Some(Some(Attribute::Text));
@@ -2416,7 +2429,7 @@ pub(crate) fn dynamic_imports(body: &mut [ast::ModuleItem]) -> Dynamic {
                     }
                     if specifier.is_none()
                         && options.is_none()
-                        && !source
+                        && !phased
                         && let Some(parts) = call.args.first().and_then(|first| pattern(&first.expr))
                     {
                         self.0.patterns.insert(self.0.imports.len(), parts);

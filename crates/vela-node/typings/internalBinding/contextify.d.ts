@@ -79,7 +79,7 @@ export interface ContextifyBinding {
   setImportModuleDynamicallyCallback(callback: ImportCallback): void;
   /** What `import()` and `import.meta.resolve` ask while `module.registerHooks` has hooks. */
   setImportHooks(hooks: {
-    load(specifier: string, attributes: Record<string, string> | undefined, parent: string): unknown;
+    load(specifier: string, attributes: Record<string, string> | undefined, parent: string, deferred: boolean): unknown;
     resolve(specifier: unknown, parentURL: unknown, moduleURL: string): string;
   } | undefined): void;
   /** Modules that load from here on have no `import.meta.resolve`. */

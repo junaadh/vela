@@ -1,0 +1,170 @@
+$ namespace.mjs
+main
+tag Deferred Module
+typeof object
+symbol [
+  undefined,
+  true,
+  {
+    value: 'Deferred Module',
+    writable: false,
+    enumerable: false,
+    configurable: false
+  }
+]
+proto null
+extensible [ false, true, true ]
+setPrototypeOf threw TypeError [object Deferred Module] is not extensible
+then threw ReferenceError Cannot access 'then' before initialization
+has then true
+delete symbol true
+define symbol false
+set threw TypeError Cannot assign to property 'n' of [object Deferred Module]
+Reflect.set false
+types [ true, false ]
+string [object Deferred Module]
+before
+eval a
+n 1
+f [ 1, 2 ]
+keys [ 'K', 'default', 'f', 'n', 'then', Symbol(Symbol.toStringTag) ]
+then 5
+set threw TypeError Cannot assign to property 'n' of [object Deferred Module]
+String threw TypeError Cannot convert object to primitive value
+JSON {"default":"da","n":2,"then":5}
+types [ true, false ]
+[Module: null prototype] [Deferred Module] {
+  K: [class K],
+  default: 'da',
+  f: [Function: f],
+  n: 2,
+  then: 5
+}
+false true Module true
+2000
+$ triggers.mjs
+eval a?0
+get undefined
+eval a?1
+index undefined
+eval a?2
+in false
+eval a?3
+in own true
+eval a?4
+descriptor { value: 1, writable: true, enumerable: true, configurable: false }
+eval a?5
+hasOwn true
+eval a?6
+delete true
+eval a?7
+delete own threw TypeError Cannot delete property 'n' of [object Deferred Module]
+eval a?8
+keys [ 'K', 'default', 'f', 'n', 'then' ]
+eval a?9
+for in [ 'K', 'default', 'f', 'n', 'then' ]
+eval a?10
+spread 1
+eval a?11
+JSON {"default":"da","n":1,"then":5}
+eval a?12
+frozen false
+eval a?13
+sealed true
+eval a?14
+inherited 1
+inherited tag Deferred Module
+eval a?16
+destructured 1
+eval a?17
+call 1
+eval a?18
+optional 1
+eval a?19
+typeof number
+same true
+$ order.mjs
+awaits start
+waits start
+eval passes
+awaits end
+cycle threw TypeError Deferred module is not ready for sync execution
+waits end
+main
+eval dep
+eval uses
+uses 2
+passed true
+eval two
+eval three
+eval awaited
+awaited 2
+eval bad
+3 bad true true
+eval cjs
+cjs 1
+[Module: null prototype] [Deferred Module] {
+  a: 1,
+  b: 2,
+  default: { a: 1, b: 2 },
+  'module.exports': { a: 1, b: 2 }
+} [Module: null prototype] [Deferred Module] { default: { a: 1 } }
+eval a
+eval star
+star 1
+[Module: null prototype] [Deferred Module] {
+  K: [class K],
+  f: [Function: f],
+  inner: [Module: null prototype] { d: 1 },
+  n: 1,
+  then: 5
+}
+eval self
+self threw TypeError Deferred module is not ready for sync execution
+self 1
+fs [ 'function', 'Deferred Module' ]
+eval cycle
+cycle 1
+$ late.mjs
+eval dep
+main
+eval uses
+uses 2
+back threw TypeError Deferred module is not ready for sync execution
+eval back
+back later 9
+$ require.cjs
+eval passes
+required Deferred Module
+eval dep
+eval uses
+2
+true 2
+$ hooks.mjs
+awaits start
+awaits end
+main
+eval made
+made 3
+eval dep
+eval uses
+uses 2
+eval two
+eval three
+eval awaited
+awaited 2
+json { a: 1 }
+$ register.mjs
+awaits start
+awaits end
+main
+eval made
+made 3
+eval dep
+eval uses
+uses 2
+eval two
+eval three
+eval awaited
+awaited 2
+json { a: 1 }

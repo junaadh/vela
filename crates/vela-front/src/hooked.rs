@@ -68,8 +68,17 @@ pub struct Request {
     pub specifier: String,
     /// By key, in order.
     pub attributes: Vec<(String, String)>,
-    /// `import source`.
-    pub source: bool,
+    /// See [phase].
+    pub phase: u8,
+}
+
+/// The phase of an import, as Node numbers it: `kSourcePhase`, `kDeferPhase` and `kEvaluationPhase`.
+pub(crate) fn phase(phase: ast::ImportPhase) -> u8 {
+    match phase {
+        ast::ImportPhase::Source => 1,
+        ast::ImportPhase::Defer => 2,
+        ast::ImportPhase::Evaluation => 3,
+    }
 }
 
 /// What each module a `vm` module's code imports is called while it is compiled: one specifier
@@ -91,10 +100,10 @@ fn take_requests(body: &mut [ast::ModuleItem]) -> Vec<Request> {
     let mut requests: Vec<Request> = Vec::new();
     for item in body {
         let ast::ModuleItem::ModuleDecl(declaration) = item else { continue };
-        let (from, with, source) = match declaration {
-            ast::ModuleDecl::Import(import) => (Some(&mut import.src), &mut import.with, matches!(import.phase, ast::ImportPhase::Source)),
-            ast::ModuleDecl::ExportNamed(export) => (export.src.as_mut(), &mut export.with, false),
-            ast::ModuleDecl::ExportAll(export) => (Some(&mut export.src), &mut export.with, false),
+        let (from, with, asked) = match declaration {
+            ast::ModuleDecl::Import(import) => (Some(&mut import.src), &mut import.with, import.phase),
+            ast::ModuleDecl::ExportNamed(export) => (export.src.as_mut(), &mut export.with, ast::ImportPhase::Evaluation),
+            ast::ModuleDecl::ExportAll(export) => (Some(&mut export.src), &mut export.with, ast::ImportPhase::Evaluation),
             _ => continue,
         };
         let Some(from) = from else { continue };
@@ -110,7 +119,7 @@ fn take_requests(body: &mut [ast::ModuleItem]) -> Vec<Request> {
             Some((key, value.value.to_string_lossy().into_owned()))
         }).collect();
         attributes.sort_unstable();
-        let request = Request { specifier: from.value.to_string_lossy().into_owned(), attributes, source };
+        let request = Request { specifier: from.value.to_string_lossy().into_owned(), attributes, phase: phase(asked) };
         let at = requests.iter().position(|known| *known == request).unwrap_or(requests.len());
         from.value = request_name(&request.specifier, at).into();
         from.raw = None;
@@ -123,7 +132,8 @@ fn take_requests(body: &mut [ast::ModuleItem]) -> Vec<Request> {
 
 /// What `vm.SourceTextModule` asks of a module's code: its imports, and whether it awaits at its
 /// top level. An error is the one V8 has when it compiles it.
-pub fn vm_module(name: &str, origin: Origin, text: &str) -> Result<(Vec<Request>, bool)> {
+/// `gates`: what the program's flags turn on.
+pub fn vm_module(gates: packages::Gates, name: &str, origin: Origin, text: &str) -> Result<(Vec<Request>, bool)> {
     let mut compiler = Compiler::default();
     let named = |mut error: Box<CompileError>| {
         error.source = name.into();
@@ -132,6 +142,9 @@ pub fn vm_module(name: &str, origin: Origin, text: &str) -> Result<(Vec<Request>
     let mut source = parse(&mut compiler.sources, "vm:0", Format::Module, text.into()).map_err(named)?;
     source.name = name.into();
     source.origin = origin;
+    if !gates.has(packages::Gates::DEFER) {
+        source.refuse_defer(&modules::Dynamic::default())?;
+    }
     let awaits = source.top_level_await;
     let requests = take_requests(&mut source.body);
     compiler.declare(source, "0".into())?;
@@ -171,11 +184,13 @@ pub fn module_requests(url: &str, format: Format, text: &str) -> Result<Option<V
     let unit = compiler.declare(source, "0".into())?;
     let requests = unit.requests.into_iter().filter(|(specifier, _)| !unit.lazy.contains(specifier));
     Ok(Some(requests.map(|(specifier, _)| {
-        if let Some(written) = specifier.strip_suffix(modules::TEXT) {
+        // Deferred, it is loaded all the same.
+        let asked = specifier.strip_suffix(modules::DEFER).unwrap_or(&specifier);
+        if let Some(written) = asked.strip_suffix(modules::TEXT) {
             return (written.to_owned(), modules::Attribute::Text);
         }
-        let kind = if unit.json.contains(&specifier) { modules::Attribute::Json } else { modules::Attribute::Implicit };
-        (specifier, kind)
+        let kind = if unit.json.contains(asked) { modules::Attribute::Json } else { modules::Attribute::Implicit };
+        (asked.to_owned(), kind)
     }).collect()))
 }
 

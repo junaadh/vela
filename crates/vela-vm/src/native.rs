@@ -115,6 +115,8 @@ natives! {
     OWN_SNAPSHOT = "ownSnapshot",
     MAKE_PROXY = "makeProxy",
     REVOKE_PROXY = "revokeProxy",
+    // A proxy becomes what its target, a namespace object, is.
+    SETTLE_PROXY = "settleProxy",
     // `[target, handler]` of a proxy, or `[null, null]` once revoked; undefined otherwise.
     PROXY_RECORD = "proxyRecord",
     SUPER_GET = "superGet",
@@ -798,7 +800,7 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::PRIVATE_ADD_ACCESSOR => heap.private_add_accessor(pool, arg(0), arg(1), arg(2), arg(3)).map(|()| Val::UNDEFINED),
         // `privateHas(object, name)`: `#x in object`.
         id::PRIVATE_HAS => heap.private_has(pool, arg(0), arg(1)).map(Val::bool),
-        id::SEAL_NAMESPACE => heap.seal_namespace(pool, arg(0)),
+        id::SEAL_NAMESPACE => heap.seal_namespace(pool, arg(0), arg(1) != Val::UNDEFINED),
         id::TASK_STATE => Ok(heap.task_state(arg(0))),
         id::SAME_SHAPE => heap.same_shape(arg(0), arg(1)).map(Val::bool),
         id::COLLECT_GARBAGE => {
@@ -1152,6 +1154,10 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::MAKE_PROXY => heap.new_proxy(pool, arg(0), arg(1), None),
         id::REVOKE_PROXY => {
             heap.revoke_proxy(arg(0))?;
+            Ok(Val::UNDEFINED)
+        }
+        id::SETTLE_PROXY => {
+            heap.settle_proxy(arg(0))?;
             Ok(Val::UNDEFINED)
         }
         id::PROXY_RECORD => match heap.proxy_record(arg(0)) {

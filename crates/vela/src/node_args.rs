@@ -221,6 +221,7 @@ impl NodeFlags {
             .with(vela::Gates::VM_MODULES, self.experimental_vm_modules.is_some())
             .with(vela::Gates::BENCH, self.experimental_bench.is_some())
             .with(vela::Gates::IMPORT_TEXT, self.experimental_import_text.is_some())
+            .with(vela::Gates::DEFER, self.js_defer_import_eval.is_some())
     }
 }
 
@@ -271,6 +272,7 @@ switches! {
     tls_max_v1_3, no_tls_max_v1_3, "tls-max-v1.3", "Set the default TLS maximum to TLSv1.3.", false;
     network_family_autoselection, no_network_family_autoselection, "network-family-autoselection", "Try the addresses of both families of a host in turn.", true;
     require_module, no_require_module, "require-module", "Let require() load ES modules.", true, was "experimental-require-module";
+    js_defer_import_eval, no_js_defer_import_eval, "js-defer-import-eval", "V8's flag for import defer.", false;
     js_source_phase_imports, no_js_source_phase_imports, "js-source-phase-imports", "V8's flag for import source: always on.", true;
     harmony_import_attributes, no_harmony_import_attributes, "harmony-import-attributes", "V8's flag for import attributes: always on.", true;
     experimental_web_worker, no_experimental_web_worker, "experimental-web-worker", "Have the browsers' Worker as a global.", false;

@@ -1,0 +1,20 @@
+Deferred Module
+eval dep
+eval uses
+uses 2
+awaits start
+awaits end
+awaited
+eval two
+eval three
+eval awaited
+awaited 2
+eval bad
+bad threw Error bad
+bad threw Error bad
+eval cjs
+cjs 1
+json { a: 1 }
+true false
+ERR_MODULE_NOT_FOUND
+SyntaxError

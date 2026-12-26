@@ -250,7 +250,7 @@ class HookedLoader {
     return job;
   }
 
-  *#import(specifier: string, attributes: ImportAttributes | undefined, parent: string): Walk<unknown> {
+  *#import(specifier: string, attributes: ImportAttributes | undefined, parent: string, deferred: boolean): Walk<unknown> {
     const wanted = attributes ?? noAttributes();
     const parentURL = isAbsolute(parent) ? moduleURL(parent) : parent;
     const { url, format, importAttributes } = (yield this.own === undefined ? this.resolve(specifier, parentURL, wanted) :
@@ -259,12 +259,13 @@ class HookedLoader {
     const given = importAttributes ?? wanted;
     const name = named(url, given);
     if (moduleJob(name) === undefined) { yield* this.#link(url, format, given, graph); }
-    return moduleJob(name) ?? this.#evaluate(`import(${JSONStringify(name)})`, '<import>.mjs', graph);
+    const asked = deferred ? `${name}\0defer` : name;
+    return moduleJob(asked) ?? this.#evaluate(`import(${JSONStringify(asked)})`, '<import>.mjs', graph);
   }
 
-  /** The job of `import(specifier)` in `parent`, a file or a module's URL. */
-  import(specifier: string, attributes: ImportAttributes | undefined, parent: string): unknown {
-    const walk = this.#import(specifier, attributes, parent);
+  /** The job of `import(specifier)` in `parent`, a file or a module's URL; of `import.defer` when `deferred`. */
+  import(specifier: string, attributes: ImportAttributes | undefined, parent: string, deferred = false): unknown {
+    const walk = this.#import(specifier, attributes, parent, deferred);
     if (this.own !== undefined) { return walkAwaiting(walk); }
     try {
       return walkNow(walk);
@@ -455,7 +456,7 @@ function hooksChanged(): void {
   const loader = hookedLoader ??= new HookedLoader();
   setHooks(loader.forRequire());
   setImportHooks({
-    load: (specifier, attributes, parent) => loader.import(specifier, attributes, parent),
+    load: (specifier, attributes, parent, deferred) => loader.import(specifier, attributes, parent, deferred),
     resolve: (specifier, parentURL, moduleURL) =>
       importMetaResolve(specifier, parentURL, moduleURL, (name, parent) => loader.resolve(name, parent, noAttributes()).url),
   });

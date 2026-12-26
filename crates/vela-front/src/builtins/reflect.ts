@@ -8,10 +8,18 @@ function reflectTarget(target: unknown, method: string): object {
   return target as object;
 }
 
+// A `set` trap for `target` said no.
+function setRefused(target: object, key: PropertyKey): never {
+  if (__vela_call(weakMapHas, deferredNamespaces, target)) {
+    throw new TypeError("Cannot assign to property '" + shownText(key) + "' of " + __vela_native("objectText", target));
+  }
+  trapFalsish("set", key);
+}
+
 // Throws because a trap may not say what it did of `key` in the proxy's `target`: `get` (`op`
 // 0) gave `value`, `set` (1) of `value` or `has` (2) gave `answer`.
 function trapAnswerRefused(op: number, target: object, key: PropertyKey, value: unknown, answer: boolean): never {
-  if (op === 1 && !answer) trapFalsish("set", key);
+  if (op === 1 && !answer) setRefused(target, key);
   const fixed = ownDescriptor(target, key);
   const name = "'" + shownText(key) + "'";
   if (op === 2) {
@@ -118,7 +126,7 @@ function reflectSet(target: object, key: PropertyKey, value: unknown, receiver: 
         continue;
       }
       if (typeof trap !== "function") trapRefused(trap, handler, "set");
-      if (!__vela_call(trap, handler, inner, key, value, receiver)) return strict ? trapFalsish("set", key) : false;
+      if (!__vela_call(trap, handler, inner, key, value, receiver)) return strict ? setRefused(inner, key) : false;
       const fixed = fixedDescriptor(inner, key);
       if (fixed !== undefined) {
         if ("value" in fixed ? !fixed.writable && !sameValue(value, fixed.value) : fixed.set === undefined) {

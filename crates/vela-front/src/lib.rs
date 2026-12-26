@@ -1231,6 +1231,21 @@ impl Source {
         error
     }
 
+    /// Without its flag, `import defer` is no syntax V8 knows.
+    fn refuse_defer(&self, dynamic: &modules::Dynamic) -> Result<()> {
+        let first = self.body.iter().find_map(|item| match item {
+            ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(import)) if matches!(import.phase, ast::ImportPhase::Defer) => Some((import.span, '*', "Unexpected token '*'")),
+            _ => None,
+        });
+        let first = first.or_else(|| Some((dynamic.imports[*dynamic.defers.iter().min()?].1, 'd', "Unexpected identifier 'defer'")));
+        let Some((span, at, said)) = first else { return Ok(()) };
+        // Where the first such character is after `import`.
+        let text = &self.text[(span.lo.0 - self.file.start.0) as usize..];
+        let lo = span.lo + BytePos(text.find(at).unwrap_or_default() as u32);
+        let span = Span::new(lo, lo + BytePos(if at == '*' { 1 } else { 5 }));
+        Err(self.error_as(Some(span), format!("SyntaxError: {said}"), said.into()))
+    }
+
     /// An error the program sees with V8's message, `said`.
     fn error_as(&self, span: Option<Span>, message: impl Into<String>, said: String) -> Box<CompileError> {
         let mut error = self.error(span, message);
@@ -1398,6 +1413,8 @@ struct Unit {
     created_requires: Option<Vec<String>>,
     /// Its own code is, or will be, kept for other programs.
     apart: Option<apart::Apart>,
+    /// The module whose namespace this one has for `import defer` (see `Compiler::deferred`).
+    defers: Option<usize>,
 }
 
 /// The function that runs a module's own code, when its initializer is apart from it.
@@ -2029,6 +2046,8 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%dynamic_import_computed", "dynamicImportComputed"),
     ("%dynamic_import_asked", "dynamicImportAsked"),
     ("%dynamic_import_source", "dynamicImportSource"),
+    ("%dynamic_import_defer", "dynamicImportDefer"),
+    ("%defer_namespace", "deferNamespace"),
     ("%make_import_meta", "makeImportMeta"),
     ("%vm_import_meta", "vmImportMeta"),
     ("%vm_linked", "vmModuleLinked"),
@@ -3570,6 +3589,9 @@ impl Compiler<'_> {
         {
             return Err(source.error(Some(span), "SyntaxError: Cannot use 'import.meta' outside a module"));
         }
+        if !self.loader.gates.has(packages::Gates::DEFER) {
+            source.refuse_defer(&dynamic)?;
+        }
         if !dynamic.imports.is_empty() || dynamic.meta.is_some() {
             source.wants_prelude = true;
         }
@@ -3601,8 +3623,11 @@ impl Compiler<'_> {
             import_commonjs_runtime(&mut unit);
             unit.created_requires = Some(created.requires.into_iter().map(|(specifier, _)| specifier).collect());
         }
+        // Whether `import defer` is allowed is not in the text.
+        let defers = !dynamic.defers.is_empty() || unit.requests.iter().any(|(specifier, _)| specifier.ends_with(modules::DEFER));
         if let Some((mut key, around)) = self.keeping.take()
             && !unit.source.json
+            && !defers
         {
             if unit.commonjs.is_some() {
                 key.form = lint::repl::cache::Form::LinkedCommonJs;
@@ -3682,7 +3707,8 @@ impl Compiler<'_> {
             }
         }
         // One module asks for one file both ways: the second is looked at when it runs.
-        unit.json.extend(dynamic.json.iter().filter(|specifier| unit.dynamic_only.contains(*specifier)).cloned());
+        let json = dynamic.json.iter().filter(|specifier| unit.dynamic_only.contains(*specifier));
+        unit.json.extend(json.map(|specifier| specifier.strip_suffix(modules::DEFER).unwrap_or(specifier).to_owned()));
         self.deferrable |= !unit.dynamic_only.is_empty();
         unit.dynamic = dynamic;
         unit.base = base;
@@ -3722,127 +3748,182 @@ impl Compiler<'_> {
                 self.loading.pop();
                 continue;
             };
-            let relative = modules::is_relative(&specifier);
-            let dependency = if self.defers
-                && !(self.imports && index == 0)
-                && self.units[index].dynamic_only.contains(&specifier)
-                // Its namespace is the one the imports of `synced_builtins` have.
-                && !(self.units[index].source.text.contains(SYNCS_BUILTINS) && self.loader.is_builtin(&specifier))
-            {
-                Dependency::Missing
-            } else if let Some(specifier) = specifier.strip_suffix(wasm::SOURCE) {
-                self.source_phase(index, specifier, span)?
-            } else if specifier == commonjs::RUNTIME_SPECIFIER {
-                Dependency::Module(self.commonjs_runtime()?)
-            } else if let Some(dependency) = self.hooked_dependency(index, &specifier)? {
-                dependency
-            } else if let Some(specifier) = specifier.strip_suffix(modules::TEXT) {
-                self.text(index, specifier, span)?
-            } else if self.units[index].host.as_ref() == Some(&specifier) {
-                if self.host_needs_prelude(&specifier) {
-                    self.units[index].source.wants_prelude = true;
-                }
-                Dependency::Host(specifier.clone())
-            } else if let Some(name) = self.builtin_source(index, &specifier) {
-                let facade = self.builtin_facade(index, &specifier, &name)?;
-                // What `require` gives is the built-in itself, and an `import()` beside it has
-                // the facade ([Compiler::dynamic_callee]).
-                if facade.is_none()
-                    && let Some(facade) = self.facade_of(&name)
-                    && self.units[index].dynamic.imports.iter().any(|(asked, _)| asked.as_deref() == Some(&*specifier))
-                {
-                    self.host_source(&facade)?;
-                }
-                Dependency::Module(self.host_source(&facade.unwrap_or(name))?)
-            } else if self.loader.host_sources.contains_key(&specifier)
-                && !self.loader.withholds(&specifier)
-                && (!(specifier.starts_with("node:internal/") || specifier.starts_with("vela:node/"))
-                    || self.units[index].host.is_some()
-                    || self.units[index].source.synthetic)
-            {
-                Dependency::Module(self.host_source(&specifier)?)
-            } else if let Some(name) = specifier.strip_prefix("node:")
-                && !self.loader.has_builtin(name)
-                && !self.is_host(&specifier)
-            {
-                // Not a name Node has (`node:nope`), or one only its own modules may ask
-                // for (`node:internal/...`).
-                let unit = &self.units[index];
-                if !unit.lazy.contains(&specifier) {
-                    let message = format!("No such built-in module: {specifier} [ERR_UNKNOWN_BUILTIN_MODULE]");
-                    return Err(unit.source.error(Some(span), message));
-                }
-                Dependency::Failed {
-                    code: "ERR_UNKNOWN_BUILTIN_MODULE",
-                    // Its class makes the message of the name.
-                    message: specifier.clone(),
-                    type_error: false,
-                }
-            } else if specifier.starts_with("data:") {
-                self.data(index, &specifier, span)?
-            } else if relative {
-                let unit = &self.units[index];
-                let from = unit.path.as_ref().map(|path| path.display().to_string());
-                if let Some(from) = from.filter(|from| from.starts_with("data:") && !specifier.starts_with("file:")) {
-                    let message = format!("Failed to resolve module specifier \"{specifier}\" from \"{from}\": Invalid relative URL or base scheme is not hierarchical.");
-                    let mut error = unit.source.error(Some(span), format!("{message} [ERR_UNSUPPORTED_RESOLVE_REQUEST]"));
-                    error.thrown = Some(Thrown { code: Some("ERR_UNSUPPORTED_RESOLVE_REQUEST"), message, type_error: true, range: None, ..Default::default() });
-                    return Err(error);
-                }
-                // A `file:` URL needs no folder to start from.
-                let root = specifier.starts_with("file:").then(|| PathBuf::from("/"));
-                let Some(base) = unit.base.clone().or(root) else {
-                    return Err(unit.source.error(Some(span), "relative imports require compile_file"));
-                };
-                let mut problem = None;
-                let mut import = |guesses| modules::resolve_import(&base, &specifier, guesses).map_err(|why| problem = Some(why)).ok();
-                let found = if unit.dynamic_only.contains(&specifier) {
-                    import(modules::guesses_extensions(unit.path.as_deref()))
-                } else if unit.lazy.contains(&specifier) {
-                    packages::relative_require(&self.sources.files, &base, &specifier).map(|found| (found, String::new()))
-                } else {
-                    import(true)
-                };
-                match found {
-                    Some((modules::Found::Code(path), query)) => self.load_found(index, &specifier, span, &path, &query)?,
-                    Some((modules::Found::Types(path), _)) => Dependency::Types(path),
-                    Some((modules::Found::Builtin(name), _)) => Dependency::Host(name),
-                    // `require` of what is not there: `MODULE_NOT_FOUND` when it runs.
-                    None if unit.lazy.contains(&specifier) => Dependency::Missing,
-                    None => {
-                        let mut error = unit.source.error(Some(span), format!("cannot find module '{specifier}'"));
-                        if let Some(problem) = problem {
-                            let parent = unit.path.as_deref().unwrap_or(&base);
-                            let problem = packages::hinted(problem, &self.sources.files, &specifier, &base, parent, self.loader);
-                            error.thrown = Thrown::of(&problem, unit.path.as_deref());
-                            error.help = problem.help.or(error.help);
-                        }
-                        return Err(error);
-                    }
-                }
-            } else if self.loader.is_builtin(&specifier) || self.units[index].base.is_none() {
-                if self.host_needs_prelude(&specifier) {
-                    self.units[index].source.wants_prelude = true;
-                }
-                // A program without a file has no packages: only what the host registered.
-                if self.units[index].base.is_none()
-                    && self.loader.hosts.is_some()
-                    && !self.is_host(&specifier)
-                    && !self.loader.is_builtin(&specifier)
-                    && !self.units[index].lazy.contains(&specifier)
-                    // A built-in's binding may be one this host leaves out.
-                    && !(self.units[index].host.is_some() && specifier.starts_with("vela:"))
-                {
-                    let unit = &self.units[index];
-                    return Err(unit.source.error(Some(span), format!("cannot find module '{specifier}'")));
-                }
-                Dependency::Host(specifier.clone())
-            } else {
-                self.package(index, &specifier, span)?
-            };
+            let defers = self.defers && !(self.imports && index == 0);
+            let dependency = self.dependency(index, &specifier, span, defers)?;
             self.units[index].resolved.insert(specifier, dependency);
         }
         Ok(())
+    }
+
+    /// What `specifier` in unit `index` is, loaded. `defers`: see `Compiler::defers`.
+    fn dependency(&mut self, index: usize, specifier: &str, span: Span, defers: bool) -> Result<Dependency> {
+        if let Some(asked) = specifier.strip_suffix(modules::DEFER) {
+            return Ok(match self.dependency(index, asked, span, defers)? {
+                Dependency::Module(module) => Dependency::Module(self.deferred(module)),
+                other => other,
+            });
+        }
+        let specifier = specifier.to_owned();
+        let relative = modules::is_relative(&specifier);
+        Ok(if defers
+            && self.units[index].dynamic_only.contains(&specifier)
+            // Its namespace is the one the imports of `synced_builtins` have.
+            && !(self.units[index].source.text.contains(SYNCS_BUILTINS) && self.loader.is_builtin(&specifier))
+        {
+            Dependency::Missing
+        } else if let Some(specifier) = specifier.strip_suffix(wasm::SOURCE) {
+            self.source_phase(index, specifier, span)?
+        } else if specifier == commonjs::RUNTIME_SPECIFIER {
+            Dependency::Module(self.commonjs_runtime()?)
+        } else if let Some(dependency) = self.hooked_dependency(index, &specifier)? {
+            dependency
+        } else if let Some(specifier) = specifier.strip_suffix(modules::TEXT) {
+            self.text(index, specifier, span)?
+        } else if self.units[index].host.as_ref() == Some(&specifier) {
+            if self.host_needs_prelude(&specifier) {
+                self.units[index].source.wants_prelude = true;
+            }
+            Dependency::Host(specifier.clone())
+        } else if let Some(name) = self.builtin_source(index, &specifier) {
+            let facade = self.builtin_facade(index, &specifier, &name)?;
+            // What `require` gives is the built-in itself, and an `import()` beside it has
+            // the facade ([Compiler::dynamic_callee]).
+            if facade.is_none()
+                && let Some(facade) = self.facade_of(&name)
+                && self.units[index].dynamic.imports.iter().any(|(asked, _)| asked.as_deref() == Some(&*specifier))
+            {
+                self.host_source(&facade)?;
+            }
+            Dependency::Module(self.host_source(&facade.unwrap_or(name))?)
+        } else if self.loader.host_sources.contains_key(&specifier)
+            && !self.loader.withholds(&specifier)
+            && (!(specifier.starts_with("node:internal/") || specifier.starts_with("vela:node/"))
+                || self.units[index].host.is_some()
+                || self.units[index].source.synthetic)
+        {
+            Dependency::Module(self.host_source(&specifier)?)
+        } else if let Some(name) = specifier.strip_prefix("node:")
+            && !self.loader.has_builtin(name)
+            && !self.is_host(&specifier)
+        {
+            // Not a name Node has (`node:nope`), or one only its own modules may ask
+            // for (`node:internal/...`).
+            let unit = &self.units[index];
+            if !unit.lazy.contains(&specifier) {
+                let message = format!("No such built-in module: {specifier} [ERR_UNKNOWN_BUILTIN_MODULE]");
+                return Err(unit.source.error(Some(span), message));
+            }
+            Dependency::Failed {
+                code: "ERR_UNKNOWN_BUILTIN_MODULE",
+                // Its class makes the message of the name.
+                message: specifier.clone(),
+                type_error: false,
+            }
+        } else if specifier.starts_with("data:") {
+            self.data(index, &specifier, span)?
+        } else if relative {
+            let unit = &self.units[index];
+            let from = unit.path.as_ref().map(|path| path.display().to_string());
+            if let Some(from) = from.filter(|from| from.starts_with("data:") && !specifier.starts_with("file:")) {
+                let message = format!("Failed to resolve module specifier \"{specifier}\" from \"{from}\": Invalid relative URL or base scheme is not hierarchical.");
+                let mut error = unit.source.error(Some(span), format!("{message} [ERR_UNSUPPORTED_RESOLVE_REQUEST]"));
+                error.thrown = Some(Thrown { code: Some("ERR_UNSUPPORTED_RESOLVE_REQUEST"), message, type_error: true, range: None, ..Default::default() });
+                return Err(error);
+            }
+            // A `file:` URL needs no folder to start from.
+            let root = specifier.starts_with("file:").then(|| PathBuf::from("/"));
+            let Some(base) = unit.base.clone().or(root) else {
+                return Err(unit.source.error(Some(span), "relative imports require compile_file"));
+            };
+            let mut problem = None;
+            let mut import = |guesses| modules::resolve_import(&base, &specifier, guesses).map_err(|why| problem = Some(why)).ok();
+            let found = if unit.dynamic_only.contains(&specifier) {
+                import(modules::guesses_extensions(unit.path.as_deref()))
+            } else if unit.lazy.contains(&specifier) {
+                packages::relative_require(&self.sources.files, &base, &specifier).map(|found| (found, String::new()))
+            } else {
+                import(true)
+            };
+            match found {
+                Some((modules::Found::Code(path), query)) => self.load_found(index, &specifier, span, &path, &query)?,
+                Some((modules::Found::Types(path), _)) => Dependency::Types(path),
+                Some((modules::Found::Builtin(name), _)) => Dependency::Host(name),
+                // `require` of what is not there: `MODULE_NOT_FOUND` when it runs.
+                None if unit.lazy.contains(&specifier) => Dependency::Missing,
+                None => {
+                    let mut error = unit.source.error(Some(span), format!("cannot find module '{specifier}'"));
+                    if let Some(problem) = problem {
+                        let parent = unit.path.as_deref().unwrap_or(&base);
+                        let problem = packages::hinted(problem, &self.sources.files, &specifier, &base, parent, self.loader);
+                        error.thrown = Thrown::of(&problem, unit.path.as_deref());
+                        error.help = problem.help.or(error.help);
+                    }
+                    return Err(error);
+                }
+            }
+        } else if self.loader.is_builtin(&specifier) || self.units[index].base.is_none() {
+            if self.host_needs_prelude(&specifier) {
+                self.units[index].source.wants_prelude = true;
+            }
+            // A program without a file has no packages: only what the host registered.
+            if self.units[index].base.is_none()
+                && self.loader.hosts.is_some()
+                && !self.is_host(&specifier)
+                && !self.loader.is_builtin(&specifier)
+                && !self.units[index].lazy.contains(&specifier)
+                // A built-in's binding may be one this host leaves out.
+                && !(self.units[index].host.is_some() && specifier.starts_with("vela:"))
+            {
+                let unit = &self.units[index];
+                return Err(unit.source.error(Some(span), format!("cannot find module '{specifier}'")));
+            }
+            Dependency::Host(specifier.clone())
+        } else {
+            self.package(index, &specifier, span)?
+        })
+    }
+
+    /// The module that has the deferred namespace of module `target`, one for all who ask. It has
+    /// no code. Before it runs what of `target`'s graph awaits, and nothing else of it.
+    fn deferred(&mut self, target: usize) -> usize {
+        let unit = &self.units[target];
+        let path = unit.path.clone().unwrap_or_else(|| unit.host.as_ref().unwrap_or(&unit.source.name).into());
+        let key = (path, format!("{}{}", unit.query, modules::DEFER));
+        if let Some(index) = self.by_path.get(&key).copied().or_else(|| self.link_loaded(&key)) {
+            return index;
+        }
+        let source = Source { name: self.units[target].source.name.clone(), wants_prelude: true, synthetic: true, ..Source::default() };
+        let id = format!("{}{}", self.id_prefix, self.next_module);
+        self.next_module += 1;
+        let index = self.units.len();
+        let (path, query) = (Some(key.0.clone()), key.1.clone());
+        self.units.push(Unit { id, source, path, query, defers: Some(target), ..Unit::default() });
+        self.by_path.insert(key, index);
+        index
+    }
+
+    /// What runs before module `from` is deferred: those that await at their top level of what it
+    /// imports, itself too (GatherAsynchronousTransitiveDependencies). A built-in is not deferred:
+    /// Node has run it by then.
+    fn awaiting_under(&self, from: usize) -> Vec<usize> {
+        fn gather(units: &[Unit], index: usize, seen: &mut HashSet<usize>, found: &mut Vec<usize>) {
+            let unit = &units[index];
+            if !seen.insert(index) || unit.host.is_some() || unit.commonjs.is_some() {
+                return;
+            }
+            if unit.source.top_level_await {
+                return found.push(index);
+            }
+            for dependency in unit.defers.into_iter().chain(unit.dependencies()) {
+                gather(units, dependency, seen, found);
+            }
+        }
+        if self.units[from].host.is_some() {
+            return vec![from];
+        }
+        let mut found = Vec::new();
+        gather(&self.units, from, &mut HashSet::new(), &mut found);
+        found
     }
 
     /// The host's source for Node built-in `specifier` (`fs` and `node:fs` are one
@@ -4361,7 +4442,11 @@ impl Compiler<'_> {
                         source.error(Some(import.src.span), "module name must be valid UTF-8")
                     })?;
                     let phased = matches!(import.phase, ast::ImportPhase::Source).then(|| format!("{specifier}{}", wasm::SOURCE));
-                    let specifier = &*asked(&mut unit, phased.as_deref().unwrap_or(specifier), import.with.as_deref())?;
+                    let mut specifier = asked(&mut unit, phased.as_deref().unwrap_or(specifier), import.with.as_deref())?;
+                    if matches!(import.phase, ast::ImportPhase::Defer) {
+                        specifier.push_str(modules::DEFER);
+                    }
+                    let specifier = &*specifier;
                     request(&mut unit, specifier, import.span);
                     for specifier_item in &import.specifiers {
                         let (local, kind, span) = match specifier_item {
@@ -5039,14 +5124,24 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         for (at, (specifier, _)) in imports.iter().enumerate() {
             if let Some(id) = asks {
                 let referrer = modules::quote(&self.units[index].source.name);
-                // Node's `kSourcePhase` and `kEvaluationPhase`.
-                let phase = if self.units[index].dynamic.sources.contains(&at) { 1 } else { 2 };
+                let dynamic = &self.units[index].dynamic;
+                let phase = if dynamic.sources.contains(&at) {
+                    ast::ImportPhase::Source
+                } else if dynamic.defers.contains(&at) {
+                    ast::ImportPhase::Defer
+                } else {
+                    ast::ImportPhase::Evaluation
+                };
+                let phase = hooked::phase(phase);
                 callees.push(format!("(specifier, options) => $$vela_dynamic_import_asked(specifier, options, {id}, {referrer}, {phase})"));
                 continue;
             }
             let text = match specifier {
                 _ if self.units[index].dynamic.sources.contains(&at) => {
                     format!("(specifier, options) => $$vela_dynamic_import_source(specifier, options, {})", modules::quote(&parent_name))
+                }
+                _ if self.units[index].dynamic.defers.contains(&at) => {
+                    format!("(specifier, options) => $$vela_dynamic_import_defer(specifier, options, {})", modules::quote(&parent_name))
                 }
                 Some(specifier) => self.dynamic_callee(index, &at.to_string(), specifier, &parent_name),
                 None => match self.units[index].dynamic_candidates.get(&at).cloned() {
@@ -5148,6 +5243,20 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         if graph.nodes.is_empty() {
             return;
         }
+        let graph = self.graph_text(index, &graph);
+        let text = format!("$$vela_import_graph = () => {graph};");
+        let slot = self.next_global;
+        self.next_global += 1;
+        self.var_slots.push(slot);
+        let unit = &mut self.units[index];
+        unit.globals.insert("%import_graph".into(), Global { slot, mutable: true });
+        for (at, statement) in modules::synthesize(&text).into_iter().enumerate() {
+            unit.source.body.insert(at, ast::ModuleItem::Stmt(statement));
+        }
+    }
+
+    /// `graph` as an expression in module `index`, the prelude's `ModuleGraph`.
+    fn graph_text(&mut self, index: usize, graph: &ImportGraph) -> String {
         let modules: Vec<usize> = graph.nodes.iter().filter_map(|(node, _)| if let ImportNode::Module(module) = node { Some(*module) } else { None }).collect();
         let waiting = self.waiting(&modules);
         let (mut urls, mut inits, mut awaits, mut lists) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -5173,21 +5282,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 }
             }
         }
-        let text = format!(
-            "$$vela_import_graph = () => [[{}], [{}], [{}], [{}]];",
-            urls.join(", "),
-            inits.join(", "),
-            awaits.join(", "),
-            lists.join(", ")
-        );
-        let slot = self.next_global;
-        self.next_global += 1;
-        self.var_slots.push(slot);
-        let unit = &mut self.units[index];
-        unit.globals.insert("%import_graph".into(), Global { slot, mutable: true });
-        for (at, statement) in modules::synthesize(&text).into_iter().enumerate() {
-            unit.source.body.insert(at, ast::ModuleItem::Stmt(statement));
-        }
+        format!("[[{}], [{}], [{}], [{}]]", urls.join(", "), inits.join(", "), awaits.join(", "), lists.join(", "))
     }
 
     /// An `import()` in module `index` of the module with this URL, whose job `job` makes:
@@ -5207,9 +5302,17 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             if self.units[root].source.commonjs {
                 continue;
             }
-            let (order, hosts) = self.import_order(root);
-            for index in order {
+            let (mut order, mut hosts) = self.import_order(root);
+            // What is deferred is linked with the rest.
+            let mut at = 0;
+            while let Some(&index) = order.get(at) {
+                if let Some(target) = self.units[index].defers.filter(|&target| !self.units[target].linked) {
+                    let (more, others) = self.import_order(target);
+                    order.extend(more);
+                    hosts.extend(others);
+                }
                 self.units[index].linked = true;
+                at += 1;
                 if let Some(host) = &self.units[index].host {
                     let url = builtin_url(host);
                     self.linked_hosts.insert(url);
@@ -5480,6 +5583,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         self.entry = Some(entry);
         self.entry_commonjs |= self.units[entry].source.commonjs;
         self.synced_builtins()?;
+        self.link_deferred(entry);
         self.link_reexports();
         if self.loaded.is_none() {
             self.mark_linked(entry);
@@ -5574,7 +5678,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             }
             for index in wanted {
                 built.insert(index);
-                if self.vm_module(index).is_some() {
+                if self.vm_module(index).is_some() || self.units[index].defers.is_some() {
                     let init = self.namespace_builder(index)?;
                     self.namespace_inits.push(init);
                 } else {
@@ -5950,7 +6054,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         let global = self.units[index].namespace.expect("asked for");
         let unit = &mut self.units[index];
         unit.globals.insert(modules::NAMESPACE.into(), global);
-        let statements = modules::namespace_statements(&readable);
+        let statements = modules::namespace_statements(modules::NAMESPACE, &readable);
         for (at, statement) in statements.into_iter().enumerate() {
             unit.source.body.insert(at, ast::ModuleItem::Stmt(statement));
         }
@@ -5966,10 +6070,30 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         Ok(())
     }
 
+    /// Makes each deferred namespace's module ask for what has to run before it.
+    fn link_deferred(&mut self, entry: usize) {
+        let mut any = false;
+        for index in 0..self.units.len() {
+            let Some(target) = self.units[index].defers else { continue };
+            any = true;
+            for module in self.awaiting_under(target) {
+                let name = format!("{}", self.units[module].id);
+                self.units[index].requests.push((name.clone(), DUMMY_SP));
+                self.units[index].resolved.insert(name, Dependency::Module(module));
+            }
+        }
+        // A module that defers another one that imports it is to be known to run.
+        if any && !self.imports && self.units[entry].commonjs.is_none() && !self.graph_awaits(entry) {
+            self.required_modules.insert(entry);
+        }
+    }
+
     /// A function, apart from module `index`, that builds its namespace object as
     /// [Compiler::build_namespace] does: for the [Library], whose programs seldom ask for
-    /// one. Its name.
+    /// one, and for a deferred namespace, which is there before any module runs. Its name.
     fn namespace_builder(&mut self, index: usize) -> Result<String> {
+        let (own, deferred) = (index, self.units[index].defers);
+        let index = deferred.unwrap_or(index);
         let mut names = self.export_names(index);
         names.sort();
         names.dedup();
@@ -5978,7 +6102,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             names.retain(|name| name != MODULE_EXPORTS);
         }
         let builder = Unit {
-            id: format!("{}n", module.id),
+            id: format!("{}n", self.units[own].id),
             source: Source {
                 name: module.source.name.clone(),
                 wants_prelude: true,
@@ -5987,7 +6111,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             host: module.host.clone(),
             ..Unit::default()
         };
-        let global = module.namespace.expect("asked for");
+        let global = self.units[own].namespace.expect("asked for");
         let at = self.units.len();
         self.units.push(builder);
         let mut readable = Vec::new();
@@ -6000,8 +6124,16 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             self.bind(at, alias.clone(), target);
             readable.push((name, alias));
         }
-        let mut statements = modules::namespace_statements(&readable);
-        if let Some(id) = self.vm_module(index) {
+        let made = if deferred.is_some() { modules::DEFERRED } else { modules::NAMESPACE };
+        let mut statements = modules::namespace_statements(made, &readable);
+        if deferred.is_some() {
+            let mut graph = ImportGraph::default();
+            let root = graph.add(&self.units, index);
+            let graph = self.graph_text(at, &graph);
+            statements.extend(modules::synthesize(&format!("const $$vela_namespace = $$vela_defer_namespace($$vela_deferred, () => {graph}, {root});")));
+            self.units[at].globals.insert(modules::DEFERRED.into(), Global { slot: self.next_global, mutable: false });
+            self.next_global += 1;
+        } else if let Some(id) = self.vm_module(index) {
             self.bind(at, "%vm_init".into(), Binds::Function(format!("{}:@init", self.units[index].id)));
             statements.extend(modules::synthesize(&format!("$$vela_vm_linked({id}, $$vela_namespace, $$vela_vm_init);")));
         }
@@ -13303,11 +13435,12 @@ impl<'a> Builder<'a> {
                 };
                 Ok(self.value(op, Type::Value))
             }
-            "%seal_namespace" => {
+            "%seal_namespace" | "%seal_deferred" => {
                 let object = self.expr(&args[0].expr)?.reg;
+                let deferred = self.emit(if name.sym == *"%seal_deferred" { Op::ConstNumber(1.0) } else { Op::Undefined });
                 let op = Op::Native {
                     name: "sealNamespace".into(),
-                    args: vec![object],
+                    args: vec![object, deferred],
                 };
                 Ok(self.value(op, Type::Value))
             }

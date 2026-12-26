@@ -36,9 +36,15 @@ function hideOwnFunctions(owner: object): void {
 
 // The VM exposes the pair only to the prelude. Keep trap calls here so their
 // getters, results and exceptions follow the usual JavaScript call path.
-function proxyPair(value: unknown, operation: string): [object, Properties] | undefined {
-  const pair = __vela_native("proxyRecord", value);
+// `key`: what the operation asks of the object, "" for all it has.
+function proxyPair(value: unknown, operation: string, key?: PropertyKey): [object, Properties] | undefined {
+  let pair = __vela_native("proxyRecord", value);
   if (pair === undefined) return undefined;
+  if (pair[1] === deferredHandler && key !== undefined && asksModule(key)) {
+    evaluateDeferred(pair[0] as object);
+    pair = __vela_native("proxyRecord", value);
+    if (pair === undefined) return undefined;
+  }
   if (pair[1] === null) throw new TypeError("Cannot perform '" + operation + "' on a proxy that has been revoked");
   return pair as [object, Properties];
 }
@@ -183,7 +189,7 @@ function checkDescriptor(old: PropertyDescriptor | undefined, desc: PropertyDesc
 }
 
 function ownDescriptor(value: unknown, key: PropertyKey): PropertyDescriptor | undefined {
-  const pair = proxyPair(value, "getOwnPropertyDescriptor");
+  const pair = proxyPair(value, "getOwnPropertyDescriptor", key);
   if (pair === undefined) return ordinaryDescriptor(value, key);
   const [target, handler] = pair;
   const trap = handler.getOwnPropertyDescriptor;
@@ -226,7 +232,7 @@ function ownFlags(value: unknown, key: PropertyKey): number {
 
 // [[DefineOwnProperty]]: whether it was allowed, or with `strict` the error that says why not.
 function defineOwn(value: object, key: PropertyKey, desc: PropertyDescriptor, strict = false): boolean {
-  const pair = proxyPair(value, "defineProperty");
+  const pair = proxyPair(value, "defineProperty", key);
   if (pair === undefined) {
     if (strict) {
       ordinaryDefine(value, key, desc);
@@ -444,7 +450,7 @@ function objectPrototype(value: unknown): object | null {
 
 // [[Delete]]: whether the property is gone, or with `strict` the error that says why not.
 function deleteKey(value: unknown, key: PropertyKey, strict = false): boolean {
-  const pair = proxyPair(value, "deleteProperty");
+  const pair = proxyPair(value, "deleteProperty", key);
   if (pair === undefined) {
     if (__vela_native("deleteProperty", value, key)) return true;
     if (!strict) return false;
@@ -488,7 +494,7 @@ const deleteSuper = (): never => {
 };
 
 function allOwnKeys(value: unknown): (string | symbol)[] {
-  const pair = proxyPair(value, "ownKeys");
+  const pair = proxyPair(value, "ownKeys", "");
   if (pair === undefined) {
     const out: (string | symbol)[] = __vela_native("ownNames", value);
     for (const key of __vela_native("ownSymbols", value)) out.push(key);

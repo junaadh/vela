@@ -6,7 +6,7 @@ const externalValues = new WeakMap<object, bigint>();
 const interceptedObjects = new WeakSet<object>();
 const proxyParts = (value: unknown): [object | null, object | null] | undefined => {
   const pair = __vela_native("proxyRecord", value);
-  return pair === undefined || __vela_call(weakSetHas, interceptedObjects, value as object) ? undefined : pair;
+  return pair === undefined || pair[1] === deferredHandler || __vela_call(weakSetHas, interceptedObjects, value as object) ? undefined : pair;
 };
 let nextExternal = 1n;
 
@@ -255,13 +255,21 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
         __vela_native("privateHas", value, errorData),
       // Private mark placed on plain and mapped arguments objects.
       isArgumentsObject: (value: unknown): boolean => hasSlot(value, argumentsTag),
-      // A module namespace: null prototype, not extensible, tagged "Module".
-      isModuleNamespaceObject: (value: unknown): boolean =>
-        value !== null &&
-        typeof value === "object" &&
-        __vela_native("prototypeOf", value) === null &&
-        !extensible(value) &&
-        (value as Properties)[Symbol.toStringTag] === "Module",
+      // A module namespace: null prototype, not extensible, tagged "Module" or "Deferred Module".
+      isModuleNamespaceObject: (value: unknown): boolean => {
+        if (value === null || typeof value !== "object") {
+          return false;
+        }
+        const pair = __vela_native("proxyRecord", value);
+        if (pair !== undefined) {
+          return pair[1] === deferredHandler;
+        }
+        if (__vela_native("prototypeOf", value) !== null || extensible(value)) {
+          return false;
+        }
+        const tag = (value as Properties)[Symbol.toStringTag];
+        return tag === "Module" || tag === "Deferred Module";
+      },
     },
     errors: {
       setPrepareStackTraceCallback,

@@ -1,6 +1,14 @@
 # Passing tests from Node 26.12.1's suite (written by node_suite.rs in report mode)
+test/es-module/test-cjs-defer-static-import-eval.mjs
 test/es-module/test-cjs-esm-warn.js
 test/es-module/test-cjs-prototype-pollution.js
+test/es-module/test-defer-import-builtin-module.mjs
+test/es-module/test-defer-import-eval-with-tla.mjs
+test/es-module/test-defer-import-eval.mjs
+test/es-module/test-defer-import-json-module.mjs
+test/es-module/test-defer-import-text-module.mjs
+test/es-module/test-defer-import-with-module-tree.mjs
+test/es-module/test-defer-import-with-regular-import.mjs
 test/es-module/test-disable-require-module-with-detection.js
 test/es-module/test-dynamic-import-script-lifetime.js
 test/es-module/test-esm-assert-strict.mjs

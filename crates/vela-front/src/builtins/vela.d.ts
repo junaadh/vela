@@ -117,6 +117,7 @@ declare function __vela_native(name: "ownSnapshot", target: object): unknown[];
 declare function __vela_native(name: "makeProxy", target: unknown, handler: unknown): object;
 declare function __vela_native(name: "proxyRecord", value: unknown): [object | null, object | null] | undefined;
 declare function __vela_native(name: "revokeProxy", proxy: unknown): void;
+declare function __vela_native(name: "settleProxy", proxy: object): void;
 declare function __vela_native<T>(name: "restrict", value: T, level: number): T;
 declare function __vela_native(name: "argumentsObject", made: object, values: unknown[]): object;
 declare function __vela_native(name: "restricted", value: unknown, level: number): boolean;

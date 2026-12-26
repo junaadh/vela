@@ -1,0 +1,34 @@
+// What a deferred namespace is, before and after its module has run.
+import { types } from 'node:util';
+import { t, log } from './log.mjs';
+import defer * as a from './a.mjs';
+log('main');
+t('tag', () => a[Symbol.toStringTag]);
+t('typeof', () => typeof a);
+t('symbol', () => [a[Symbol.iterator], Symbol.toStringTag in a, Object.getOwnPropertyDescriptor(a, Symbol.toStringTag)]);
+t('proto', () => Object.getPrototypeOf(a));
+t('extensible', () => [Object.isExtensible(a), Object.preventExtensions(a) === a, Object.setPrototypeOf(a, null) === a]);
+t('setPrototypeOf', () => Object.setPrototypeOf(a, {}));
+t('then', () => a.then);
+t('has then', () => 'then' in a);
+t('delete symbol', () => Reflect.deleteProperty(a, Symbol.iterator));
+t('define symbol', () => Reflect.defineProperty(a, Symbol.iterator, { value: 1 }));
+t('set', () => { a.n = 2; });
+t('Reflect.set', () => Reflect.set(a, 'n', 2));
+t('types', () => [types.isModuleNamespaceObject(a), types.isProxy(a)]);
+t('string', () => Object.prototype.toString.call(a));
+log('before');
+t('n', () => a.n);
+t('f', () => [a.f(), a.n]);
+t('keys', () => Reflect.ownKeys(a));
+t('then', () => a.then);
+t('set', () => { a.n = 2; });
+t('String', () => String(a));
+t('JSON', () => JSON.stringify(a));
+t('types', () => [types.isModuleNamespaceObject(a), types.isProxy(a)]);
+log(a);
+const other = await import('./a.mjs');
+log(other === a, other.n === a.n, other[Symbol.toStringTag], new a.K() instanceof other.K);
+let sum = 0;
+for (let i = 0; i < 1000; i++) { sum += a.n; }
+log(sum);

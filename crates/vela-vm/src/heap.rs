@@ -287,6 +287,9 @@ pub(crate) struct ProxyRec {
     pub revoked: bool,
 }
 
+/// The `Symbol.toStringTag` of a module namespace object, and of a deferred one.
+const NAMESPACE_TAGS: [&str; 2] = ["Module", "Deferred Module"];
+
 /// Not a generator object.
 pub(crate) const NO_TASK: u32 = u32::MAX;
 
@@ -2837,6 +2840,29 @@ impl Heap {
         }
     }
 
+    /// Proxy `value` becomes what its target, an object that no longer changes, is: with the
+    /// same properties, and no proxy. One that is something else besides stays as it is.
+    pub(crate) fn settle_proxy(&mut self, value: Val) -> Result<(), RunError> {
+        let (V::Object(index), Some(proxy), Some((target, _))) = (value.unpack(), self.proxy_id(value), self.proxy_record(value)) else {
+            return Ok(());
+        };
+        let V::Object(target) = target.unpack() else { return Ok(()) };
+        let (rec, from) = (self.object(index)?, self.object(target)?);
+        if !rec.is_only_proxy() || !from.is_only_object() {
+            return Ok(());
+        }
+        let (start, capacity) = self.slots.alloc(from.capacity as usize)?;
+        let own = from.start as usize..(from.start + from.capacity) as usize;
+        self.slots.data.copy_within(own, start as usize);
+        self.slots.release(rec.start, rec.capacity);
+        let mut settled = ObjectRec::new(rec.shape, start, capacity, NO_MADE_FUNC);
+        settled.watched = rec.watched;
+        self.objects.items[index as usize] = settled;
+        self.restructure(index, from.shape);
+        self.free_proxies.push(proxy);
+        Ok(())
+    }
+
     /// Marks a Proxy as revoked.
     pub(crate) fn revoke_proxy(&mut self, proxy: Val) -> Result<(), RunError> {
         if let Some(id) = self.proxy_id(proxy) {
@@ -2862,13 +2888,13 @@ impl Heap {
         self.alloc_str(&name)
     }
 
-    /// Finishes a module namespace object: `Symbol.toStringTag` is `"Module"`, and it
-    /// is not extensible.
-    pub(crate) fn seal_namespace(&mut self, pool: Pool<'_>, target: Val) -> Result<Val, RunError> {
+    /// Finishes a module namespace object: `Symbol.toStringTag` is `"Module"`, or
+    /// `"Deferred Module"` of one that is `deferred`, and it is not extensible.
+    pub(crate) fn seal_namespace(&mut self, pool: Pool<'_>, target: Val, deferred: bool) -> Result<Val, RunError> {
         let tag = self.intrinsics[TO_STRING_TAG];
         if matches!(tag.unpack(), V::Symbol(_)) {
             let atom = self.key(pool, tag)?;
-            let module: Vec<u16> = "Module".encode_utf16().collect();
+            let module: Vec<u16> = NAMESPACE_TAGS[usize::from(deferred)].encode_utf16().collect();
             let value = self.alloc_str(&module)?;
             self.define(pool, target, atom, value, 0)?;
         }
@@ -2876,14 +2902,18 @@ impl Heap {
         Ok(target)
     }
 
-    /// Whether `value` is one: no prototype, not extensible, and its own tag is `"Module"`.
-    pub(crate) fn is_namespace(&self, pool: Pool<'_>, value: Val) -> bool {
-        let V::Object(index) = value.unpack() else { return false };
-        let Ok(object) = self.object(index) else { return false };
-        let tag = self.intrinsic_symbol_atom(TO_STRING_TAG).and_then(|atom| self.own_slot_val(value, atom));
-        self.shapes.proto(object.shape) == NO_PROTO
-            && !self.shapes.extensible(object.shape)
-            && matches!(tag.map(Val::unpack), Some(V::Str(tag)) if units(pool, self, tag).lossy() == "Module")
+    /// The tag of `value` if it is one: no prototype, not extensible, and its own tag is one of
+    /// [NAMESPACE_TAGS].
+    pub(crate) fn namespace_tag(&self, pool: Pool<'_>, value: Val) -> Option<&'static str> {
+        let V::Object(index) = value.unpack() else { return None };
+        let object = self.object(index).ok()?;
+        if self.shapes.proto(object.shape) != NO_PROTO || self.shapes.extensible(object.shape) {
+            return None;
+        }
+        let tag = self.intrinsic_symbol_atom(TO_STRING_TAG).and_then(|atom| self.own_slot_val(value, atom))?;
+        let V::Str(tag) = tag.unpack() else { return None };
+        let tag = units(pool, self, tag).lossy();
+        NAMESPACE_TAGS.into_iter().find(|&known| known == tag)
     }
 
     /// A new symbol with `description` (a string or `undefined`).

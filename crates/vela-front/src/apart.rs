@@ -54,6 +54,7 @@ pub(crate) struct Declared {
     resolves: Vec<String>,
     patterns: Vec<(usize, Vec<String>)>,
     sources: Vec<usize>,
+    defers: Vec<usize>,
     /// Of a CommonJS module, its `require`s, exports and re-exports.
     commonjs: Option<(Vec<String>, Vec<String>, Vec<String>)>,
 }
@@ -105,8 +106,11 @@ impl Declared {
         exports.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
         let mut patterns: Vec<_> = dynamic.patterns.iter().map(|(&at, parts)| (at, parts.clone())).collect();
         patterns.sort_unstable();
-        let mut sources: Vec<_> = dynamic.sources.iter().copied().collect();
-        sources.sort_unstable();
+        let places = |places: &std::collections::HashSet<usize>| {
+            let mut places: Vec<_> = places.iter().copied().collect();
+            places.sort_unstable();
+            places
+        };
         Self {
             typescript: unit.source.typescript,
             wants_prelude: unit.source.wants_prelude,
@@ -128,7 +132,8 @@ impl Declared {
             meta: dynamic.meta.is_some(),
             resolves: dynamic.resolves.clone(),
             patterns,
-            sources,
+            sources: places(&dynamic.sources),
+            defers: places(&dynamic.defers),
             commonjs: unit.commonjs.as_ref().map(|info| (names(&info.requires), info.names.clone(), info.reexports.clone())),
         }
     }
@@ -201,6 +206,7 @@ impl Declared {
             resolves: self.resolves.clone(),
             patterns: self.patterns.iter().cloned().collect(),
             sources: self.sources.iter().copied().collect(),
+            defers: self.defers.iter().copied().collect(),
         };
         (unit, dynamic)
     }

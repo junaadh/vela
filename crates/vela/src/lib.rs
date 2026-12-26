@@ -676,7 +676,7 @@ impl Rt {
         *self.runtime_loader.borrow_mut() = loader;
         let evals = std::rc::Rc::new(RefCell::new(KeptEvals::default()));
         let (made, direct_evals) = (evals.clone(), evals.clone());
-        let [known, names, hooked, imports, requires, loader, scripts, globals, functions, wrappers, compiler, enabling, directory, flushing, direct, linked] = std::array::from_fn(|_| self.runtime_loader.clone());
+        let [known, names, hooked, imports, requires, loader, scripts, globals, functions, wrappers, compiler, enabling, directory, flushing, direct, linked, asked] = std::array::from_fn(|_| self.runtime_loader.clone());
         let compiled = std::rc::Rc::new(RefCell::new(Scripts::default()));
         let (run, made_functions, keys) = (compiled.clone(), compiled.clone(), compiled.clone());
         self.host
@@ -832,19 +832,20 @@ impl Rt {
             )
             .expect("compileFunction registers once")
             // `vm.SourceTextModule`: whether its code awaits at its top level (`1`), and of each of
-            // its imports the specifier, the phase (`source`), how many attributes, and those.
+            // its imports the specifier, the phase as Node numbers it, how many attributes, and those.
             .function(
                 "vmModule",
-                |cx: &mut Cx, code: String, name: String, line: f64, column: f64, realm: Option<JsValue>| -> Result<Vec<String>, Throw> {
+                move |cx: &mut Cx, code: String, name: String, line: f64, column: f64, realm: Option<JsValue>| -> Result<Vec<String>, Throw> {
                     let origin = Origin { line: line as i32, column: column as i32, ..Origin::default() };
                     let name = magic_comment(&code, "sourceURL").unwrap_or(name);
                     let realm = realm.unwrap_or_else(|| cx.undefined());
+                    let gates = asked.borrow().config().gates;
                     let (requests, awaits) = cx.in_realm(realm, |cx| {
-                        vela_front::hooked::vm_module(&name, origin, &code).map_err(|error| compile_error(cx, error, Some(origin)))
+                        vela_front::hooked::vm_module(gates, &name, origin, &code).map_err(|error| compile_error(cx, error, Some(origin)))
                     })??;
                     let mut told = vec![String::from(if awaits { "1" } else { "" })];
                     for request in requests {
-                        told.extend([request.specifier, String::from(if request.source { "source" } else { "" }), request.attributes.len().to_string()]);
+                        told.extend([request.specifier, request.phase.to_string(), request.attributes.len().to_string()]);
                         told.extend(request.attributes.into_iter().flat_map(|(key, value)| [key, value]));
                     }
                     Ok(told)

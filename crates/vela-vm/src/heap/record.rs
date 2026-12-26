@@ -105,6 +105,11 @@ impl ObjectRec {
         self.is(Kind::Proxy)
     }
 
+    /// Whether it is a proxy and nothing else.
+    pub(crate) fn is_only_proxy(&self) -> bool {
+        self.kinds == Kind::Proxy.bit() && self.task == NO_TASK
+    }
+
     #[inline(always)]
     pub(crate) fn is_class(&self) -> bool {
         self.is(Kind::Class)

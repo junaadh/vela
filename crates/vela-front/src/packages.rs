@@ -478,6 +478,8 @@ impl Gates {
     pub const BENCH: Self = Self(8);
     /// `--experimental-import-text`.
     pub const IMPORT_TEXT: Self = Self(16);
+    /// `--js-defer-import-eval`: `import defer`.
+    pub const DEFER: Self = Self(32);
     pub(crate) const ALL: Self = Self(u8::MAX);
 
     /// These, with `gate` too when its flag was `given`.

@@ -41,7 +41,8 @@ export const kEvaluating = 3;
 export const kEvaluated = 4;
 export const kErrored = 5;
 export const kSourcePhase = 1;
-export const kEvaluationPhase = 2;
+export const kDeferPhase = 2;
+export const kEvaluationPhase = 3;
 
 export interface ModuleRequest {
   specifier: string;
@@ -145,7 +146,7 @@ export class ModuleWrap {
     this.#awaits = told[0] !== '';
     for (let i = 1; i < told.length;) {
       const specifier = told[i++];
-      const phase = told[i++] === 'source' ? kSourcePhase : kEvaluationPhase;
+      const phase = +told[i++];
       const attributes = ObjectCreate(null) as Record<string, string>;
       for (let count = +told[i++]; count > 0; count--) { attributes[told[i++]] = told[i++]; }
       ArrayPrototypePush(this.#requests, { specifier, attributes: ObjectFreeze(attributes), phase });

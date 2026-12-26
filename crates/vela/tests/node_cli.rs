@@ -3172,6 +3172,34 @@ fn text_is_imported_as_in_node() {
     assert_eq!(shown, include_str!("fixtures/import_text.txt"));
 }
 
+/// `import defer * as x from "./x.mjs"`, with and without hooks. The expected output is Node's, but for
+/// `import.defer()`, at which Node 26 crashes.
+#[test]
+fn modules_are_deferred_as_in_node() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/import_defer");
+    let run = |args: &[&str]| {
+        let output = vela().current_dir(dir).arg("--no-warnings").args(args).output().unwrap();
+        (String::from_utf8(output.stdout).unwrap(), String::from_utf8(output.stderr).unwrap(), output.status.code())
+    };
+    let mut shown = String::new();
+    for file in ["namespace.mjs", "triggers.mjs", "order.mjs", "late.mjs", "require.cjs", "hooks.mjs", "register.mjs"] {
+        let (stdout, stderr, code) = run(&["--js-defer-import-eval", file]);
+        assert_eq!(code, Some(0), "{file}: {stderr}");
+        shown.push_str(&format!("$ {file}\n{stdout}"));
+    }
+    assert_eq!(shown, include_str!("fixtures/import_defer.txt"));
+
+    let (stdout, stderr, _) = run(&["--js-defer-import-eval", "dynamic.mjs"]);
+    assert_eq!(stdout, include_str!("fixtures/import_defer_dynamic.txt"), "{stderr}");
+    // What cannot be linked is an error before anything runs.
+    let (stdout, stderr, code) = run(&["--js-defer-import-eval", "unlinked.mjs"]);
+    assert!(stderr.contains("export named 'nope'") && stdout.is_empty() && code == Some(1), "{stderr}");
+    for (file, said) in [("order.mjs", "Unexpected token '*'"), ("dynamic.mjs", "Unexpected identifier 'defer'")] {
+        let (stdout, stderr, code) = run(&[file]);
+        assert!(stderr.contains(said) && stdout.is_empty() && code == Some(1), "{stderr}");
+    }
+}
+
 /// `node:bench` and `--bench`. The expected output is Node's.
 #[test]
 fn benchmarks_run_as_in_node() {

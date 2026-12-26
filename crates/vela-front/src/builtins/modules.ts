@@ -44,7 +44,13 @@ const beginModule = (url: string): void => {
     importingModules.pop();
   }
 };
-const moduleEvaluating = (url: string): boolean => begunModule === url || importingModules.includes(url) || outerModules.includes(url);
+// Once the main module has run, what it left as the last one begun runs no more.
+const moduleEvaluating = (url: string): boolean => {
+  const over = mainModule.ran ? 0 : -1;
+  if ((begunModule === url && outerModules.length !== over) || importingModules.includes(url)) return true;
+  for (let i = outerModules.length - 1; i > over; i--) if (outerModules[i] === url) return true;
+  return false;
+};
 // One that failed fails so again, whoever asks.
 const checkModule = (url: string): void => {
   if (failedModules[url] !== undefined) {
@@ -525,6 +531,58 @@ const runModule = async (job: ModuleJob): Promise<void> => {
   }
 };
 
+// What `import defer` gives: until its module has run, a proxy of the namespace object, which
+// shows nothing. Asked for more than symbols and `then` it runs the module, and becomes that object.
+// By the namespace object: the proxy, and what its module imports.
+const deferredNamespaces = new WeakMap<object, { proxy: object; graph: () => ModuleGraph; root: number }>();
+const asksModule = (key: PropertyKey): boolean => typeof key !== "symbol" && key !== "then";
+const deferredHandler = {
+  __proto__: null,
+  get: (target: object, key: PropertyKey): unknown => {
+    if (asksModule(key)) {
+      evaluateDeferred(target);
+    }
+    return (target as Properties)[key as string];
+  },
+  has: (target: object, key: PropertyKey): boolean => {
+    if (asksModule(key)) {
+      evaluateDeferred(target);
+    }
+    return key in target;
+  },
+  // Nothing can be written, which needs no module to run.
+  set: (): boolean => false,
+};
+const deferNamespace = (namespace: object, graph: () => ModuleGraph, root: number): object => {
+  const proxy = __vela_native("makeProxy", namespace, deferredHandler);
+  __vela_call(weakMapSet, deferredNamespaces, namespace, { proxy, graph, root });
+  return proxy;
+};
+
+// EnsureDeferredNamespaceEvaluation. What of the module's graph awaits has run already.
+const evaluateDeferred = (namespace: object): void => {
+  const deferred = __vela_call(weakMapGet, deferredNamespaces, namespace);
+  if (deferred === undefined) {
+    return;
+  }
+  const [urls, inits, awaits, dependencies] = graphFrom(deferred.graph(), deferred.root);
+  const last = urls.length - 1;
+  for (let i = 0; i <= last; i++) {
+    const url = urls[i];
+    if (awaits[i] ? !finishedModules[url] && failedModules[url] === undefined : moduleEvaluating(url)) {
+      throw new TypeError("Deferred module is not ready for sync execution");
+    }
+  }
+  // Nothing in it waits: it is over when this returns. Its failure is thrown here.
+  const evaluation = awaits.includes(true)
+    ? evaluateModules(inits, awaits, dependencies, urls, false)
+    : evaluateModules([inits[last]], [false], [[]], [urls[last]], false);
+  __vela_native("performThen", evaluation, undefined, (): void => {}, undefined, undefined, undefined);
+  checkModule(urls[last]);
+  __vela_call(weakMapDelete, deferredNamespaces, namespace);
+  __vela_native("settleProxy", deferred.proxy);
+};
+
 // Every `import()`, with the async functions Node has for one (`importModuleDynamically`,
 // `ModuleLoader.import` and the one it traces), so that each step is on the tick it is there.
 // `load` finds the module and compiles it, at once.
@@ -547,7 +605,7 @@ const importModule = (load: () => ModuleJob, source = false): unknown => {
 // While `module.registerHooks` has hooks, they say what every `import()` loads: the job of it,
 // and what `import.meta.resolve` gives. `parent`: a file's path or a module's URL.
 interface ImportHooks {
-  load(specifier: string, attributes: Properties | undefined, parent: string): ModuleJob;
+  load(specifier: string, attributes: Properties | undefined, parent: string, deferred: boolean): ModuleJob;
   resolve(specifier: unknown, parentURL: unknown, moduleURL: string): string;
 }
 let importHooks: ImportHooks | undefined;
@@ -626,7 +684,7 @@ const vmModuleLinked = (id: number, namespace: object, init: () => unknown): voi
   (vmModuleHooks as VmModuleHooks).linked(importOptions[id], namespace, init);
 };
 
-const dynamicImportAsked = (specifier: unknown, options: unknown, id: number, referrer: string, phase = 2): unknown => {
+const dynamicImportAsked = (specifier: unknown, options: unknown, id: number, referrer: string, phase: number): unknown => {
   try {
     const name = stringOf(specifier);
     const attributes = importAttributes(options) ?? (__vela_native("createObject", null) as Properties);
@@ -641,7 +699,8 @@ const dynamicImportAsked = (specifier: unknown, options: unknown, id: number, re
 // `import(x)` that the compiler could not load: `x` is not a string literal, or there was
 // nothing by that name then. It is resolved from `parent`, the file it is written in, to the
 // URL modules have their jobs by, and compiled as `import("url")`, which gives its job.
-const dynamicImportComputed = (specifier: unknown, options: unknown, parent: string): unknown => {
+// `deferred`: it is `import.defer(x)`.
+const dynamicImportComputed = (specifier: unknown, options: unknown, parent: string, deferred = false): unknown => {
   let name: string;
   let attributes: Properties | undefined;
   try {
@@ -654,7 +713,7 @@ const dynamicImportComputed = (specifier: unknown, options: unknown, parent: str
   }
   return importModule((): ModuleJob => {
     if (importHooks !== undefined) {
-      return importHooks.load(name, attributes, parent);
+      return importHooks.load(name, attributes, parent, deferred);
     }
     const type = (attributes?.type as string | undefined) ?? "";
     const resolve = globalObject.__velaResolveImport;
@@ -662,12 +721,14 @@ const dynamicImportComputed = (specifier: unknown, options: unknown, parent: str
     if (typeof resolve !== "function" || typeof evaluate !== "function") {
       throw new Error("import('" + name + "'): this host loads modules before the program runs");
     }
-    // As text it is another module (`modules::TEXT`).
-    const url = (resolve(name, parent, type, attributes) as string) + (type === "text" ? "\0text" : "");
+    // As text it is another module (`modules::TEXT`), and so is its deferred namespace's.
+    const url = (resolve(name, parent, type, attributes) as string) + (type === "text" ? "\0text" : "") + (deferred ? "\0defer" : "");
     const given = type === "json" ? ", { with: { type: 'json' } }" : "";
     return moduleJobs[url] ?? evaluate("import(" + jsonText(url) + given + ")", "<import>.mjs") as ModuleJob;
   });
 };
+
+const dynamicImportDefer = (specifier: unknown, options: unknown, parent: string): unknown => dynamicImportComputed(specifier, options, parent, true);
 
 // `import.source(x)`: the module the compiler makes for what `x` is, resolved, with this ending
 // (`wasm::SOURCE`), has the object as its default export.
