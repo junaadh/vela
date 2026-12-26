@@ -2093,6 +2093,13 @@ fn early_errors_are_nodes() {
     fixture_agrees("early_errors", include_str!("fixtures/early_errors.txt"));
 }
 
+/// Two `export *` with different bindings of a name, imported statically and by `import()`. The
+/// expected output is Node's.
+#[test]
+fn conflicting_star_exports_are_no_exports() {
+    file_agrees("star_conflicts/main.mjs", include_str!("fixtures/star_conflicts.txt"));
+}
+
 /// Arrays of rest parameters count towards a collection, and one there keeps the call.
 #[test]
 fn rest_arrays_are_collected() {

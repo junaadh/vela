@@ -1367,6 +1367,8 @@ struct Unit {
     reassigned_fns: Vec<(String, String, u32)>,
     imports: HashMap<String, Import>,
     exports: HashMap<String, (Export, Span)>,
+    /// Names that two `export *` of it have different bindings of, once its exports are bound.
+    conflicts: Vec<String>,
     /// `export * from` specifiers.
     stars: Vec<String>,
     /// Specifiers to load, in source order: its evaluation order.
@@ -1719,7 +1721,24 @@ enum Lead {
     /// What a module exports by a name.
     Export(usize, String),
     Is(Binds),
+    /// When nothing else is found.
+    Else(Binds),
 }
+
+impl Binds {
+    fn is(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Function(one), Self::Function(two)) => one == two,
+            (Self::Global(one), Self::Global(two)) => one.slot == two.slot,
+            (Self::Namespace(one), Self::Namespace(two)) => one == two,
+            (Self::Host { module, export }, Self::Host { module: other, export: name }) => module == other && export == name,
+            _ => false,
+        }
+    }
+}
+
+/// Two `export *` of a module have different bindings of one name: it exports none.
+struct Conflict;
 
 /// What the `import()`s of one module can run (see `Compiler::build_import_graph`), each with
 /// the positions of what it imports.
@@ -5809,12 +5828,16 @@ const $$vela_cjs_default = $$vela_cjs_exports;
     }
 
     /// `import` in module `index` asks for `name`, which module `dependency` does not export.
-    fn not_exported(&self, index: usize, dependency: usize, import: &Import, name: &str) -> Box<CompileError> {
+    fn not_exported(&mut self, index: usize, dependency: usize, import: &Import, name: &str) -> Box<CompileError> {
+        let conflict = self.resolve_export(vec![Lead::Export(dependency, name.to_owned())]).is_err();
         let source = &self.units[index].source;
         let specifier = hooked::written(&import.specifier);
-        let mut error = source.error(Some(import.span), format!("the module '{specifier}' has no export named '{name}'"));
+        let why = if conflict { format!("two `export *` of the module '{specifier}' have a '{name}'") } else { format!("the module '{specifier}' has no export named '{name}'") };
+        let mut error = source.error(Some(import.span), why);
         // Node's `#asyncInstantiate` (lib/internal/modules/esm/module_job.js).
-        let message = if self.units[dependency].commonjs.is_some() && !self.units[dependency].source.json {
+        let message = if conflict {
+            format!("The requested module '{specifier}' contains conflicting star exports for name '{name}'")
+        } else if self.units[dependency].commonjs.is_some() && !self.units[dependency].source.json {
             let range = error.span.clone().unwrap_or_default();
             let start = source.text[..range.start].rfind('\n').map_or(0, |at| at + 1);
             let line = source.text[start..].lines().next().unwrap_or_default();
@@ -5866,7 +5889,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 let export = Lead::Export(dependency, name.clone());
                 // An internal module of Node's is its `module.exports`, which here has no object.
                 if name == modules::DEFAULT && self.is_internal(dependency) && !self.is_internal(index) {
-                    return vec![Lead::Is(Binds::Namespace(dependency)), export];
+                    return vec![Lead::Else(Binds::Namespace(dependency)), export];
                 }
                 vec![export]
             }
@@ -5882,61 +5905,83 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         self.find_export(vec![Lead::Export(index, name.to_owned())])
     }
 
-    /// What the last of `leads` that comes to anything comes to.
-    fn find_export(&mut self, mut leads: Vec<Lead>) -> Option<Binds> {
+    /// What `leads` come to; nothing when that is more than one thing.
+    fn find_export(&mut self, leads: Vec<Lead>) -> Option<Binds> {
+        self.resolve_export(leads).ok().flatten()
+    }
+
+    fn resolve_export(&mut self, mut leads: Vec<Lead>) -> std::result::Result<Option<Binds>, Conflict> {
         let mut seen = HashSet::new();
+        let mut found = None;
         while let Some(lead) = leads.pop() {
-            let (index, name) = match lead {
-                Lead::Is(target) => return Some(target),
-                Lead::Export(index, name) => (index, name),
+            if let Lead::Export(index, name) = &lead
+                && self.units[*index].conflicts.contains(name)
+            {
+                return Err(Conflict);
+            }
+            let target = match lead {
+                Lead::Is(target) => Some(target),
+                Lead::Else(target) if found.is_none() => Some(target),
+                Lead::Else(_) => None,
+                Lead::Export(index, name) => self.follow_export(index, name, &mut seen, &mut leads),
             };
-            if !seen.insert((index, name.clone())) {
-                continue;
+            match (target, &found) {
+                (Some(target), None) => found = Some(target),
+                (Some(target), Some(other)) if !target.is(other) => return Err(Conflict),
+                _ => {}
             }
-            if let Some(library) = self.units[index].library {
-                let Some((_, export)) = library.exports.get().iter().find(|(export, _)| *export == name) else { continue };
-                return Some(match export {
-                    LibraryExport::Function(function) => Binds::Function(function.clone()),
-                    LibraryExport::Global(global) => Binds::Global(*global),
-                    LibraryExport::Host { module, export } => Binds::Host {
-                        module: module.clone(),
-                        export: export.clone(),
-                    },
-                    LibraryExport::Namespace(module) => match self.host_source(module) {
-                        Ok(module) => Binds::Namespace(module),
-                        Err(_) => continue,
-                    },
-                });
-            }
-            let unit = &self.units[index];
-            match unit.exports.get(&name).map(|(export, _)| export) {
-                Some(Export::Local(local)) => {
-                    if let Some(import) = unit.imports.get(local) {
-                        leads.extend(self.import_leads(index, &import.specifier, &import.kind));
-                        continue;
-                    }
-                    match unit.symbols.get(local) {
-                        Some(Callee::Local(function)) => return Some(Binds::Function(function.clone())),
-                        Some(Callee::Host { module, export }) => {
-                            return Some(Binds::Host {
-                                module: module.clone(),
-                                export: export.clone(),
-                            });
-                        }
-                        None => {}
-                    }
-                    if let Some(&global) = unit.globals.get(local) {
-                        return Some(Binds::Global(global));
-                    }
+        }
+        Ok(found)
+    }
+
+    /// What module `index` itself has as its export `name`; what it passes on goes to `leads`.
+    fn follow_export(&mut self, index: usize, name: String, seen: &mut HashSet<(usize, String)>, leads: &mut Vec<Lead>) -> Option<Binds> {
+        if !seen.insert((index, name.clone())) {
+            return None;
+        }
+        if let Some(library) = self.units[index].library {
+            let Some((_, export)) = library.exports.get().iter().find(|(export, _)| *export == name) else { return None };
+            return Some(match export {
+                LibraryExport::Function(function) => Binds::Function(function.clone()),
+                LibraryExport::Global(global) => Binds::Global(*global),
+                LibraryExport::Host { module, export } => Binds::Host {
+                    module: module.clone(),
+                    export: export.clone(),
+                },
+                LibraryExport::Namespace(module) => match self.host_source(module) {
+                    Ok(module) => Binds::Namespace(module),
+                    Err(_) => return None,
+                },
+            });
+        }
+        let unit = &self.units[index];
+        match unit.exports.get(&name).map(|(export, _)| export) {
+            Some(Export::Local(local)) => {
+                if let Some(import) = unit.imports.get(local) {
+                    leads.extend(self.import_leads(index, &import.specifier, &import.kind));
+                    return None;
                 }
-                Some(Export::From { specifier, name }) => leads.extend(self.import_leads(index, specifier, &ImportKind::Name(name.clone()))),
-                Some(Export::Namespace(specifier)) => leads.extend(self.import_leads(index, specifier, &ImportKind::Namespace)),
-                None if name == modules::DEFAULT => {}
-                None => leads.extend(unit.stars.iter().rev().filter_map(|specifier| match unit.resolved.get(specifier) {
-                    Some(&Dependency::Module(dependency)) => Some(Lead::Export(dependency, name.clone())),
-                    _ => None,
-                })),
+                match unit.symbols.get(local) {
+                    Some(Callee::Local(function)) => return Some(Binds::Function(function.clone())),
+                    Some(Callee::Host { module, export }) => {
+                        return Some(Binds::Host {
+                            module: module.clone(),
+                            export: export.clone(),
+                        });
+                    }
+                    None => {}
+                }
+                if let Some(&global) = unit.globals.get(local) {
+                    return Some(Binds::Global(global));
+                }
             }
+            Some(Export::From { specifier, name }) => leads.extend(self.import_leads(index, specifier, &ImportKind::Name(name.clone()))),
+            Some(Export::Namespace(specifier)) => leads.extend(self.import_leads(index, specifier, &ImportKind::Namespace)),
+            None if name == modules::DEFAULT => {}
+            None => leads.extend(unit.stars.iter().rev().filter_map(|specifier| match unit.resolved.get(specifier) {
+                Some(&Dependency::Module(dependency)) => Some(Lead::Export(dependency, name.clone())),
+                _ => None,
+            })),
         }
         None
     }
@@ -6033,8 +6078,13 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         names.dedup();
         let mut readable = Vec::new();
         for name in names {
-            let Some(target) = self.export_target(index, &name) else {
-                continue;
+            let target = match self.resolve_export(vec![Lead::Export(index, name.clone())]) {
+                Ok(Some(target)) => target,
+                Ok(None) => continue,
+                Err(Conflict) => {
+                    self.units[index].conflicts.push(name);
+                    continue;
+                }
             };
             let alias = format!("%export:{name}");
             // `bind` makes globals read-only; these only read.
@@ -13953,6 +14003,11 @@ impl<'a> Builder<'a> {
         match place {
             // Assigning a name nothing declares, or a `const`, throws when it runs.
             Place::Local(name) => match self.binding(name.sym.as_str()) {
+                // A function of another module.
+                None if self.context.symbols.contains_key(name.sym.as_str()) => {
+                    self.fail_at_runtime("assignConst", &name.sym);
+                    value
+                }
                 // The global object's property, when it has one.
                 None if self.context.global("%global_set").is_some() => {
                     self.write_free(&name.sym, value.reg);

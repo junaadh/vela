@@ -36,6 +36,8 @@ pub(crate) struct CachedModule {
     pub(crate) linked: bool,
     globals: Globals,
     symbols: HashMap<String, Callee>,
+    /// See `Unit::conflicts`.
+    conflicts: Vec<String>,
 }
 
 impl CachedModule {
@@ -50,6 +52,7 @@ impl CachedModule {
             top_level_await: unit.source.top_level_await,
             linked: unit.linked,
             namespace: unit.namespace,
+            conflicts: unit.conflicts.clone(),
             globals: unit
                 .globals
                 .iter()
@@ -82,6 +85,7 @@ impl CachedModule {
             namespace: self.namespace,
             globals: self.globals.clone(),
             symbols: self.symbols.clone(),
+            conflicts: self.conflicts.clone(),
             source: Source {
                 wants_prelude: true,
                 top_level_await: self.top_level_await,

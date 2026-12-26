@@ -1,0 +1,5 @@
+[ 'first', 'run', 'same', 'second' ] undefined
+SyntaxError The requested module './stars.mjs' contains conflicting star exports for name 'both'
+SyntaxError The requested module './stars.mjs' contains conflicting star exports for name 'both'
+TypeError Assignment to constant variable.
+TypeError Assignment to constant variable.
