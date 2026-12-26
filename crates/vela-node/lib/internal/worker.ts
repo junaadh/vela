@@ -562,16 +562,17 @@ if (!isMainThread) {
     }
   });
   const mainThreadPort = environment?.[1];
-  if (mainThreadPort !== undefined) {
-    (require('node:internal/worker/messaging') as typeof import('node:internal/worker/messaging')).setupMainThreadPort(mainThreadPort);
+  if (environment !== undefined && mainThreadPort !== undefined) {
+    (require('node:internal/worker/messaging') as typeof import('node:internal/worker/messaging')).setupMainThreadPort(mainThreadPort, environment[2]);
   }
   writeFrame(asFrame(FRAME_ONLINE, Buffer.alloc(FRAME_HEAD)));
 }
 export const parentPort: MessagePort | null = activeParentPort;
 
 // Vela: each process numbers its own, after itself.
-// The last number given to a thread of the program, which all its workers count up: theirs are
-// processes, so it is in memory they share, made with the first.
+// What all of the program's threads count up, which are processes, so it is in memory they share,
+// made with the first worker: the last number given to a thread, and the posts to a
+// `BroadcastChannel` (`messaging.ts`).
 let lastThreadId = environment?.[2];
 const { add: AtomicsAdd } = globalThis.Atomics;
 const { SharedArrayBuffer: SharedMemory } = globalThis;
@@ -717,7 +718,7 @@ export class Worker extends EventEmitter {
       const { value, moved } = detach(opts.workerData, opts.transferList);
       data = serializeMessage(value, noHead, moved, this.#links);
     }
-    lastThreadId ??= new Int32Array(new SharedMemory(4));
+    lastThreadId ??= new Int32Array(new SharedMemory(8));
     this.threadId = AtomicsAdd(lastThreadId, 0, 1) + 1;
 
     childEnv.__VELA_CHANNEL_FD = '3';
@@ -743,10 +744,10 @@ export class Worker extends EventEmitter {
     childEnv.__VELA_TIME_ORIGIN = String(performance.timeOrigin);
     const entries: Array<[unknown, unknown]> = [];
     environmentData.forEach((value, key) => entries.push([key, value]));
-    // Its port to the main thread, for `postMessageToThread`. The worker of the module hooks
-    // and a web worker have none, as neither has `process` for a program to send to.
-    const mainThreadPort = this.#received === undefined && web === undefined ?
-      (require('node:internal/worker/messaging') as typeof import('node:internal/worker/messaging')).createMainThreadPort(this.threadId) :
+    // Its port to the main thread, for `postMessageToThread` and `BroadcastChannel`. The worker
+    // of the module hooks has none: it is not the program's.
+    const mainThreadPort = this.#received === undefined ?
+      (require('node:internal/worker/messaging') as typeof import('node:internal/worker/messaging')).createMainThreadPort(this.threadId, lastThreadId) :
       undefined;
     const givenEnvironment = serializeMessage(
       [entries, mainThreadPort, lastThreadId], noHead, mainThreadPort === undefined ? undefined : [mainThreadPort], this.#links);
@@ -922,7 +923,7 @@ export class Worker extends EventEmitter {
   #ended(code: number, errText = ''): void {
     // One that never came online and did not say why: only its report tells.
     const compiled = this.#online;
-    if (this.#received === undefined && this.publicPort === undefined) {
+    if (this.#received === undefined) {
       (require('node:internal/worker/messaging') as typeof import('node:internal/worker/messaging')).destroyMainThreadPort(this.threadId);
     }
     this.#exited = true;

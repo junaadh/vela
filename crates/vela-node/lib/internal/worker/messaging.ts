@@ -1,16 +1,26 @@
 // Ported from Node.js v26.12.1, lib/internal/worker/messaging.js (MIT: see
 // crates/vela-node/LICENSE): `postMessageToThread`. Each worker is linked to the main thread
 // by a port, over which a message for any thread goes.
+//
+// Vela's workers are processes, so what a `BroadcastChannel` posts goes over those ports too: the
+// main thread passes it to every other thread (Node's SiblingGroup). Posts are counted in memory
+// the threads share, so a channel gets what is posted once it is open, however late that arrives.
 
 import { isMainThread, threadId as currentThreadId } from 'node:internal/worker';
-import { MessageChannel as Channel, type MessagePort } from 'node:internal/worker/io';
+import {
+  broadcastHere,
+  MessageChannel as Channel,
+  receiveMessageOnPort,
+  setBroadcastRelay,
+  type MessagePort,
+} from 'node:internal/worker/io';
 import { codes } from 'node:internal/errors';
 import { validateNumber } from 'node:internal/validators';
 
 const { Int32Array, ReflectConstruct, SafeMap } = primordials;
 // As they were when this loaded, which the program may replace.
 const { SharedArrayBuffer: SharedMemory } = globalThis;
-const { notify: AtomicsNotify, store: AtomicsStore, waitAsync: AtomicsWaitAsync } = Atomics;
+const { add: AtomicsAdd, load: AtomicsLoad, notify: AtomicsNotify, store: AtomicsStore, waitAsync: AtomicsWaitAsync } = Atomics;
 const {
   ERR_WORKER_MESSAGING_ERRORED,
   ERR_WORKER_MESSAGING_FAILED,
@@ -19,11 +29,13 @@ const {
 } = codes;
 
 interface Delivery { source: number; value: unknown; memory: SharedArrayBuffer }
+interface Posted { type: 'broadcast'; name: string; data: unknown; source: number; count: number }
 type MainMessage =
   | { type: 'registerMainThreadPort'; threadId: number; port: MessagePort }
   | { type: 'unregisterMainThreadPort'; threadId: number }
-  | ({ type: 'sendMessageToWorker'; destination: number; transferList?: unknown[] } & Delivery);
-type ThreadMessage = { type: 'receiveMessageFromWorker' } & Delivery;
+  | ({ type: 'sendMessageToWorker'; destination: number; transferList?: unknown[] } & Delivery)
+  | Posted;
+type ThreadMessage = ({ type: 'receiveMessageFromWorker' } & Delivery) | Posted;
 
 // Only the main thread's has anything.
 const threadsPorts = new SafeMap<number, MessagePort>();
@@ -35,6 +47,9 @@ let mainThreadPort: MessagePort | undefined;
 const WORKER_MESSAGING_SHARED_DATA = 2 * 4;
 const WORKER_MESSAGING_STATUS_INDEX = 0;
 const WORKER_MESSAGING_RESULT_INDEX = 1;
+
+// Of the program's shared counts (`internal/worker`), after the last thread id.
+const BROADCAST_COUNT_INDEX = 1;
 
 const WORKER_MESSAGING_RESULT_DELIVERED = 0;
 const WORKER_MESSAGING_RESULT_NO_LISTENERS = 1;
@@ -59,8 +74,10 @@ function handleMessageFromThread(message: MainMessage): void {
       break;
     }
     case 'unregisterMainThreadPort':
-      threadsPorts.get(message.threadId)?.close();
-      threadsPorts.delete(message.threadId);
+      unregister(message.threadId);
+      break;
+    case 'broadcast':
+      broadcast(message);
       break;
     case 'sendMessageToWorker': {
       const { source, destination, value, transferList, memory } = message;
@@ -73,7 +90,43 @@ function handleMessageFromThread(message: MainMessage): void {
 function handleMessageFromMainThread(message: ThreadMessage): void {
   if (message.type === 'receiveMessageFromWorker') {
     receiveMessageFromWorker(message.source, message.value, message.memory);
+  } else {
+    broadcastHere(message.name, message.data, message.count);
   }
+}
+
+/** Runs on the main thread, once a thread has gone. */
+function unregister(threadId: number): void {
+  const port = threadsPorts.get(threadId);
+  if (port === undefined) return;
+  // What it sent before it ended still counts.
+  let heard: { message: unknown } | undefined;
+  while ((heard = receiveMessageOnPort(port)) !== undefined) handleMessageFromThread(heard.message as MainMessage);
+  port.close();
+  threadsPorts.delete(threadId);
+}
+
+/** Runs on the main thread: what a thread posted to a channel, for the others. */
+function broadcast(message: Posted): void {
+  const { name, data, source, count } = message;
+  if (source !== 0) broadcastHere(name, data, count);
+  threadsPorts.forEach((port, threadId) => {
+    if (threadId !== source) port.postMessage(message);
+  });
+}
+
+/** `count`: the program's posts so far, in shared memory. */
+function relayBroadcasts(count: Int32Array): void {
+  setBroadcastRelay({
+    now: () => AtomicsLoad(count, BROADCAST_COUNT_INDEX),
+    posted(name, data) {
+      const message: Posted = {
+        type: 'broadcast', name, data, source: currentThreadId, count: AtomicsAdd(count, BROADCAST_COUNT_INDEX, 1) + 1,
+      };
+      if (isMainThread) broadcast(message);
+      else mainThreadPort?.postMessage(message);
+    },
+  });
 }
 
 function sendMessageToWorker(
@@ -106,11 +159,12 @@ function receiveMessageFromWorker(source: number, value: unknown, memory: Shared
 }
 
 /** The end a new worker gets of a channel to the main thread. */
-function createMainThreadPort(threadId: number): MessagePort {
+function createMainThreadPort(threadId: number, counts: Int32Array): MessagePort {
   const { port1: mainThreadPortToMain, port2: mainThreadPortToThread } = ReflectConstruct(Channel, []) as Channel;
   const registration: MainMessage = { type: 'registerMainThreadPort', threadId, port: mainThreadPortToMain };
 
   if (isMainThread) {
+    relayBroadcasts(counts);
     handleMessageFromThread(registration);
   } else {
     mainThreadPort?.postMessage(registration, [mainThreadPortToMain]);
@@ -129,11 +183,12 @@ function destroyMainThreadPort(threadId: number): void {
   }
 }
 
-function setupMainThreadPort(port: MessagePort): void {
+function setupMainThreadPort(port: MessagePort, counts: Int32Array): void {
   mainThreadPort = port;
   port.on('message', (heard) => handleMessageFromMainThread(heard as ThreadMessage));
   // Never keeps the process up.
   port.unref();
+  relayBroadcasts(counts);
 }
 
 async function postMessageToThread(

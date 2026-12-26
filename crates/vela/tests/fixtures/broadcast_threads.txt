@@ -1,0 +1,8 @@
+DataCloneError
+child heard [ { n: 0 }, { n: 1 }, { n: 2 }, Map(1) { 'k' => Set(1) { 1 } } ]
+grandchild heard 4
+main heard 5
+last words bye
+listener 0
+unref 0
+terminated

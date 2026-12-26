@@ -44,6 +44,7 @@ const {
   ObjectSetPrototypeOf,
   SafeArrayIterator,
   SafeMap,
+  SafeWeakMap,
   Symbol,
   ArrayFrom,
   TypeError,
@@ -534,6 +535,32 @@ const kOnMessageError: unique symbol = Symbol('kOnMessageError') as typeof kOnMe
 /** The open channels of each name, by their ports. Vela: those of this thread, as a worker is a process. */
 const broadcastGroups = new SafeMap<string, Port[]>();
 
+/** What takes what a thread posts to the other threads of the program (`messaging.ts`), once
+ * there are any. `posted` counts what all have posted: `now` is that count. */
+export interface BroadcastRelay {
+  now(): number;
+  posted(name: string, message: unknown): void;
+}
+let relay: BroadcastRelay | undefined;
+/** The count when each channel opened, which gets what is posted from then on. */
+const openedAt = new SafeWeakMap<Port, number>();
+
+export function setBroadcastRelay(given: BroadcastRelay): void {
+  relay = given;
+}
+
+/** A message from another thread, the `count`th posted, for this one's channels of `name`. */
+export function broadcastHere(name: string, message: unknown, count: number): void {
+  const group = broadcastGroups.get(name);
+  if (group === undefined) return;
+  let first = true;
+  for (let i = 0; i < group.length; i++) {
+    if ((openedAt.get(group[i]) ?? 0) >= count) continue;
+    enqueue(group[i], { message: first ? message : structuredClone(message), ports: [], failed: false });
+    first = false;
+  }
+}
+
 function onMessageEvent(this: EventTarget, type: string, data: unknown): void {
   this.dispatchEvent(createMessageEvent(type, data));
 }
@@ -558,6 +585,7 @@ export class BroadcastChannel extends EventTarget {
     this[kName] = `${name}`;
     const handle = createPort(null);
     const group = broadcastGroups.get(this[kName]);
+    if (relay !== undefined) openedAt.set(handle, relay.now());
     if (group === undefined) broadcastGroups.set(this[kName], [handle]);
     else ArrayPrototypePush(group, handle);
     this[kHandle] = handle;
@@ -611,6 +639,7 @@ export class BroadcastChannel extends EventTarget {
     const handle = this[kHandle];
     if (handle === undefined) throw new DOMException('BroadcastChannel is closed.', 'InvalidStateError');
     postTo(handle, message, undefined, broadcastGroups.get(this[kName]) ?? []);
+    relay?.posted(this[kName], message);
   }
 
   // The ref() method is Node.js specific and not part of the standard

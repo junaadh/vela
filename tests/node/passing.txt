@@ -4068,6 +4068,7 @@ test/parallel/test-worker-abort-on-uncaught-exception.js
 test/parallel/test-worker-arraybuffer-zerofill.js
 test/parallel/test-worker-beforeexit-throw-exit.js
 test/parallel/test-worker-broadcastchannel-wpt.js
+test/parallel/test-worker-broadcastchannel.js
 test/parallel/test-worker-cjs-workerdata.js
 test/parallel/test-worker-cleanexit-with-js.js
 test/parallel/test-worker-cleanexit-with-moduleload.js
@@ -4131,6 +4132,7 @@ test/parallel/test-worker-messageerror-listener-cleanup.js
 test/parallel/test-worker-messaging-errors-handler.js
 test/parallel/test-worker-messaging-errors-invalid.js
 test/parallel/test-worker-messaging-errors-timeout.js
+test/parallel/test-worker-messaging.js
 test/parallel/test-worker-mjs-workerdata.js
 test/parallel/test-worker-nested-on-process-exit.js
 test/parallel/test-worker-nested-uncaught.js

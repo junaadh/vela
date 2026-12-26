@@ -3761,3 +3761,9 @@ fn check_syntax_is_nodes() {
 fn post_message_to_thread_is_nodes() {
     file_agrees("post_to_thread.cjs", include_str!("fixtures/post_to_thread.txt"));
 }
+
+/// `BroadcastChannel` reaches the program's other threads. The expected output is Node's.
+#[test]
+fn broadcast_reaches_workers() {
+    file_agrees("broadcast_threads.cjs", include_str!("fixtures/broadcast_threads.txt"));
+}
