@@ -148,7 +148,7 @@ Known gaps include `Intl`, `Proxy`, `WeakRef`, `SharedArrayBuffer`, `structuredC
 
 ## Node.js built-in modules
 
-With the `node` feature (enabled by default), `node:*` modules are ported from Node.js 26.12.1 into strictly typed TypeScript in [crates/vela-node/lib](crates/vela-node/lib), backed by safe Rust host bindings in [crates/vela-node/src](crates/vela-node/src) and [crates/vela-sys](crates/vela-sys).
+With the `node` feature (enabled by default), `node:*` modules are ported from Node.js 26.12.1 into strictly typed TypeScript in [crates/vela-node/lib](crates/vela-node/lib), backed by safe Rust host bindings in [crates/vela-node/src](crates/vela-node/src) and [crates/vela-sys](crates/vela-sys). `node:sqlite` has a SQLite of its own built in, the version Node has and with the same parts (`.cargo/config.toml` names them), which a C compiler builds.
 
 | Module | Highlights |
 |---|---|
@@ -172,6 +172,7 @@ With the `node` feature (enabled by default), `node:*` modules are ported from N
 | `process` | `EventEmitter`, `exit`, `beforeExit`, `uncaughtException`, `unhandledRejection`, `argv`, `env`, `hrtime`, `stdout`/`stderr`. |
 | `querystring`, `url` | WHATWG `URL`/`URLSearchParams`, legacy `parse`/`format`, `fileURLToPath`, `pathToFileURL`. |
 | `readline`, `readline/promises` | `Interface`, `createInterface`, `Readline`, `emitKeypressEvents`, cursor helpers. |
+| `sqlite` | `Database`, `Statement`, functions, aggregates and tables in JavaScript, sessions, tag stores, `backup`. |
 | `stream`, `stream/promises`, `stream/consumers` | `Readable`, `Writable`, `Duplex`, `Transform`, `PassThrough`, `pipeline`, `finished`, `compose`, `duplexPair`, operators. |
 | `string_decoder` | `StringDecoder` (UTF-8, UTF-16LE, base64, latin1, hex). |
 | `test`, `test/reporters` | `test`, `describe`, `it`, `before`/`after`, subtests, mocking, TAP/spec/dot/junit reporters. |
