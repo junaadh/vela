@@ -2540,6 +2540,11 @@ fn async_hook_sequences_are_nodes() {
     fixture_agrees("async_hook_sequence", include_str!("fixtures/async_hook_sequence.txt"));
 }
 
+#[test]
+fn finally_values_are_nodes() {
+    fixture_agrees("finally_values", include_str!("fixtures/finally_values.txt"));
+}
+
 /// The expected output is Node's, its bytes too: they are V8's format.
 #[test]
 fn serialized_values_are_v8s_bytes() {

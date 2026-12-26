@@ -52,6 +52,9 @@ pub(crate) const RESUME_REJECTED: f64 = 4.0;
 enum ReactionKind {
     /// Calls a handler, or passes the outcome on without one.
     Handlers,
+    /// `then`'s under promise hooks (the prelude's `thenInto`): the handlers settle
+    /// `derived` themselves, which is kept for stack traces.
+    Settled,
     /// An `await`'s: `derived` is the task owner (the async function's promise) to resume.
     Resume,
     /// An element's of `Promise.all`, `allSettled` or `race` (see `Heap::combine`):
@@ -1306,6 +1309,12 @@ impl Heap {
         let index = self
             .promise_index(promise)
             .ok_or(Fault::NotPromise)?;
+        // `true` for `resolve`: the handlers settle for themselves.
+        let (resolve, kind) = if resolve == Val::TRUE {
+            (Val::UNDEFINED, ReactionKind::Settled)
+        } else {
+            (resolve, ReactionKind::Handlers)
+        };
         let reaction = Reaction {
             derived,
             resolve,
@@ -1321,7 +1330,7 @@ impl Heap {
                 Val::UNDEFINED
             },
             async_ctx: Val::UNDEFINED,
-            kind: ReactionKind::Handlers,
+            kind,
         };
         self.perform_then(index, reaction);
         Ok(())
@@ -1544,8 +1553,7 @@ impl Heap {
         threw: bool,
         result: Val,
     ) -> Result<Option<f64>, RunError> {
-        // The handlers of `thenInto` under promise hooks settle for themselves.
-        if reaction.resolve == Val::TRUE {
+        if reaction.kind == ReactionKind::Settled {
             return Ok(None);
         }
         if reaction.kind == ReactionKind::Finally {

@@ -1,0 +1,22 @@
+plain true ["done","then",true,"done","catch",true,"after",true] 8
+plain false ["done","then",false,"done","catch",false,"after",false] 8
+plain undefined ["done","then",null,"done","catch",null,"after",null] 8
+plain null ["done","then",null,"done","catch",null,"after",null] 8
+plain 0 ["done","then",0,"done","catch",0,"after",0] 8
+plain true ["done","then","true","done","catch","true","after","true"] 8
+plain {} ["done","then",{},"done","catch",{},"after",{}] 8
+plain true
+plain got true
+plain and after
+plain true
+hooked true ["done","then",true,"done","catch",true,"after",true] 8
+hooked false ["done","then",false,"done","catch",false,"after",false] 8
+hooked undefined ["done","then",null,"done","catch",null,"after",null] 8
+hooked null ["done","then",null,"done","catch",null,"after",null] 8
+hooked 0 ["done","then",0,"done","catch",0,"after",0] 8
+hooked true ["done","then","true","done","catch","true","after","true"] 8
+hooked {} ["done","then",{},"done","catch",{},"after",{}] 8
+hooked true
+hooked got true
+hooked and after
+hooked true
