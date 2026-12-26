@@ -485,20 +485,6 @@ const streamHooks: { ready: (() => boolean) | undefined; closed: (() => boolean)
 // What hears of the garbage collections (`setCollectionHook`).
 const collectionHook: { run: (() => void) | undefined } = { run: undefined };
 
-// One phase of an event loop turn, which the host's loop (`Run::poll` in Rust) calls
-// in Node's order: 0 runs the timers due (on the first turn waiting for a timer due within
-// a millisecond, so that a zero timeout from the main module runs before an immediate),
-// 1 the check phase (the immediates queued before it began), 2 only the job queues, after
-// the host settled promises in the poll phase. The `nextTick` queue and the microtasks
-// run after each callback. Returns what is left: 1 when immediates are queued, plus 2
-// when one of them keeps the loop alive, plus 4 when native ones are (phase 7 runs those alone). When nothing is left, the host calls phase 3
-// ('beforeExit', whose listeners may queue more work: the loop goes on if they did), then
-// phase 4 ('exit'; `thrown` says whether the main module still awaits at its top level),
-// which returns the exit code instead. Phase 6, in the poll phase, calls
-// the callbacks of `FinalizationRegistry`s whose targets died. Phase 8 serves the sockets that are ready,
-// also in the poll phase, and phase 9 those closed, in the closing phase. Phase 10, before the check phase, tells of
-// the garbage collections. Phase 5 is a throw nothing caught
-// (`thrown`): -1 when a listener handled it, so the loop goes on, else the exit code.
 // Set by a timer or an immediate that throws. As in Node, its ticks and microtasks then wait for
 // the next callback, even once a listener handled the throw.
 let callbackThrew = false;
@@ -544,6 +530,20 @@ const runImmediates = (): void => {
   }
 };
 
+// One phase of an event loop turn, which the host's loop (`Run::poll` in Rust) calls
+// in Node's order: 0 runs the timers due (on the first turn waiting for a timer due within
+// a millisecond, so that a zero timeout from the main module runs before an immediate),
+// 1 the check phase (the immediates queued before it began), 2 only the job queues, after
+// the host settled promises in the poll phase. The `nextTick` queue and the microtasks
+// run after each callback. Returns what is left: 1 when immediates are queued, plus 2
+// when one of them keeps the loop alive, plus 4 when native ones are (phase 7 runs those alone). When nothing is left, the host calls phase 3
+// ('beforeExit', whose listeners may queue more work: the loop goes on if they did), then
+// phase 4 ('exit'; `thrown` says whether the main module still awaits at its top level),
+// which returns the exit code instead. Phase 6, in the poll phase, calls
+// the callbacks of `FinalizationRegistry`s whose targets died. Phase 8 serves the sockets that are ready,
+// also in the poll phase, and phase 9 those closed, in the closing phase. Phase 10, before the check phase, tells of
+// the garbage collections. Phase 5 is a throw nothing caught
+// (`thrown`): -1 when a listener handled it, so the loop goes on, else the exit code.
 const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
   if (phase === 0) {
     const now = __vela_native("loopNow", first);

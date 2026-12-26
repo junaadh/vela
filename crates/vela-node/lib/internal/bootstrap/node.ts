@@ -248,7 +248,7 @@ function traceEnv(access: string, key?: string | symbol): void {
 process.env = new Proxy(env, {
   get(target, key) {
     if (typeof key === 'symbol') return Reflect.get(target, key);
-    traceEnv('get', key);
+    if (tracesEnv !== false) traceEnv('get', key);
     return target[String(key)];
   },
   set(target, key, value) {
@@ -269,7 +269,7 @@ process.env = new Proxy(env, {
     // A template, so that a symbol throws.
     const text = `${value}`;
     target[name] = text;
-    traceEnv('set', name);
+    if (tracesEnv !== false) traceEnv('set', name);
     // Dates follow it at once.
     if (name === 'TZ') __vela_native('setZone', text);
     // libuv reads it when it makes its threads, for the first work they get.
@@ -287,7 +287,7 @@ process.env = new Proxy(env, {
   },
   deleteProperty(target, key) {
     if (typeof key !== 'symbol') delete target[String(key)];
-    traceEnv('delete', key);
+    if (tracesEnv !== false) traceEnv('delete', key);
     if (key === 'TZ') __vela_native('setZone', undefined);
     if (key === 'UV_THREADPOOL_SIZE') setThreads(undefined);
     return true;
@@ -297,15 +297,15 @@ process.env = new Proxy(env, {
   },
   has(target, key) {
     if (typeof key === 'symbol') return Reflect.has(target, key);
-    traceEnv('query', key);
+    if (tracesEnv !== false) traceEnv('query', key);
     return String(key) in target;
   },
   getOwnPropertyDescriptor(target, key) {
-    traceEnv('query', key);
+    if (tracesEnv !== false) traceEnv('query', key);
     return Reflect.getOwnPropertyDescriptor(target, key);
   },
   ownKeys(target) {
-    traceEnv('enumerate environment variables');
+    if (tracesEnv !== false) traceEnv('enumerate environment variables');
     return Reflect.ownKeys(target);
   },
 });
@@ -382,9 +382,10 @@ defineValue('getActiveResourcesInfo', function getActiveResourcesInfo(): string[
   const { 0: timeouts, 1: immediates } = internalBinding('vela_loop').activeTimers();
   const active: string[] = [];
   const requests = requestsUnderWay();
+  const { FSReqPromise } = require('vela:node/fs_binding') as typeof import('vela:node/fs_binding');
   for (let i = 0; i < requests.length; i++) {
     // Vela reads and writes a whole file in one request of its own class: Node's are callbacks.
-    active.push(requests[i].constructor.name === 'FSReqPromise' ? 'FSReqPromise' : 'FSReqCallback');
+    active.push(requests[i] instanceof FSReqPromise ? 'FSReqPromise' : 'FSReqCallback');
   }
   for (let i = 0; i < timeouts; i++) active.push('Timeout');
   for (let i = 0; i < immediates; i++) active.push('Immediate');
@@ -1400,6 +1401,7 @@ function emitNotices(): void {
 }
 /** The main file was loaded as `import()` does. */
 let mainImported = false;
+const contextify = internalBinding('contextify');
 setLoaderHost({
   builtin: (id) => process.getBuiltinModule(id),
   resolve: (request, directory, conditions, from) => {
@@ -1447,7 +1449,7 @@ setLoaderHost({
   isProxy: (value) => (require('node:internal/util/types') as typeof import('node:internal/util/types')).isProxy(value),
   warn: (message) => process.emitWarning(message),
   inspect: (value) => require('node:internal/util/inspect').inspect(value),
-  requireTracer: () => internalBinding('contextify').requireTracer(),
+  requireTracer: contextify.requireTracer,
   env: (name) => process.env[name],
   execPath: () => process.execPath,
   resolvePath: (...segments) => require('node:path').resolve(...segments),

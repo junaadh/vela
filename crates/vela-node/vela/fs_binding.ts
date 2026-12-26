@@ -89,7 +89,7 @@ export class FSReqCallback<T = unknown, C = unknown> {
 }
 
 /** Node's FSReqPromise, here only what `process.getActiveResourcesInfo` lists. */
-class FSReqPromise {}
+export class FSReqPromise {}
 
 /** The requests under way, oldest first: Node's `req_wrap_queue`, of files only. */
 export const activeRequests = new SafeSet<object>();
