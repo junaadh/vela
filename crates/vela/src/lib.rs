@@ -1,5 +1,9 @@
 //! Embedding API for the Vela prototype.
 
+// The command line is written as any other user of this crate.
+#[cfg(feature = "cli")]
+extern crate self as vela;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -18,6 +22,9 @@ pub use vela_vm::{BigInt, Fault, Limits, Program, RunError, StackFrame, Stats, V
 pub use vela_front::{ENTRY, Gates, LoaderConfig, Options, TargetConfig, lint};
 pub use vela_vm::Value;
 
+#[cfg(feature = "cli")]
+#[doc(hidden)]
+pub mod cli;
 pub mod diagnostic;
 #[cfg(feature = "cli")]
 pub mod session;

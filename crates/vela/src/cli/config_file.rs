@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use serde_json::value::RawValue;
 use vela_front::members::Members;
 
-use crate::node_args::{self, Kind};
+use super::node_args::{self, Kind};
 
 /// What is read when no file is named.
 pub const DEFAULT: &str = "node.config.json";

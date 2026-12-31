@@ -3421,6 +3421,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "vela-runtime"
+version = "0.1.0"
+dependencies = [
+ "vela",
+]
+
+[[package]]
 name = "vela-sys"
 version = "0.1.0"
 dependencies = [

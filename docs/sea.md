@@ -63,4 +63,4 @@ a heap. `--experimental-sea-config`, whose blob another tool puts into the execu
 On macOS the application is in a segment of its own, `__VELA`, before `__LINKEDIT`, and the executable is
 signed again, ad hoc: `codesign --sign` can replace that. Elsewhere it is at the end of the file.
 `vela-sys/src/embedded` has the format, the tree of files and the containers;
-`vela-front/src/graph.rs` follows a program; `vela/src/sea.rs` and `sea/program.rs` make the executables.
+`vela-front/src/graph.rs` follows a program; `vela/src/cli/sea.rs` and `sea/program.rs` make the executables.

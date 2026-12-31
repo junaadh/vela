@@ -130,7 +130,7 @@ fn guard_builtin_requires(text: &str) -> String {
     out
 }
 
-#[path = "../src/node_args.rs"]
+#[path = "../src/cli/node_args.rs"]
 #[allow(dead_code)]
 mod node_args;
 
