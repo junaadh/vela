@@ -19,7 +19,8 @@ use std::any::Any;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::load::{Insn, order, target};
+use crate::heap::Heap;
+use crate::load::{Insn, Site, order, target};
 use crate::table::Table;
 use crate::value::Val;
 use crate::{FastMap, Program, Vm};
@@ -44,8 +45,48 @@ pub mod bits {
     /// A captured variable's cell has this in its top 16 bits, and its number in the low 32.
     pub const CELL_TOP: u64 = value::TAG_CELL;
     pub const CELL_SHIFT: i64 = 48;
+    /// An object has this in its top 17 bits, an array the next, and the number of its record in
+    /// the low 32.
+    pub const OBJECT_TOP: u64 = value::TAG_OBJECT << 1;
+    pub const ARRAY_TOP: u64 = value::TAG_OBJECT << 1 | 1;
+    pub const OBJECT_SHIFT: i64 = 47;
+    /// An array's element that is not there.
+    pub const HOLE: u64 = Val::HOLE.raw_bits();
 
     const _: () = assert!(TRUE == FALSE + 1);
+}
+
+/// Where the fields of the heap's records are, which are `u32`s but for an array's flags.
+pub mod layout {
+    use crate::heap::{ArrayRec, Ic, ObjectRec};
+    use crate::load::Site;
+    use std::mem::offset_of;
+
+    pub const ARRAY: usize = size_of::<ArrayRec>();
+    pub const ARRAY_START: usize = offset_of!(ArrayRec, start);
+    pub const ARRAY_LEN: usize = offset_of!(ArrayRec, len);
+    pub const ARRAY_CAPACITY: usize = offset_of!(ArrayRec, capacity);
+    /// A `u16`; the fast ways are for arrays with none.
+    pub const ARRAY_FLAGS: usize = offset_of!(ArrayRec, flags);
+    pub const SPARSE: u16 = crate::heap::SPARSE;
+    pub const OBJECT: usize = size_of::<ObjectRec>();
+    pub const OBJECT_SHAPE: usize = offset_of!(ObjectRec, shape);
+    pub const OBJECT_START: usize = offset_of!(ObjectRec, start);
+    pub const OBJECT_CAPACITY: usize = offset_of!(ObjectRec, capacity);
+    /// A site, and in it what its cache found last: with structure `SHAPE` the property is in
+    /// `SLOT` of the object itself if `HOLDER` is `OWN`; a write leaves structure `NEXT`.
+    pub const SITE: usize = size_of::<Site>();
+    const IC: usize = offset_of!(Site, ic);
+    pub const SITE_SHAPE: usize = IC + offset_of!(Ic, shape);
+    pub const SITE_SLOT: usize = IC + offset_of!(Ic, slot);
+    pub const SITE_NEXT: usize = IC + offset_of!(Ic, next);
+    pub const SITE_HOLDER: usize = IC + offset_of!(Ic, holder);
+    pub const OWN: u32 = crate::shape::NO_PROTO;
+    /// All of them, for what depends on them to say so.
+    pub const ALL: [usize; 14] = [
+        ARRAY, ARRAY_START, ARRAY_LEN, ARRAY_CAPACITY, ARRAY_FLAGS, OBJECT, OBJECT_SHAPE, OBJECT_START, OBJECT_CAPACITY, SITE, SITE_SHAPE,
+        SITE_SLOT, SITE_NEXT, SITE_HOLDER,
+    ];
 }
 
 /// How two numbers are ordered, a bit each: none is set when one is NaN.
@@ -105,6 +146,16 @@ pub enum Op {
     /// `Read` and `Write` of a variable that is not in the frame.
     Load { dst: u16, from: Variable },
     Store { first: bool, to: Variable, src: u16 },
+    /// Element `key` of an array that has it.
+    Element { dst: u16, array: u16, key: u16 },
+    /// Writes it, or one more at the end where there is room.
+    SetElement { array: u16, key: u16, src: u16 },
+    /// Goes on when an array has an element `key` or a hole there; to `end` past its last.
+    Within { array: u16, key: u16, end: i32 },
+    ArrayLength { dst: u16, array: u16 },
+    /// The object's own property that the cache of `site` (its place in [Region::sites]) finds.
+    Property { dst: u16, object: u16, site: u32 },
+    SetProperty { object: u16, site: u32, src: u16 },
     Arith { op: Arith, dst: u16, a: Operand, b: Operand },
     Bitwise { op: Bitwise, dst: u16, a: Operand, b: Operand },
     Negate { dst: u16, src: u16 },
@@ -119,18 +170,23 @@ pub enum Op {
     JumpTruthy { src: u16, yes: i32, no: i32 },
     /// On whether `src` is a number.
     JumpNumber { src: u16, yes: i32, no: i32 },
+    /// On whether `src` has the bits `one` or `other`, which are of no number.
+    JumpIs { src: u16, one: u64, other: u64, yes: i32, no: i32 },
 }
 
 impl Op {
-    fn ends(&self) -> bool {
-        matches!(self, Op::Jump { .. } | Op::JumpOrder { .. } | Op::JumpTruthy { .. } | Op::JumpNumber { .. })
+    /// Whether the step after it is reached only by a jump.
+    pub fn ends(&self) -> bool {
+        matches!(self, Op::Jump { .. } | Op::JumpOrder { .. } | Op::JumpTruthy { .. } | Op::JumpNumber { .. } | Op::JumpIs { .. })
     }
 
     /// Where it may jump to.
     pub fn targets(&self) -> impl Iterator<Item = i32> + use<> {
         let (first, second) = match *self {
-            Op::Jump { to } => (Some(to), None),
-            Op::JumpOrder { yes, no, .. } | Op::JumpTruthy { yes, no, .. } | Op::JumpNumber { yes, no, .. } => (Some(yes), Some(no)),
+            Op::Jump { to } | Op::Within { end: to, .. } => (Some(to), None),
+            Op::JumpOrder { yes, no, .. } | Op::JumpTruthy { yes, no, .. } | Op::JumpNumber { yes, no, .. } | Op::JumpIs { yes, no, .. } => {
+                (Some(yes), Some(no))
+            }
             _ => (None, None),
         };
         first.into_iter().chain(second)
@@ -144,13 +200,24 @@ impl Op {
             | Op::Read { dst, .. }
             | Op::Write { dst, .. }
             | Op::Load { dst, .. }
+            | Op::Element { dst, .. }
+            | Op::ArrayLength { dst, .. }
+            | Op::Property { dst, .. }
             | Op::Arith { dst, .. }
             | Op::Bitwise { dst, .. }
             | Op::Negate { dst, .. }
             | Op::Number { dst, .. }
             | Op::Order { dst, .. }
             | Op::Truthy { dst, .. } => Some(dst),
-            Op::Store { .. } | Op::Jump { .. } | Op::JumpOrder { .. } | Op::JumpTruthy { .. } | Op::JumpNumber { .. } => None,
+            Op::Store { .. }
+            | Op::SetElement { .. }
+            | Op::SetProperty { .. }
+            | Op::Within { .. }
+            | Op::Jump { .. }
+            | Op::JumpOrder { .. }
+            | Op::JumpTruthy { .. }
+            | Op::JumpNumber { .. }
+            | Op::JumpIs { .. } => None,
         }
     }
 
@@ -164,21 +231,88 @@ impl Op {
             Variable::Captured(slot) => Some(slot),
             Variable::Global(_) => None,
         };
+        let mut third = None;
         let (a, b) = match *self {
             Op::Const { .. } | Op::Jump { .. } => (None, None),
+            Op::Element { array, key, .. } | Op::Within { array, key, .. } => (Some(array), Some(key)),
+            Op::SetElement { array, key, src } => {
+                third = Some(src);
+                (Some(array), Some(key))
+            }
+            Op::ArrayLength { array: object, .. } | Op::Property { object, .. } => (Some(object), None),
+            Op::SetProperty { object, src, .. } => (Some(object), Some(src)),
             Op::Move { src, .. }
             | Op::Read { src, .. }
             | Op::Negate { src, .. }
             | Op::Number { src, .. }
             | Op::Truthy { src, .. }
             | Op::JumpTruthy { src, .. }
-            | Op::JumpNumber { src, .. } => (Some(src), None),
+            | Op::JumpNumber { src, .. }
+            | Op::JumpIs { src, .. } => (Some(src), None),
             Op::Write { dst, src, .. } => (Some(src), Some(dst)),
             Op::Load { from, .. } => (cell(from), None),
             Op::Store { to, src, .. } => (Some(src), cell(to)),
             Op::Arith { a, b, .. } | Op::Bitwise { a, b, .. } | Op::Order { a, b, .. } | Op::JumpOrder { a, b, .. } => (slot(a), slot(b)),
         };
-        a.into_iter().chain(b)
+        a.into_iter().chain(b).chain(third)
+    }
+
+    /// It with other slots: `read` for those it reads and `write` for the one it writes.
+    pub fn renamed(mut self, read: impl Fn(u16) -> u16, write: impl Fn(u16) -> u16) -> Self {
+        let operand = |operand: &mut Operand| {
+            if let Operand::Slot(slot) = operand {
+                *slot = read(*slot);
+            }
+        };
+        let variable = |variable: &mut Variable| {
+            if let Variable::Captured(slot) = variable {
+                *slot = read(*slot);
+            }
+        };
+        match &mut self {
+            Op::Const { .. } | Op::Jump { .. } => {}
+            Op::Move { src, .. }
+            | Op::Read { src, .. }
+            // The variable is one, before and after.
+            | Op::Write { src, .. }
+            | Op::Negate { src, .. }
+            | Op::Number { src, .. }
+            | Op::Truthy { src, .. }
+            | Op::JumpTruthy { src, .. }
+            | Op::JumpNumber { src, .. }
+            | Op::JumpIs { src, .. } => *src = read(*src),
+            Op::Load { from, .. } => variable(from),
+            Op::Store { to, src, .. } => {
+                variable(to);
+                *src = read(*src);
+            }
+            Op::Element { array, key, .. } | Op::Within { array, key, .. } => (*array, *key) = (read(*array), read(*key)),
+            Op::SetElement { array, key, src } => (*array, *key, *src) = (read(*array), read(*key), read(*src)),
+            Op::ArrayLength { array: object, .. } | Op::Property { object, .. } => *object = read(*object),
+            Op::SetProperty { object, src, .. } => (*object, *src) = (read(*object), read(*src)),
+            Op::Arith { a, b, .. } | Op::Bitwise { a, b, .. } | Op::Order { a, b, .. } | Op::JumpOrder { a, b, .. } => {
+                operand(a);
+                operand(b);
+            }
+        }
+        match &mut self {
+            Op::Const { dst, .. }
+            | Op::Move { dst, .. }
+            | Op::Read { dst, .. }
+            | Op::Write { dst, .. }
+            | Op::Load { dst, .. }
+            | Op::Element { dst, .. }
+            | Op::ArrayLength { dst, .. }
+            | Op::Property { dst, .. }
+            | Op::Arith { dst, .. }
+            | Op::Bitwise { dst, .. }
+            | Op::Negate { dst, .. }
+            | Op::Number { dst, .. }
+            | Op::Order { dst, .. }
+            | Op::Truthy { dst, .. } => *dst = write(*dst),
+            _ => {}
+        }
+        self
     }
 
     /// It as numbers, no two alike.
@@ -209,6 +343,13 @@ impl Op {
             Op::JumpNumber { src, yes, no } => [13, src.into(), place(yes), place(no), 0, 0],
             Op::Load { dst, from } => [14, dst.into(), variable(from), 0, 0, 0],
             Op::Store { first, to, src } => [15, variable(to), src.into(), first.into(), 0, 0],
+            Op::Element { dst, array, key } => [16, dst.into(), array.into(), key.into(), 0, 0],
+            Op::SetElement { array, key, src } => [17, array.into(), key.into(), src.into(), 0, 0],
+            Op::Within { array, key, end } => [18, array.into(), key.into(), place(end), 0, 0],
+            Op::ArrayLength { dst, array } => [19, dst.into(), array.into(), 0, 0, 0],
+            Op::Property { dst, object, site } => [20, dst.into(), object.into(), site.into(), 0, 0],
+            Op::SetProperty { object, site, src } => [21, object.into(), site.into(), src.into(), 0, 0],
+            Op::JumpIs { src, one, other, yes, no } => [22, src.into(), one, other, place(yes), place(no)],
         }
     }
 }
@@ -236,6 +377,8 @@ pub struct Region {
     /// The cells of the module's variables it uses. Where they are is the program's affair, so
     /// the code gets them when it runs, and [Region::key] does not have them.
     pub globals: Vec<u32>,
+    /// Its property sites, likewise.
+    pub sites: Vec<u32>,
 }
 
 /// What a value is, as far as code can be made for it.
@@ -250,6 +393,15 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// The kind of what is of one or the other: a number is the same value in both forms.
+    pub fn or(self, other: Self) -> Self {
+        match (self, other) {
+            _ if self == other => self,
+            (Self::Int | Self::Float, Self::Int | Self::Float) => Self::Float,
+            _ => Self::Other,
+        }
+    }
+
     pub fn of(bits: u64) -> Self {
         match bits {
             bits::FALSE | bits::TRUE => Self::Bool,
@@ -264,6 +416,8 @@ impl Kind {
 pub struct Seen {
     /// What each of the region's slots had, from the first, when it was about to go round again.
     pub slots: Vec<Kind>,
+    /// What each of its steps that reads the heap would find there now, as far as that is known.
+    pub found: Vec<Option<Kind>>,
     /// Code was made for it before, and left too often: what that took for granted was wrong.
     pub again: bool,
 }
@@ -283,8 +437,9 @@ impl Region {
         key
     }
 
-    /// The loop that starts at `start`, if there is one that code can go round in.
-    fn of(program: &Program, start: usize) -> Option<Self> {
+    /// The loop that starts at `start`, if there is one that code can go round in. `sites`: the
+    /// program's, with those of code loaded since.
+    fn of(program: &Program, sites: &[Site], start: usize) -> Option<Self> {
         let mut found: BTreeMap<usize, Vec<Step>> = BTreeMap::new();
         let mut before: FastMap<usize, Vec<usize>> = FastMap::default();
         let mut next = vec![start];
@@ -292,7 +447,7 @@ impl Region {
             if found.contains_key(&pc) {
                 continue;
             }
-            let Some(steps) = steps(program, pc, start, &mut Vec::new()) else { continue };
+            let Some(steps) = steps(program, pc, start, &mut Names::new(sites)) else { continue };
             for to in after(&steps, pc, start) {
                 before.entry(to).or_default().push(pc);
                 next.push(to);
@@ -310,18 +465,18 @@ impl Region {
                 next.extend(before.get(&pc).into_iter().flatten());
             }
         }
-        Self::laid_out(program, &kept, start)
+        Self::laid_out(program, sites, &kept, start)
     }
 
     /// The region of the instructions at `kept`.
-    fn laid_out(program: &Program, kept: &BTreeSet<usize>, start: usize) -> Option<Self> {
+    fn laid_out(program: &Program, sites: &[Site], kept: &BTreeSet<usize>, start: usize) -> Option<Self> {
         let mut all: Vec<Step> = Vec::new();
         let mut places = BTreeMap::new();
-        let mut globals = Vec::new();
+        let mut names = Names::new(sites);
         for &pc in kept {
             let from = place(pc, start);
             places.insert(from, all.len() as u32);
-            all.extend(steps(program, pc, start, &mut globals)?);
+            all.extend(steps(program, pc, start, &mut names)?);
             if !all.last()?.op.ends() && !kept.contains(&(pc + 1)) {
                 all.push(Step { from, leave: from + 1, op: Op::Jump { to: from + 1 } });
             }
@@ -331,8 +486,40 @@ impl Region {
         targets.insert(0);
         let labels = targets.into_iter().filter_map(|to| Some((to, *places.get(&to)?))).collect();
         let slots = steps.iter().flat_map(|step| step.op.sources().chain(step.op.dst())).max().map_or(0, |slot| u32::from(slot) + 1);
-        Some(Self { steps, labels, slots, globals })
+        Some(Self { steps, labels, slots, globals: names.globals, sites: names.used })
     }
+}
+
+/// What a region's steps name by their order in it.
+struct Names<'a> {
+    sites: &'a [Site],
+    globals: Vec<u32>,
+    used: Vec<u32>,
+}
+
+impl<'a> Names<'a> {
+    fn new(sites: &'a [Site]) -> Self {
+        Self { sites, globals: Vec::new(), used: Vec::new() }
+    }
+
+    fn global(&mut self, cell: u32) -> Variable {
+        Variable::Global(place_of(&mut self.globals, cell))
+    }
+
+    /// The object, the property and the place of site number `site`.
+    fn site(&mut self, site: u32) -> Option<(u16, u32, u32)> {
+        let found = self.sites.get(site as usize)?;
+        Some((found.obj, found.atom, place_of(&mut self.used, site)))
+    }
+}
+
+/// Where `item` is in `list`, at the end if it was not there.
+fn place_of(list: &mut Vec<u32>, item: u32) -> u32 {
+    let at = list.iter().position(|&known| known == item).unwrap_or_else(|| {
+        list.push(item);
+        list.len() - 1
+    });
+    at as u32
 }
 
 /// `pc` as a place: code is much shorter than an `i32` counts.
@@ -346,12 +533,13 @@ fn after(steps: &[Step], pc: usize, start: usize) -> Vec<usize> {
     if steps.last().is_some_and(|step| !step.op.ends()) {
         all.push(pc + 1);
     }
+    all.dedup();
     all
 }
 
 /// The instruction at `pc` as steps of the region from `start`; `None` for one that compiled
-/// code leaves to the interpreter. The module's variables it uses are added to `globals`.
-fn steps(program: &Program, pc: usize, start: usize, globals: &mut Vec<u32>) -> Option<Vec<Step>> {
+/// code leaves to the interpreter.
+fn steps(program: &Program, pc: usize, start: usize, names: &mut Names) -> Option<Vec<Step>> {
     use Operand::{Int, Slot};
     use orders::{EQUAL, GREATER, LESS};
     let from = place(pc, start);
@@ -361,13 +549,6 @@ fn steps(program: &Program, pc: usize, start: usize, globals: &mut Vec<u32>) -> 
     let bitwise = |op, dst, a, b| Op::Bitwise { op, dst, a: Slot(a), b: Slot(b) };
     let order = |orders, dst, a, b| Op::Order { orders, dst, a: Slot(a), b: Slot(b) };
     let unless = |orders, a, b, target| Op::JumpOrder { orders, a: Slot(a), b: Slot(b), yes: on, no: to(target) };
-    let mut global = |cell| {
-        let known = globals.iter().position(|&known| known == cell);
-        Variable::Global(known.unwrap_or_else(|| {
-            globals.push(cell);
-            globals.len() - 1
-        }) as u32)
-    };
     // A test and a jump that are one with it stand after it as they are.
     let op = match program.insn(pc)?.plain() {
         Insn::Undef { dst } => Op::Const { dst, bits: bits::UNDEFINED },
@@ -383,9 +564,32 @@ fn steps(program: &Program, pc: usize, start: usize, globals: &mut Vec<u32>) -> 
         Insn::GetCell { dst, slot } => Op::Load { dst, from: Variable::Captured(slot) },
         Insn::SetCell { slot, src } => Op::Store { first: false, to: Variable::Captured(slot), src },
         Insn::InitCell { slot, src } => Op::Store { first: true, to: Variable::Captured(slot), src },
-        Insn::GetGlobal { dst, cell } => Op::Load { dst, from: global(cell) },
-        Insn::SetGlobal { src, cell } => Op::Store { first: false, to: global(cell), src },
-        Insn::InitGlobal { src, cell } => Op::Store { first: true, to: global(cell), src },
+        Insn::GetGlobal { dst, cell } => Op::Load { dst, from: names.global(cell) },
+        Insn::SetGlobal { src, cell } => Op::Store { first: false, to: names.global(cell), src },
+        Insn::InitGlobal { src, cell } => Op::Store { first: true, to: names.global(cell), src },
+        Insn::GetIndex { dst, obj, key } => Op::Element { dst, array: obj, key },
+        Insn::SetIndex { obj, key, src } => Op::SetElement { array: obj, key, src },
+        Insn::IterLen { dst, src } => Op::ArrayLength { dst, array: src },
+        Insn::GetProp { dst, site } => {
+            let (object, atom, site) = names.site(site)?;
+            // An array's, as good as always.
+            if atom == crate::value::LENGTH { Op::ArrayLength { dst, array: object } } else { Op::Property { dst, object, site } }
+        }
+        Insn::SetProp { src, site } => {
+            let (object, _, site) = names.site(site)?;
+            Op::SetProperty { object, site, src }
+        }
+        // The next instruction leaves the loop; the one after makes the pass in steps, for all
+        // that is left to the interpreter here.
+        Insn::ArrayNext { dst, obj, key } if dst != obj && dst != key && obj != key => {
+            let leave = from + 2;
+            return Some(vec![
+                Step { from, leave, op: Op::Within { array: obj, key, end: on } },
+                Step { from, leave, op: Op::Element { dst, array: obj, key } },
+                Step { from, leave, op: arith(Arith::Add, key, key, Int(1)) },
+                Step { from, leave, op: Op::Jump { to: from + 3 } },
+            ]);
+        }
         Insn::Add { dst, a, b } | Insn::AddNum { dst, a, b } => arith(Arith::Add, dst, a, Slot(b)),
         Insn::Sub { dst, a, b } | Insn::SubNum { dst, a, b } => arith(Arith::Sub, dst, a, Slot(b)),
         Insn::Mul { dst, a, b } | Insn::MulNum { dst, a, b } => arith(Arith::Mul, dst, a, Slot(b)),
@@ -420,12 +624,8 @@ fn steps(program: &Program, pc: usize, start: usize, globals: &mut Vec<u32>) -> 
         Insn::JumpIfNotGreater { a, b, target } => unless(GREATER, a, b, target),
         Insn::JumpIfNotStrictEq { a, b, target } => unless(EQUAL, a, b, target),
         Insn::JumpIfStrictEq { a, b, target } => Op::JumpOrder { orders: EQUAL, a: Slot(a), b: Slot(b), yes: to(target), no: on },
-        Insn::JumpIfNotIs { value, test, target } => {
-            Op::JumpOrder { orders: EQUAL, a: Slot(value), b: Int(crate::immediate::number(test)?), yes: on, no: to(target) }
-        }
-        Insn::JumpIfIs { value, test, target } => {
-            Op::JumpOrder { orders: EQUAL, a: Slot(value), b: Int(crate::immediate::number(test)?), yes: to(target), no: on }
-        }
+        Insn::JumpIfNotIs { value, test, target } => is(value, test, on, to(target))?,
+        Insn::JumpIfIs { value, test, target } => is(value, test, to(target), on)?,
         Insn::JumpIfOrder { test, a, imm, target } => {
             let (yes, no) = if test & order::FAILS == 0 { (to(target), on) } else { (on, to(target)) };
             let orders = test as u8 & (LESS | EQUAL | GREATER);
@@ -446,6 +646,15 @@ fn steps(program: &Program, pc: usize, start: usize, globals: &mut Vec<u32>) -> 
     Some(vec![Step { from, leave: from, op }])
 }
 
+/// Goes to `yes` when `value` passes `test` (see [crate::immediate]).
+fn is(value: u16, test: u16, yes: i32, no: i32) -> Option<Op> {
+    Some(match (crate::immediate::number(test), crate::immediate::values(test)) {
+        (Some(int), _) => Op::JumpOrder { orders: orders::EQUAL, a: Operand::Slot(value), b: Operand::Int(int), yes, no },
+        (_, Some([one, other])) => Op::JumpIs { src: value, one: one.raw_bits(), other: other.raw_bits(), yes, no },
+        _ => return None,
+    })
+}
+
 /// What compiled code works on.
 #[repr(C)]
 pub struct Context {
@@ -458,6 +667,16 @@ pub struct Context {
     pub cell_count: u64,
     /// The region's [Region::globals].
     pub globals: *const u32,
+    /// The heap's records of arrays and objects, and the values of both (see [layout]). A value
+    /// that is one of them has the number of its record, and a record places within the values.
+    pub arrays: *mut u8,
+    pub objects: *mut u8,
+    pub values: *mut u64,
+    /// The property sites, and the region's [Region::sites], all of them among these.
+    pub sites: *const u8,
+    pub site_numbers: *const u32,
+    /// Not 0 when a prototype has elements: a new one of an array may then be a setter's.
+    pub inherited: u64,
 }
 
 /// Compiled code. It gives what [leaves] or [refuels] made.
@@ -551,6 +770,7 @@ struct Installed {
     original: Insn,
     slots: usize,
     globals: Box<[u32]>,
+    sites: Box<[u32]>,
     entered: Cell<u32>,
     rounds: Cell<u64>,
     /// Never given up, whatever it is worth.
@@ -577,21 +797,30 @@ pub(crate) struct Natives {
 impl Natives {
     /// Runs the code of loop `at`, which starts at `pc`; `None` when it cannot.
     #[inline]
-    pub(crate) fn enter(&self, code: &[Cell<Insn>], at: u32, pc: usize, frame: &mut [Val], cells: &mut [Val], steps: &mut u64) -> Option<Left> {
+    pub(crate) fn enter(&self, code: &[Cell<Insn>], at: u32, pc: usize, frame: &mut [Val], heap: &mut Heap, sites: &[Site], steps: &mut u64) -> Option<Left> {
         let installed = self.installed.get()?.as_ref()?.get(at as usize)?;
-        if frame.len() < installed.slots {
+        if frame.len() < installed.slots || installed.sites.iter().any(|&site| site as usize >= sites.len()) {
             return None;
         }
+        let cells = heap.cells.all_mut();
         let mut context = Context {
             frame: frame.as_mut_ptr().cast(),
             steps: *steps,
             cells: cells.as_mut_ptr().cast(),
             cell_count: cells.len() as u64,
             globals: installed.globals.as_ptr(),
+            arrays: heap.arrays.start_mut().cast(),
+            objects: heap.objects.start_mut().cast(),
+            values: heap.slots.data.as_mut_ptr().cast(),
+            sites: sites.as_ptr().cast(),
+            site_numbers: installed.sites.as_ptr(),
+            inherited: heap.proto_indices.into(),
         };
-        // SAFETY: `Native::new`'s contract. The frame has the slots, a `Val` is a `u64`, and
-        // frame and cells are borrowed for the call. Every value the code writes is a `Val`: one
-        // it read, a number, or a constant of the region.
+        // SAFETY: `Native::new`'s contract. The frame has the slots, a `Val` is a `u64`, and the
+        // frame, the heap and the sites are borrowed for the call. Records of the heap are where
+        // its values say, and their values where the records say, as the heap makes and frees
+        // both. Every value the code writes is a `Val`: one it read, a number, or a constant of
+        // the region.
         let left = unsafe { (installed.native.entry)(&mut context) };
         installed.rounds.set(installed.rounds.get() + (*steps - context.steps));
         *steps = context.steps;
@@ -671,10 +900,35 @@ impl Program {
             if pc > 0 && matches!(self.insn(pc - 1), Some(Insn::AddLoop { .. } | Insn::IncLoop { .. })) {
                 continue;
             }
-            let Some(steps) = steps(self, pc, pc, &mut Vec::new()) else { continue };
+            let Some(steps) = steps(self, pc, pc, &mut Names::new(&self.sites)) else { continue };
             starts.extend(steps.iter().flat_map(|step| step.op.targets()).filter(|&to| to <= 0).map(|to| pc.wrapping_add_signed(to as isize)));
         }
-        starts.into_iter().filter_map(|start| Region::of(self, start)).collect()
+        starts.into_iter().filter_map(|start| Region::of(self, &self.sites, start)).collect()
+    }
+}
+
+/// What `op` would read from the heap with `frame` as it is now.
+fn found(heap: &Heap, sites: &[Site], region: &Region, frame: &[Val], op: Op) -> Option<Kind> {
+    let slot = |slot: u16| frame.get(usize::from(slot)).copied();
+    let kind = |value: Val| Kind::of(value.raw_bits());
+    match op {
+        Op::Load { from, .. } => {
+            let cell = match from {
+                Variable::Global(at) => *region.globals.get(at as usize)?,
+                Variable::Captured(at) => slot(at)?.as_cell()?,
+            };
+            heap.cells.get(cell).copied().map(kind)
+        }
+        // A few of them: an array that has numbers of both forms has floats.
+        Op::Element { array, .. } => {
+            let array = slot(array)?;
+            (0..8).filter_map(|at| heap.array_element(array, Val::int(at))).map(kind).reduce(Kind::or)
+        }
+        Op::Property { object, site, .. } => {
+            let site = sites.get(*region.sites.get(site as usize)? as usize)?;
+            heap.own_cached(slot(object)?, site.ic).map(kind)
+        }
+        _ => None,
     }
 }
 
@@ -701,17 +955,18 @@ impl Vm {
         }
         let Some(again) = program.natives.heats(pc, spent, if always { 0 } else { HOT }) else { return };
         let Some(installed) = program.natives.installed.get_or_init(|| Table::with_room(LOOPS)) else { return };
-        let (Some(region), Some(original)) = (Region::of(program, pc), program.insn(pc)) else { return };
+        let (Some(region), Some(original)) = (Region::of(program, &self.sites, pc), program.insn(pc)) else { return };
         let slots = region.slots as usize;
         let Some(values) = self.regs.get(frame).and_then(|frame| frame.get(..slots)) else { return };
         if installed.room() == 0 {
             return;
         }
-        let seen = Seen { slots: values.iter().map(|value| Kind::of(value.raw_bits())).collect(), again };
+        let found = region.steps.iter().map(|step| found(&self.heap, &self.sites, &region, values, step.op)).collect();
+        let seen = Seen { slots: values.iter().map(|value| Kind::of(value.raw_bits())).collect(), found, again };
         let Some(native) = tier.compiler.compile(&region, &seen) else { return };
         let at = installed.len() as u32;
-        let globals = region.globals.into();
-        installed.push_all(vec![Installed { native, original, slots, globals, entered: Cell::new(0), rounds: Cell::new(0), stays: always, again }]);
+        let (globals, sites) = (region.globals.into(), region.sites.into());
+        installed.push_all(vec![Installed { native, original, slots, globals, sites, entered: Cell::new(0), rounds: Cell::new(0), stays: always, again }]);
         program.code[pc].set(Insn::Loop { at });
     }
 }

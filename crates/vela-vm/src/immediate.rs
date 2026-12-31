@@ -95,6 +95,19 @@ pub(crate) fn number(test: u16) -> Option<i32> {
     (test > EMPTY_STRING).then(|| i32::from(test) - i32::from(ZERO))
 }
 
+/// The one or two values that pass `test`, when those are all.
+pub(crate) fn values(test: u16) -> Option<[Val; 2]> {
+    Some(match test {
+        UNDEFINED => [Val::UNDEFINED; 2],
+        NULL => [Val::NULL; 2],
+        FALSE => [Val::FALSE; 2],
+        TRUE => [Val::TRUE; 2],
+        NULLISH => [Val::UNDEFINED, Val::NULL],
+        EMPTY_STRING => [Val::str(EMPTY); 2],
+        _ => return None,
+    })
+}
+
 /// The test as JavaScript, with `value` for what is tested.
 pub(crate) fn text(test: u16, value: &str) -> String {
     match test {

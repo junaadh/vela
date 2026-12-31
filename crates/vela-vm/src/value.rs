@@ -156,7 +156,7 @@ pub(crate) const TAG_CELL: u64 = 0xFFFD;
 const TAG_HEAP_STR: u64 = 0xFFFE;
 /// An object, by index in the heap's object slab; with `ARRAY_BIT`, an array, by index in
 /// the array slab.
-const TAG_OBJECT: u64 = 0xFFFF;
+pub(crate) const TAG_OBJECT: u64 = 0xFFFF;
 const ARRAY_BIT: u64 = 1 << 47;
 
 /// Held as a `u64`, so a value loads, stores and moves in integer registers: an `i32`
@@ -459,6 +459,11 @@ impl Val {
     #[inline(always)]
     pub(crate) fn as_array(self) -> Option<u32> {
         (self.0 >> 47 == TAG_OBJECT << 1 | 1).then_some(self.0 as u32)
+    }
+
+    /// The number of the cell this is, if it is one.
+    pub(crate) fn as_cell(self) -> Option<u32> {
+        (self.0 >> TAG_SHIFT == TAG_CELL).then_some(self.0 as u32)
     }
 
     /// The index of the object this is, if it is one: one compare, where matching `unpack`

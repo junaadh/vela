@@ -350,7 +350,6 @@ React `renderToString` of 150 rows went from 2.79 to 2.75 ms. A LOS login went f
    - *`vela-vm/src/tier.rs`* cuts the loop out as a `Region`, which has no addresses and no positions, and puts `Insn::Loop` at its start. It knows of no code generator: `Compiler` is a trait. Everything that reads bytecode for a message or a trace asks `Program::insn`, which gives the instruction that was there.
    - *`vela-jit`* makes code of a region with Cranelift. The code calls nothing and has no relocations, so the same bytes serve the JIT and an `Archive` made ahead of time (`vela compile --native`), where a loop is found by its region.
    - *Numbers stay numbers.* A slot is an `i32`, an `f64`, a boolean or a value in all of a loop, by what the frame had when it was found hot; ahead of time that is guessed. Boxed values in integer registers made a float loop slower than the interpreter (21.6 to 30.1 ms); held as floats it takes 6.7. Code that leaves too often is given up, made once more with fewer guesses, and then left alone.
-   - *What it does not have:* calls, properties, array elements, strings. A loop with one of these on every way round stays in the interpreter.
    - *The interface* is C's: `extern "C" fn(*mut Context) -> u64`. The archive is stamped with the version, the processor and the form of values.
 
    ms, fastest of 5, 5,000,000 rounds unless the name says otherwise, all in one sitting (Apple silicon, 2026-12-31, Node 26.15.1; Node's own differ by 20% between sittings):
@@ -360,14 +359,30 @@ React `renderToString` of 150 rows went from 2.79 to 2.75 ms. A LOS login went f
    | `s += i` | 21.2 | 4.9 | 23.2 |
    | `x = x * a + b` | 30.5 | 8.2 | 7.0 |
    | xorshift | 61.0 | 9.3 | 8.1 |
-   | `h = (h << 5) - h + i \| 0` | 47.9 | 31.1 | 22.7 |
+   | `h = (h << 5) - h + i \| 0` (5.3 since step 3) | 47.9 | 31.1 | 22.7 |
    | Collatz to 60,000 | 86.3 | 18.8 | 8.3 |
    | Mandelbrot, 120 by 120 | 20.1 | 2.7 | 2.3 |
    | primes to 60,000 | 10.8 | 2.5 | 1.6 |
-   | array elements, 1,000,000 (not compiled) | 9.7 | 9.5 | 0.4 |
 
    `VELA_JIT=always` compiles every loop at once and leaves it every few rounds, for tests; `0` and `ahead` are the others. `tests/fixtures/jit_loops.cjs` makes random loops over values at the edges, checked against Node.
-3. **Array elements and properties in loops:** the inline caches as code. Then loops of real programs qualify.
+3. **Array elements and properties in loops. Done 2026-12-31:**
+   - Elements read and written, one more at the end where there is room, `length`, `for...of` over an array, and an object's own properties. A property goes by the site's inline cache as it is when the code runs, so code made ahead of time needs to know no structure. Holes, frozen and sparse arrays, inherited properties, accessors and another structure are left to the interpreter.
+   - What comes from the heap is taken to be of the kind that is there when the loop is compiled, and checked.
+   - A *web* (`vela-jit/src/webs.rs`), not a slot, has a kind: the bytecode puts unrelated values in one slot. Sums that only bitwise operators read are done in 64 bits, where they are exact: a string hash went from 42 to 5.3 ms, Node 20.
+
+   ms, fastest of 5, 1,000,000 rounds unless the name says otherwise (as above):
+
+   | | Interpreter | With code | Node |
+   |---|---|---|---|
+   | `s += a[i]`, whole numbers | 10.1 | 2.1 | 0.4 |
+   | `for (x of a) s += x` | 5.0 | 1.1 | 4.0 |
+   | sieve to 200,000 | 4.0 | 1.1 | 1.1 |
+   | `p.x + p.y` of 100,000 objects, 10 times | 14.4 | 3.0 | 0.7 |
+   | `o.n += o.m` | 12.8 | 3.8 | 1.3 |
+   | matrices, 100 by 100 | 13.2 | 4.3 | 1.0 |
+   | insertion sort of 2,000 | 9.0 | 1.8 | 0.5 |
+
+   - *What it does not have:* calls, strings, typed arrays, new objects. A loop with one of these on every way round stays in the interpreter.
 4. **Whole functions, and calls between them:** `Context` has the room for the runtime's functions. Calls are most of what Babel and TypeScript do.
 5. **All of a program ahead of time:** once functions are compiled, an `Archive` of them, entered without a first run in the interpreter.
 

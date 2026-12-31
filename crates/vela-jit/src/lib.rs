@@ -8,6 +8,7 @@
 mod archive;
 mod kinds;
 mod lower;
+mod webs;
 
 pub use archive::Archive;
 
@@ -49,7 +50,8 @@ impl Codegen {
     /// slots will have is guessed.
     pub fn compile(&mut self, region: &Region, seen: Option<&Seen>) -> Option<Vec<u8>> {
         self.context.clear();
-        lower::lower(region, &kinds::Kinds::of(region, seen), &*self.isa, &mut self.context.func, &mut self.builder);
+        let webs = webs::Webs::of(region)?;
+        lower::lower(&webs, &kinds::Kinds::of(&webs, seen), &*self.isa, &mut self.context.func, &mut self.builder);
         let code = self.context.compile(&*self.isa, &mut ControlPlane::default()).ok()?;
         // It would not run just anywhere.
         code.buffer.relocs().is_empty().then(|| code.buffer.data().to_vec())

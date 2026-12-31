@@ -1,36 +1,37 @@
-//! What each of a region's slots holds, so that its code keeps a number as a number and not as a
+//! What each variable of a region holds, so that its code keeps a number as a number and not as a
 //! value to be looked at each time.
 //!
-//! A slot has one kind in all of a region. A number is the same value in both its forms, so one
-//! that is sometimes an `i32` and sometimes not is held as a float. What the slots have at the
-//! start is what they had when the loop was found hot, and the code checks it on its way in; what
-//! follows from it is worked out here. `i32` arithmetic is taken to stay in range: the code
-//! leaves where it does not, and is made again without that when it leaves too often.
+//! A variable (see [Webs]) has one kind in all of a region. A number is the same value in both its
+//! forms, so one that is sometimes an `i32` and sometimes not is held as a float. What there is at
+//! the start is what there was when the loop was found hot, and the code checks it on its way in;
+//! what follows from it is worked out here. `i32` arithmetic is taken to stay in range, and what
+//! comes from the heap to be what is there now: the code leaves where it is not, and is made again
+//! without that when it leaves too often.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use crate::webs::Webs;
+use std::collections::{BTreeMap, BTreeSet};
 use vela_vm::tier::{Arith, Bitwise, Kind, Op, Operand, Region, Seen};
 
 pub(crate) struct Kinds {
     kinds: BTreeMap<u16, Kind>,
-    /// The slots whose value from before the loop it may read. The others it writes first.
-    pub given: BTreeSet<u16>,
+    /// Sums of `i32`s that only bitwise operators read, by way of each other: they are exact in
+    /// 64 bits, and all that is read of them is the low 32.
+    wide: BTreeSet<u16>,
 }
 
 fn join(a: Option<Kind>, b: Option<Kind>) -> Option<Kind> {
-    Some(match (a, b) {
-        (None, kind) | (kind, None) => return kind,
-        (Some(a), Some(b)) if a == b => a,
-        (Some(Kind::Int | Kind::Float), Some(Kind::Int | Kind::Float)) => Kind::Float,
-        _ => Kind::Other,
-    })
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.or(b)),
+        (kind, None) | (None, kind) => kind,
+    }
 }
 
 impl Kinds {
-    pub(crate) fn of(region: &Region, seen: Option<&Seen>) -> Self {
-        let given = given(region);
+    pub(crate) fn of(webs: &Webs, seen: Option<&Seen>) -> Self {
+        let region = &webs.region;
         let written: BTreeSet<u16> = region.steps.iter().filter_map(|step| step.op.dst()).collect();
         let mut known: BTreeMap<u16, Kind> = BTreeMap::new();
-        for &slot in &given {
+        for &slot in &webs.given {
             match seen {
                 Some(seen) => drop(known.insert(slot, seen.slots[usize::from(slot)])),
                 // One it only reads can be anything. What it writes says what the others are.
@@ -38,96 +39,146 @@ impl Kinds {
                 None => {}
             }
         }
-        let careful = seen.is_some_and(|seen| seen.again);
-        settle(region, &mut known, careful);
+        let mut kinds = Self { kinds: known, wide: BTreeSet::new() };
+        kinds.settle(region, seen);
         // What only depends on itself, as a counter does.
-        let left: Vec<u16> = written.iter().copied().filter(|slot| !known.contains_key(slot)).collect();
-        for slot in left {
-            known.entry(slot).or_insert(Kind::Int);
-            settle(region, &mut known, careful);
+        for slot in written {
+            if !kinds.kinds.contains_key(&slot) {
+                kinds.kinds.insert(slot, Kind::Int);
+                kinds.settle(region, seen);
+            }
         }
-        Self { kinds: known, given }
+        kinds.wide = kinds.sums(webs);
+        kinds
     }
 
     pub(crate) fn get(&self, slot: u16) -> Kind {
         self.kinds.get(&slot).copied().unwrap_or(Kind::Other)
     }
-}
 
-/// Adds what the steps write until nothing changes: kinds only grow, so that ends.
-fn settle(region: &Region, known: &mut BTreeMap<u16, Kind>, careful: bool) {
-    loop {
-        let mut changed = false;
-        for step in &region.steps {
-            let Some(dst) = step.op.dst() else { continue };
-            let old = known.get(&dst).copied();
-            let new = join(old, result(&step.op, known, careful));
-            if new != old {
-                known.extend(new.map(|kind| (dst, kind)));
-                changed = true;
+    pub(crate) fn is_wide(&self, slot: u16) -> bool {
+        self.wide.contains(&slot)
+    }
+
+    /// Adds what the steps write until nothing changes: kinds only grow, so that ends.
+    fn settle(&mut self, region: &Region, seen: Option<&Seen>) {
+        loop {
+            let mut changed = false;
+            for (at, step) in region.steps.iter().enumerate() {
+                let Some(dst) = step.op.dst() else { continue };
+                let old = self.kinds.get(&dst).copied();
+                let new = join(old, self.result(&step.op, at, seen));
+                if new != old {
+                    self.kinds.extend(new.map(|kind| (dst, kind)));
+                    changed = true;
+                }
             }
-        }
-        if !changed {
-            return;
+            if !changed {
+                return;
+            }
         }
     }
-}
 
-/// What a step writes, when that is known already.
-fn result(op: &Op, known: &BTreeMap<u16, Kind>, careful: bool) -> Option<Kind> {
-    let slot = |slot: u16| known.get(&slot).copied();
-    let operand = |operand| match operand {
-        Operand::Slot(at) => slot(at),
-        Operand::Int(_) => Some(Kind::Int),
-    };
-    let int = if careful { Kind::Float } else { Kind::Int };
-    match *op {
-        Op::Const { bits, .. } => Some(Kind::of(bits)),
-        Op::Move { src, .. } | Op::Read { src, .. } | Op::Write { src, .. } => slot(src),
-        Op::Load { .. } => Some(Kind::Other),
-        Op::Arith { op: Arith::Div, .. } | Op::Negate { .. } => Some(Kind::Float),
-        Op::Arith { op: Arith::Rem, .. } => Some(Kind::Int),
-        Op::Arith { a, b, .. } => match (operand(a), operand(b)) {
-            (Some(Kind::Float), _) | (_, Some(Kind::Float)) => Some(Kind::Float),
-            (Some(Kind::Int), Some(Kind::Int)) => Some(int),
-            (None, _) | (_, None) => None,
-            _ => Some(Kind::Other),
-        },
-        // An unsigned one can be more than an `i32` has.
-        Op::Bitwise { op: Bitwise::UShr, .. } => Some(int),
-        Op::Bitwise { .. } => Some(Kind::Int),
-        Op::Number { src, .. } => match slot(src) {
-            Some(Kind::Int | Kind::Float) | None => slot(src),
-            _ => Some(Kind::Float),
-        },
-        Op::Order { .. } | Op::Truthy { .. } => Some(Kind::Bool),
-        Op::Store { .. } | Op::Jump { .. } | Op::JumpOrder { .. } | Op::JumpTruthy { .. } | Op::JumpNumber { .. } => None,
+    /// What step `at` writes, when that is known already.
+    fn result(&self, op: &Op, at: usize, seen: Option<&Seen>) -> Option<Kind> {
+        let careful = seen.is_some_and(|seen| seen.again);
+        let slot = |slot: u16| self.kinds.get(&slot).copied();
+        let operand = |operand| match operand {
+            Operand::Slot(at) => slot(at),
+            Operand::Int(_) => Some(Kind::Int),
+        };
+        let int = if careful { Kind::Float } else { Kind::Int };
+        match *op {
+            Op::Const { bits, .. } => Some(Kind::of(bits)),
+            Op::Move { src, .. } | Op::Read { src, .. } | Op::Write { src, .. } => slot(src),
+            Op::Load { .. } | Op::Element { .. } | Op::Property { .. } => {
+                Some(seen.filter(|_| !careful).and_then(|seen| seen.found[at]).unwrap_or(Kind::Other))
+            }
+            Op::ArrayLength { .. } => Some(Kind::Int),
+            Op::Arith { op: Arith::Div, .. } | Op::Negate { .. } => Some(Kind::Float),
+            Op::Arith { op: Arith::Rem, .. } => Some(Kind::Int),
+            Op::Arith { a, b, .. } => match (operand(a), operand(b)) {
+                (Some(Kind::Float), _) | (_, Some(Kind::Float)) => Some(Kind::Float),
+                (Some(Kind::Int), Some(Kind::Int)) => Some(int),
+                (None, _) | (_, None) => None,
+                _ => Some(Kind::Other),
+            },
+            // An unsigned one can be more than an `i32` has.
+            Op::Bitwise { op: Bitwise::UShr, .. } => Some(int),
+            Op::Bitwise { .. } => Some(Kind::Int),
+            Op::Number { src, .. } => match slot(src) {
+                Some(Kind::Int | Kind::Float) | None => slot(src),
+                _ => Some(Kind::Float),
+            },
+            Op::Order { .. } | Op::Truthy { .. } => Some(Kind::Bool),
+            Op::Store { .. }
+            | Op::SetElement { .. }
+            | Op::SetProperty { .. }
+            | Op::Within { .. }
+            | Op::Jump { .. }
+            | Op::JumpOrder { .. }
+            | Op::JumpTruthy { .. }
+            | Op::JumpNumber { .. }
+            | Op::JumpIs { .. } => None,
+        }
     }
-}
 
-/// The slots that some way from the start reads before it writes them.
-fn given(region: &Region) -> BTreeSet<u16> {
-    let labels: HashMap<i32, usize> = region.labels.iter().map(|&(place, at)| (place, at as usize)).collect();
-    // What each step's way on reads, from the last step up, until that is all.
-    let mut live: Vec<BTreeSet<u16>> = vec![BTreeSet::new(); region.steps.len() + 1];
-    loop {
-        let mut changed = false;
-        for (at, step) in region.steps.iter().enumerate().rev() {
-            let mut now: BTreeSet<u16> = step.op.targets().filter_map(|to| labels.get(&to)).flat_map(|&to| live[to].iter().copied()).collect();
-            if step.op.targets().next().is_none() {
-                now.extend(&live[at + 1]);
+    /// See [Self::wide].
+    fn sums(&self, webs: &Webs) -> BTreeSet<u16> {
+        /// A sum of this many sums is still far below 2^53, up to where a float is exact too.
+        const DEEPEST: u32 = 16;
+        let steps = &webs.region.steps;
+        let sum = |op: &Op| match *op {
+            Op::Arith { op: Arith::Add | Arith::Sub, dst, a, b } => Some((dst, [a, b])),
+            _ => None,
+        };
+        // How many sums each is made of at most. One that is made of itself only gets deeper, until
+        // it is out for good.
+        let mut depths: BTreeMap<u16, u32> = BTreeMap::new();
+        let mut out: BTreeSet<u16> = webs.given.clone();
+        out.extend(steps.iter().filter(|step| sum(&step.op).is_none()).filter_map(|step| step.op.dst()));
+        loop {
+            let mut changed = false;
+            for (dst, sides) in steps.iter().filter_map(|step| sum(&step.op)).filter(|(dst, _)| !out.contains(dst)).collect::<Vec<_>>() {
+                let depth = |side| match side {
+                    Operand::Int(_) => Some(0),
+                    Operand::Slot(slot) => depths.get(&slot).copied().or((self.get(slot) == Kind::Int).then_some(0)),
+                };
+                let Some(depth) = depth(sides[0]).zip(depth(sides[1])).map(|(a, b)| 1 + a.max(b)) else { continue };
+                if depth > DEEPEST {
+                    depths.remove(&dst);
+                    changed |= out.insert(dst);
+                } else if depths.get(&dst).is_none_or(|&old| old < depth) {
+                    depths.insert(dst, depth);
+                    changed = true;
+                }
             }
-            if let Some(dst) = step.op.dst() {
-                now.remove(&dst);
-            }
-            now.extend(step.op.sources());
-            if now != live[at] {
-                live[at] = now;
-                changed = true;
+            if !changed {
+                break;
             }
         }
-        if !changed {
-            return std::mem::take(&mut live[labels[&0]]);
+        // Those that nothing else reads, until no more go.
+        let mut wide: BTreeSet<u16> = depths.into_keys().collect();
+        loop {
+            let mut gone = BTreeSet::new();
+            for step in steps {
+                let into = sum(&step.op);
+                let fits = matches!(step.op, Op::Bitwise { .. }) || into.is_some_and(|(dst, _)| wide.contains(&dst));
+                if !fits {
+                    gone.extend(step.op.sources().filter(|slot| wide.contains(slot)));
+                }
+                // One of a sum that is held as a number is a number.
+                if let Some((dst, sides)) = into
+                    && wide.contains(&dst)
+                    && sides.iter().any(|side| matches!(side, Operand::Slot(slot) if !wide.contains(slot) && self.get(*slot) != Kind::Int))
+                {
+                    gone.insert(dst);
+                }
+            }
+            if gone.is_empty() {
+                return wide;
+            }
+            wide.retain(|slot| !gone.contains(slot));
         }
     }
 }

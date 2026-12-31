@@ -5086,7 +5086,7 @@ handlers! {
     /// `new Promise(executor)` returned or threw into its synthetic frame.
     /// A loop that has machine code.
     Loop { at } => fn op_loop(code, pc, cx) {
-        match cx.program.natives.enter(code, at, pc, registers!(), cx.vm.heap.cells.all_mut(), &mut cx.steps) {
+        match cx.program.natives.enter(code, at, pc, registers!(), &mut cx.vm.heap, &cx.vm.sites, &mut cx.steps) {
             Some(crate::tier::Left::At(to)) if to != pc => next!(to),
             // The first instruction, by itself, in the `match` loop: here it is this one again.
             Some(crate::tier::Left::At(_)) | None => slow!(fallback),

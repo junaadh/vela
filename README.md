@@ -496,7 +496,7 @@ The [language guide](docs/language.md) lists each feature with its status and di
 
 ## Performance
 
-Vela starts every program in its interpreter and makes machine code only of hot loops of numbers so far. That makes it quick to start and light on short programs, while Node is faster at most long, hot computations.
+Vela starts every program in its interpreter and makes machine code only of hot loops over numbers, arrays and objects so far. That makes it quick to start and light on short programs, while Node is faster at most long, hot computations.
 
 Measured on 2026-12-26 on Apple silicon, against Node 26.12.1.
 

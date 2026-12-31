@@ -46,7 +46,8 @@ mod weak;
 
 use arena::Chunks;
 pub(crate) use promise::{AsyncStep, RESUME_FULFILLED, RESUME_REJECTED};
-use record::{Kind, Links, NO_CLASS_CALL, ObjectRec};
+pub(crate) use record::ObjectRec;
+use record::{Kind, Links, NO_CLASS_CALL};
 
 /// What a structure costs, roughly, counted against the heap limit.
 const SHAPE_BYTES: usize = 64;
@@ -189,6 +190,12 @@ impl<T: AnyBitPattern> Slab<T> {
     #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
     pub(crate) fn all_mut(&mut self) -> &mut [T] {
         &mut self.items[..self.len]
+    }
+
+    /// Where the slots are, which is where they stay.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    pub(crate) fn start_mut(&mut self) -> *mut T {
+        self.items.as_mut_ptr()
     }
 
     /// Bytes of the slots used so far, free ones among them included.
@@ -768,7 +775,7 @@ const INDEX_PROPS: u16 = 64;
 /// `length` is read-only (a frozen array's is without it).
 const LENGTH_FIXED: u16 = 128;
 /// The array's elements and length are in `Heap::sparse`, and its record has none.
-const SPARSE: u16 = 256;
+pub(crate) const SPARSE: u16 = 256;
 /// What `Object.freeze` and the like set.
 const INTEGRITY: u16 = NOT_EXTENSIBLE | SEALED | FROZEN;
 
@@ -1169,7 +1176,7 @@ pub(crate) struct Heap {
     key_atoms: Vec<(u64, u32)>,
     /// `Array.prototype` or `Object.prototype` has had an index property: reading or
     /// writing an index an array lacks must look up the chain. Never cleared.
-    proto_indices: bool,
+    pub(crate) proto_indices: bool,
     /// The object `new` made last and the constructor it calls, until the construction
     /// ends: what `new.target` is in a function whose `this` is that object. Roots.
     pub(crate) constructing: Option<(Val, Val)>,

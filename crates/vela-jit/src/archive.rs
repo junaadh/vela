@@ -2,15 +2,15 @@
 
 use crate::{Codegen, Processor};
 use std::collections::{HashMap, HashSet};
-use vela_vm::tier::{Region, bits};
+use vela_vm::tier::{Region, bits, layout};
 
 const MAGIC: &[u8; 8] = b"VELAAOT1";
 
 /// What the code depends on beside its region: the processor, the system, and how values and
 /// steps look (the version covers what the steps mean).
 fn stamp() -> String {
-    let values = [bits::INT_TOP, bits::NUM_MAX, bits::UNDEFINED, bits::NULL, bits::FALSE, bits::UNINIT, bits::CELL_TOP];
-    format!("{} {} {} {values:x?}", env!("CARGO_PKG_VERSION"), std::env::consts::ARCH, std::env::consts::OS)
+    let values = [bits::INT_TOP, bits::NUM_MAX, bits::UNDEFINED, bits::NULL, bits::FALSE, bits::UNINIT, bits::CELL_TOP, bits::OBJECT_TOP, bits::HOLE];
+    format!("{} {} {} {values:x?} {:?}", env!("CARGO_PKG_VERSION"), std::env::consts::ARCH, std::env::consts::OS, layout::ALL)
 }
 
 /// The code of a program's loops.

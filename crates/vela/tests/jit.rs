@@ -47,6 +47,13 @@ fn a_loop_that_ends_soon_is_not() {
     assert_eq!((result, loops), (Ok(Value::Number(499500.0)), 0));
 }
 
+/// Sums that only bitwise operators read are not held to 32 bits, nor taken for floats.
+#[test]
+fn hashes_wrap_as_they_should() {
+    same("let h = 0; for (let i = 0; i < 300000; i++) h = ((h << 5) - h + i) | 0; h").unwrap();
+    same("let h = 7, last = 0; for (let i = 0; i < 300000; i++) { last = (h << 7) + h - i; h = last ^ (h >>> 3); } h + last").unwrap();
+}
+
 /// What code was made for changes while it runs: numbers that leave `i32`, then a string.
 #[test]
 fn values_may_change_kind() {
@@ -121,13 +128,38 @@ fn code_can_be_made_ahead_of_time() {
     assert_eq!(run(Jit::Ahead, &[]), (expected, 0));
 }
 
-/// Against what Node gives (fixtures/jit_loops.cjs has the values).
+/// Elements, lengths and own properties, read and written; then the arrays and objects change.
+#[test]
+fn loops_over_arrays_and_objects_are_compiled() {
+    same("const a = [1, 2.5, 3]; let s = 0; for (let i = 0; i < 300000; i++) { s += a[i % a.length]; a[i % 3] = i; } s").unwrap();
+    same("const a: number[] = []; for (let i = 0; i < 300000; i++) a[i] = i; let s = 0; for (const x of a) s += x; s").unwrap();
+    same("const o = { n: 0, m: 1 }; for (let i = 0; i < 300000; i++) { o.n += o.m; o.m = i & 3; } o.n").unwrap();
+    // A hole, another structure, a getter and a frozen array, once the code is there.
+    let changes = "let a: any = [1, 2, 3, 4], o: any = { v: 1 }, s = 0, gets = 0;
+        for (let i = 0; i < 400000; i++) {
+          if (i === 150000) delete a[2];
+          if (i === 200000) o = { w: 1, v: 2 };
+          if (i === 250000) o = { get v() { gets++; return 3; } };
+          if (i === 300000) a = Object.freeze([5, 6, 7, 8]);
+          s += (a[i & 3] ?? 100) + o.v;
+        }
+        s + gets";
+    same(changes).unwrap();
+}
+
+/// Against what Node gives: loops of numbers, and over arrays and objects of every kind.
 #[cfg(all(feature = "cli", feature = "node"))]
 #[test]
 fn random_loops_give_what_node_gives() {
-    for mode in ["0", "hot", "always"] {
-        let mut vela = std::process::Command::new(env!("CARGO_BIN_EXE_vela"));
-        let output = vela.args(["tests/fixtures/jit_loops.cjs", "1", "400"]).env("VELA_JIT", mode).output().unwrap();
-        assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/jit_loops.txt"), "{mode}: {}", String::from_utf8_lossy(&output.stderr));
+    let fixtures = [
+        ("tests/fixtures/jit_loops.cjs", include_str!("fixtures/jit_loops.txt")),
+        ("tests/fixtures/jit_heap.cjs", include_str!("fixtures/jit_heap.txt")),
+    ];
+    for (fixture, expected) in fixtures {
+        for mode in ["0", "hot", "always"] {
+            let mut vela = std::process::Command::new(env!("CARGO_BIN_EXE_vela"));
+            let output = vela.args([fixture, "2", "400"]).env("VELA_JIT", mode).env("VELA_ERRORS", "node").output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{fixture} {mode}: {}", String::from_utf8_lossy(&output.stderr));
+        }
     }
 }
