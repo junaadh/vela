@@ -28,6 +28,10 @@ pub struct Program {
     /// Conditions for the `exports` of packages, here and when the program runs.
     #[arg(short = 'C', long, value_name = "CONDITION")]
     conditions: Vec<String>,
+    /// Make machine code of its loops now, and not when they are hot.
+    #[cfg(feature = "jit")]
+    #[arg(long, conflicts_with = "executable")]
+    native: bool,
     /// The `vela` to put the program in, for another system: this one unless given.
     #[arg(long, value_name = "FILE", value_hint = clap::ValueHint::FilePath)]
     executable: Option<PathBuf>,
@@ -36,6 +40,13 @@ pub struct Program {
 impl Program {
     pub fn node_options(&self) -> Option<&str> {
         self.node_options.as_deref()
+    }
+
+    fn native(&self) -> bool {
+        #[cfg(feature = "jit")]
+        return self.native;
+        #[cfg(not(feature = "jit"))]
+        false
     }
 }
 
@@ -158,21 +169,33 @@ pub fn compile(program: &Program, mut options: Vec<String>, style: Style) -> Res
     };
     let code = match program.executable {
         // Its compiled code would be another's.
-        Some(_) => Vec::new(),
-        None => compiled(&application, &modules, loader)?,
+        Some(_) => Code::default(),
+        None => compiled(&application, &modules, loader, program.native())?,
     };
-    application.code = &code;
+    application.code = &code.bytecode;
+    application.native = &code.native;
     let executable = program.executable.clone().map_or_else(this_executable, Ok)?;
     let written = Base::read(&executable).and_then(|base| base.write(&application, &output));
     // `--build-sea` says so of itself.
     written.map_err(|problem| problem.trim_start_matches("Error: ").to_owned())?;
     let size: usize = contents.iter().map(|(_, content)| content.len()).sum();
-    println!("{}: {} files, {} KiB, and {} KiB of compiled code", output.display(), contents.len(), size.div_ceil(1024), code.len().div_ceil(1024));
+    println!("{}: {} files, {} KiB, and {} KiB of compiled code", output.display(), contents.len(), size.div_ceil(1024), code.bytecode.len().div_ceil(1024));
+    if program.native() {
+        println!("{} loops as machine code, {} KiB", code.loops, code.native.len().div_ceil(1024));
+    }
     Ok(0)
 }
 
-/// The compiled code of `modules`, made where the application will have them.
-fn compiled(application: &Application, modules: &[(PathBuf, bool)], loader: LoaderConfig) -> Result<Vec<u8>, Error> {
+#[derive(Default)]
+struct Code {
+    bytecode: Vec<u8>,
+    native: Vec<u8>,
+    loops: usize,
+}
+
+/// The compiled code of `modules`, made where the application will have them, and with `native`
+/// the machine code of their loops.
+fn compiled(application: &Application, modules: &[(PathBuf, bool)], loader: LoaderConfig, native: bool) -> Result<Code, Error> {
     // This process makes one application, and what is mounted stays.
     let application = Application::read(application.bytes().leak())?;
     embedded::mount(Tree::new(application.files.iter().copied()));
@@ -181,5 +204,13 @@ fn compiled(application: &Application, modules: &[(PathBuf, bool)], loader: Load
     let mut lints = LintConfig::new();
     lints.set(Selector::Group(Group::All), Level::Allow);
     rt.set_lints(lints);
-    Ok(rt.embeddable_code(modules)?)
+    let (bytecode, roots) = rt.embeddable_code(modules)?;
+    let mut code = Code { bytecode, ..Default::default() };
+    #[cfg(feature = "jit")]
+    if native {
+        (code.native, code.loops) = rt.embeddable_native(&roots).ok_or("--native: there is no machine code for this processor")?;
+    }
+    #[cfg(not(feature = "jit"))]
+    let _ = (native, roots, &mut code);
+    Ok(code)
 }

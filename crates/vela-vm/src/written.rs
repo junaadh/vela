@@ -32,12 +32,12 @@ impl Program {
     fn made_at(&self, pc: usize, slot: u16) -> Option<(usize, Insn)> {
         let start = self.entry_of(pc)?;
         let (at, insn) = (start..pc).rev().find_map(|at| {
-            let insn = self.code.get(at)?.get().plain();
+            let insn = self.insn(at)?.plain();
             (insn.dst() == Some(slot)).then_some((at, insn))
         })?;
         // A jump past it: one of several values (`(a ? f : g)()`).
         let past = (start..at).any(|from| {
-            let to = match self.code[from].get() {
+            let to = match self.known(from) {
                 Insn::Jump { target } => target as usize,
                 Insn::JumpIfNotLess { target, .. }
                 | Insn::JumpIfNotGreater { target, .. }
@@ -59,9 +59,9 @@ impl Program {
     /// one: the last to set it is a call of a function the program has no name for.
     fn steps_to(&self, pc: usize, slot: u16) -> bool {
         let Some(start) = self.entry_of(pc) else { return false };
-        let set = (start..pc).rev().find(|&at| self.code[at].get().plain().dst() == Some(slot));
+        let set = (start..pc).rev().find(|&at| self.known(at).plain().dst() == Some(slot));
         let Some(at) = set else { return false };
-        let Insn::CallValue { args, .. } = self.code[at].get().plain() else { return false };
+        let Insn::CallValue { args, .. } = self.known(at).plain() else { return false };
         let Some(&callee) = self.operands.get(args as usize) else { return false };
         matches!(self.made_at(at, callee as u16), Some((at, Insn::GetGlobal { cell, .. }))
             if self.global_name(at, cell).is_none_or(|name| name.starts_with('%')))
@@ -113,7 +113,7 @@ impl Vm {
                 format!("[{}]", items.collect::<Option<Vec<_>>>()?.join(","))
             }
             Insn::NewObject { .. } => {
-                let given = (at..pc).filter(|&at| match program.code[at].get() {
+                let given = (at..pc).filter(|&at| match program.known(at) {
                     Insn::DefineProp { site, .. } => self.site(program, site).is_some_and(|site| site.obj == slot),
                     _ => false,
                 });
@@ -222,7 +222,7 @@ impl Vm {
     pub(crate) fn iterated(&self, program: &Program, value: Val) -> Option<String> {
         let calls = self.call_sites(program, 0).skip(1).map(|site| (site.program, site.pc as usize));
         let (program, pc) = { calls }.find(|(program, pc)| program.frame(*pc).is_some())?;
-        let Insn::CallValue { args, .. } = program.code.get(pc)?.get() else {
+        let Insn::CallValue { args, .. } = program.insn(pc)? else {
             return None;
         };
         let op = |at: u32| program.operands.get(at as usize).copied();

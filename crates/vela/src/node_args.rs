@@ -261,7 +261,7 @@ switches! {
     experimental_import_meta_resolve, no_experimental_import_meta_resolve, "experimental-import-meta-resolve", "Let import.meta.resolve take the URL to start from as its second argument.", false;
     experimental_wasm_modules, no_experimental_wasm_modules, "experimental-wasm-modules", "Import WebAssembly files as modules: always on.", true;
     entry_url, no_entry_url, "entry-url", "The program is a URL, not a file.", false;
-    jitless, no_jitless, "jitless", "Make no machine code: there is no WebAssembly. JavaScript runs without it in any case.", false;
+    jitless, no_jitless, "jitless", "Make no machine code: the interpreter runs all JavaScript, and there is no WebAssembly.", false;
     experimental_websocket, no_experimental_websocket, "experimental-websocket", "Provide the WebSocket global.", true;
     experimental_webstorage, no_experimental_webstorage, "experimental-webstorage", "Provide the Web Storage globals.", true;
     force_node_api_uncaught_exceptions_policy, no_force_node_api_uncaught_exceptions_policy, "force-node-api-uncaught-exceptions-policy", "Report what thread-safe functions of addons throw as uncaught.", false;

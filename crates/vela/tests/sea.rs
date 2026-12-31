@@ -231,6 +231,26 @@ a note [ 'one.html', 'two.html' ]
 }
 
 /// Of a program neither `NODE_OPTIONS` nor arguments that are `vela`'s own are `vela`'s.
+/// With `--native` its loops are machine code before it runs: here none can be made then.
+#[cfg(feature = "jit")]
+#[test]
+fn a_program_can_have_the_machine_code_of_its_loops() {
+    let files = [
+        ("main.ts", "import { sum } from './sum.ts';\nimport total from './total.cjs';\nconsole.log(sum(400000), total(400000));"),
+        ("sum.ts", "export function sum(n: number): number { let s = 0; for (let i = 0; i < n; i++) s += i % 3; return s; }"),
+        ("total.cjs", "module.exports = (n) => { let t = 0; while (n > 0) { t = (t + n) | 0; n -= 1; } return t; };"),
+    ];
+    let dir = folder("native", &files);
+    let compiled = vela(&dir, &["compile", "main.ts", "-o", "tool", "--native"]);
+    assert!(compiled.status.success(), "{compiled:?}");
+    let said = text(&compiled.stdout);
+    assert!(said.contains(" loops as machine code, "), "{said}");
+    for mode in ["0", "ahead", "hot"] {
+        let output = Command::new(dir.join("tool")).env("VELA_JIT", mode).output().unwrap();
+        prints(&output, "399999 -1604178624\n");
+    }
+}
+
 #[test]
 fn a_program_has_its_command_line_and_environment_to_itself() {
     let main = "const { Worker, isMainThread } = require('worker_threads');

@@ -79,7 +79,7 @@ pub(crate) const ATOM_NAMES: [&str; 22] = [
 /// The largest number bits. Arithmetic on canonical NaNs only makes canonical NaNs (on
 /// x86-64 `0xFFF8…`, on AArch64 `0x7FF8…`), so every number is at most this; values from
 /// outside go through [`Val::num_canonical`].
-const NUM_MAX: u64 = 0xFFF8_0000_0000_0000;
+pub(crate) const NUM_MAX: u64 = 0xFFF8_0000_0000_0000;
 
 /// Which form of number a value's bits hold, and the `i32` itself. Read through `rb!`,
 /// the value loads into an integer register: a float's value is loaded apart (`rf!`).
@@ -144,14 +144,14 @@ const SYMBOL_BASE: u64 = 16;
 /// of one number are the same value everywhere but in their bits.
 const INT_BIT: u64 = 1 << 47;
 /// The top 17 bits of an `i32` number: `TAG_SPECIAL` and `INT_BIT`.
-const INT_TOP: u64 = TAG_SPECIAL << 1 | 1;
+pub(crate) const INT_TOP: u64 = TAG_SPECIAL << 1 | 1;
 /// A string constant's id, or, with `SHORT_BIT`, a short string itself: its length from bit
 /// 40, its units in the low 40 bits (Swift's small strings).
 const TAG_STR: u64 = 0xFFFA;
 const SHORT_BIT: u64 = 1 << 47;
 const TAG_FN: u64 = 0xFFFB;
 const TAG_CLOSURE: u64 = 0xFFFC;
-const TAG_CELL: u64 = 0xFFFD;
+pub(crate) const TAG_CELL: u64 = 0xFFFD;
 /// A heap string: its block in the high 24 payload bits, its length in the low 24.
 const TAG_HEAP_STR: u64 = 0xFFFE;
 /// An object, by index in the heap's object slab; with `ARRAY_BIT`, an array, by index in

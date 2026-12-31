@@ -185,6 +185,12 @@ impl<T: AnyBitPattern> Slab<T> {
         self.items.get_mut(index as usize)
     }
 
+    /// The slots used so far, free ones among them included.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    pub(crate) fn all_mut(&mut self) -> &mut [T] {
+        &mut self.items[..self.len]
+    }
+
     /// Bytes of the slots used so far, free ones among them included.
     fn bytes(&self) -> usize {
         self.len * (size_of::<T>() + 1)

@@ -53,7 +53,7 @@ impl Program {
                     pc,
                     notes: Vec::new(),
                 };
-                let text = line.insn(self.code[pc].get());
+                let text = line.insn(self.known(pc));
                 if line.notes.is_empty() {
                     writeln!(out, "{pc:5}  {text}").unwrap();
                 } else {
@@ -70,7 +70,7 @@ impl Program {
     /// are written by declarations and by the call itself, which no instruction shows).
     fn constants(&self, info: &FuncInfo, range: Range<usize>) -> HashMap<u32, String> {
         let mut writes: HashMap<u32, u32> = HashMap::new();
-        for insn in self.code[range.clone()].iter().map(std::cell::Cell::get) {
+        for insn in range.clone().map(|pc| self.known(pc)) {
             if let Some(dst) = insn.dst() {
                 *writes.entry(u32::from(dst)).or_default() += 1;
             }
@@ -78,7 +78,7 @@ impl Program {
         let first_free = info.locals + info.params;
         let mut constants: HashMap<u32, String> = HashMap::new();
         let mut loads: HashMap<u32, u32> = HashMap::new();
-        for insn in self.code[range].iter().map(|insn| insn.get().plain()) {
+        for insn in range.map(|pc| self.known(pc).plain()) {
             let (dst, text) = match insn {
                 Insn::Undef { dst } => (dst, "undefined".to_owned()),
                 Insn::Null { dst } => (dst, "null".to_owned()),
@@ -124,7 +124,7 @@ impl Program {
 #[cfg(all(feature = "pairs", feature = "threaded"))]
 impl Program {
     pub(crate) fn line(&self, constants: &HashMap<u32, String>, pc: usize) -> String {
-        let insn = self.code[pc].get();
+        let insn = self.known(pc);
         // Strings of code loaded at runtime are on the heap: only their place is known here.
         if let Insn::Str { dst, value } = insn && value as usize >= self.strs.len() {
             return format!("str r{dst}, #{value}");
@@ -148,6 +148,8 @@ impl Line<'_> {
         let p = self.program;
         match insn {
             Undecoded {} => op("undecoded", String::new()),
+            // Its number: a listing shows what it stands for.
+            Loop { at } => op("loop", at.to_string()),
             EachNext { kind } => op("each.next", format!("{kind}")),
             PromiseDone { caught } => op("promise.done", format!("{caught}")),
             // dst only

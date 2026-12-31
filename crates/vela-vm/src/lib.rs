@@ -33,6 +33,7 @@ mod snapshot;
 mod sort;
 mod switch;
 mod table;
+pub mod tier;
 mod names;
 mod native;
 mod random;
@@ -604,6 +605,8 @@ pub struct Program {
     pool_owner: Option<*const Program>,
     /// What the host keeps with it (see [Program::keep]).
     kept: Option<Box<dyn std::any::Any + Send + Sync>>,
+    /// Its loops that have machine code (see [tier]).
+    natives: tier::Natives,
     /// Where the program's [EACH_CODE] cells for `array.forEach(f)` and its kin are: what
     /// `f` returns to (see [Program::each_pc]).
     each_at: u32,
@@ -954,13 +957,13 @@ impl Program {
 
     /// Whether the call at `pc` constructs: `new f()` or `super()`.
     fn constructs(&self, pc: usize) -> bool {
-        matches!(self.code.get(pc + 1).map(|insn| insn.get()), Some(load::Insn::ConstructResult { .. }))
+        matches!(self.insn(pc + 1), Some(load::Insn::ConstructResult { .. }))
             || self.arms_super(pc)
     }
 
     /// Whether the `CallThis`/`CallSpread` at `pc` is `super(...)`.
     fn arms_super(&self, pc: usize) -> bool {
-        match self.code.get(pc.wrapping_sub(1)).map(|insn| insn.get()) {
+        match self.insn(pc.wrapping_sub(1)) {
             Some(load::Insn::ArmSuper {}) => true,
             Some(load::Insn::Native { args, .. }) => {
                 self.operands.get(args as usize).copied() == Some(crate::native::id::ARM_NEW_TARGET)
@@ -1073,6 +1076,7 @@ impl Program {
                 frames: Default::default(),
                 pool_owner: Some(main),
                 kept: None,
+                natives: Default::default(),
                 each_at: 0,
             })
         };
@@ -1231,6 +1235,7 @@ impl Program {
             frames: Default::default(),
             pool_owner: None,
             kept: None,
+            natives: Default::default(),
             each_at: each_at as u32,
         }
     }
@@ -1509,6 +1514,8 @@ pub struct Vm {
     stack_memo: StackMemo,
     /// The room the last call across programs had for its frames, for the next one.
     spare_frames: Vec<Frame>,
+    /// What makes machine code of hot loops, if anything does (see [tier]).
+    tier: Option<tier::Tier>,
 }
 
 
@@ -4944,7 +4951,13 @@ impl Vm {
         }
         // Nested interpreters reserve fuel until they return. A deep chain of
         // host callbacks must not tie up a whole FUEL block at each level.
-        let block = if self.nesting == 0 { FUEL } else { 64 };
+        let block = match &self.tier {
+            // So that every few jumps one asks for more, and has its loop looked at. Not one step:
+            // an instruction that takes two before it does anything would start over for ever.
+            Some(tier) if tier.when == tier::When::Always => 4,
+            _ if self.nesting == 0 => FUEL,
+            _ => 64,
+        };
         // Never the last ones, which a regular expression may need.
         let fuel = self.heap.steps.div_ceil(2).min(block);
         self.heap.steps -= fuel;
@@ -5849,7 +5862,7 @@ impl Vm {
     /// Where to go on after a property write that failed in sloppy code, which ignores it.
     fn skip_sloppy_write(&self, program: &Program) -> Option<(usize, usize, usize)> {
         let pc = self.fault_pc;
-        if !matches!(program.code.get(pc)?.get(), Insn::SetProp { .. } | Insn::SetIndex { .. }) {
+        if !matches!(program.insn(pc)?, Insn::SetProp { .. } | Insn::SetIndex { .. }) {
             return None;
         }
         if !self.sloppy_at(program, pc) {
@@ -6739,7 +6752,7 @@ impl Vm {
         }
         let here = self.fault_pc;
         if here + 1 != ret_pc
-            || !matches!(program.code.get(here).map(Cell::get), Some(Insn::CallValue { .. }))
+            || !matches!(program.insn(here), Some(Insn::CallValue { .. }))
         {
             return Ok(None);
         }
@@ -7110,7 +7123,7 @@ impl Vm {
         let frame = program.frame_at(here).unwrap_or(0) as usize;
         let top = base + frame;
         let scratch = (frame as u32).saturating_sub(1);
-        let (dst, ret) = match program.code.get(here).map(|insn| insn.get().plain()) {
+        let (dst, ret) = match program.insn(here).map(Insn::plain) {
             Some(_) if call.again => {
                 self.await_result(here, base);
                 (scratch, here)
@@ -7168,7 +7181,7 @@ impl Vm {
     #[inline(never)]
     fn spread_with_getters(&mut self, program: &Program, limits: &Limits) -> Result<(usize, usize, usize), RunError> {
         let here = self.fault_pc;
-        let Some(Insn::CopyProps { dst, args }) = program.code.get(here).map(Cell::get) else {
+        let Some(Insn::CopyProps { dst, args }) = program.insn(here) else {
             return Err(RunError::Fault(Fault::SpreadGetters));
         };
         let base = self.frames.last().map_or(self.entry_base, |frame| frame.top as usize);
@@ -7299,7 +7312,7 @@ impl Vm {
     }
 
     fn detail_message(&mut self, program: &Program, fault: Fault) -> Option<String> {
-        let insn = program.code.get(self.fault_pc)?.get().plain();
+        let insn = program.insn(self.fault_pc)?.plain();
         // Callee frames start at their caller's `top`.
         let base = self.frames.last().map_or(self.entry_base, |frame| frame.top as usize);
         let reg = |slot: u32| {
@@ -7324,7 +7337,7 @@ impl Vm {
         let written = |slot: u32| self.written(program, at, slot as u16).unwrap_or_else(|| show(reg(slot)));
         // `new f()`: the read of its `prototype`, the object, the call, in that order.
         let constructs = |callee: u16| {
-            let near = |at: usize| program.code.get(at).map(Cell::get);
+            let near = |at: usize| program.insn(at);
             [at.wrapping_sub(1), at, at + 1].into_iter().any(|at| {
                 matches!(near(at), Some(Insn::NewObjectProto { callee: made, .. }) if made == callee)
             })
@@ -7420,7 +7433,7 @@ impl Vm {
             }
             // A `for...of`'s own call of `next`.
             (Fault::NotFunction, Insn::CallThis { args, .. })
-                if matches!(program.code.get(at + 1).map(Cell::get), Some(Insn::StepResult { .. })) =>
+                if matches!(program.insn(at + 1), Some(Insn::StepResult { .. })) =>
             {
                 format!("{} is not a function", self.kind_and_value(program, reg(op(args))))
             }
@@ -7823,7 +7836,7 @@ impl Vm {
     fn capture_task_receiver(&self, program: &Program, caller: &Frame) -> task::TaskReceiver {
         let call_pc = caller_pc(caller, self.heap.tasks.running.len(), &self.awaiting) as usize;
         let caller_base = caller.base as usize;
-        let Some(insn) = program.code.get(call_pc).map(Cell::get) else {
+        let Some(insn) = program.insn(call_pc) else {
             return task::TaskReceiver::None;
         };
         let ops = &program.operands;
@@ -8044,7 +8057,7 @@ impl Vm {
             ReceiverSource::Caller { program, caller, task, awaiting, regs } => {
                 let call_pc = caller_pc(caller, task, awaiting) as usize;
                 let caller_base = caller.base as usize;
-                let insn = program.code.get(call_pc)?.get().plain();
+                let insn = program.insn(call_pc)?.plain();
                 let ops = &program.operands;
                 if let Some(called) = self.converting(caller, task, awaiting, frame_func) {
                     return Some(called);
@@ -8191,7 +8204,7 @@ impl Vm {
     /// The call instruction a receiver was read from.
     fn call_of(receiver: ReceiverSource<'_>) -> Option<Insn> {
         let ReceiverSource::Caller { program, caller, task, awaiting, .. } = receiver else { return None };
-        Some(program.code.get(caller_pc(caller, task, awaiting) as usize)?.get())
+        Some(program.insn(caller_pc(caller, task, awaiting) as usize)?)
     }
 
     /// How many helpers the iterator loop called with `receiver` runs through, and which of
@@ -8216,7 +8229,7 @@ impl Vm {
                 && a.pc == caller.ret_pc as usize
                 && matches!(a.stage, AwaitingStage::Text { .. })
         })?;
-        let Insn::CallValue { args, .. } = program.code.get(caller.ret_pc as usize)?.get() else { return None };
+        let Insn::CallValue { args, .. } = program.insn(caller.ret_pc as usize)? else { return None };
         let slot = *program.operands.get(args as usize)?;
         Some((program, *regs.get(caller.base as usize + slot as usize)?))
     }
@@ -8290,7 +8303,7 @@ impl Vm {
         let base = self.frames.last().map_or(self.entry_base, |frame| frame.top as usize);
         let reg = |slot: u32| self.regs.get(base + slot as usize).copied();
         let op = |at: u32| program.operands.get(at as usize).copied();
-        let callee = match program.code.get(self.fault_pc)?.get() {
+        let callee = match program.insn(self.fault_pc)? {
             Insn::CallValue { args, .. } | Insn::CallThis { args, .. } | Insn::CallSpread { args, .. } => reg(op(args)?)?,
             Insn::CallMethod { args, .. } | Insn::CallMethodSpread { args, .. } => {
                 let at = op(args)? as usize;
@@ -8321,7 +8334,7 @@ impl Vm {
 
     /// The length of the name of the method that the failed instruction was to read and call.
     fn unread_method(&self, program: &Program) -> Option<u32> {
-        let (Insn::CallMethod { args, .. } | Insn::CallMethodSpread { args, .. }) = program.code.get(self.fault_pc)?.get().plain() else {
+        let (Insn::CallMethod { args, .. } | Insn::CallMethodSpread { args, .. }) = program.insn(self.fault_pc)?.plain() else {
             return None;
         };
         let at = *program.operands.get(args as usize)? as usize;
@@ -8859,7 +8872,7 @@ impl Vm {
         macro_rules! objects {
             () => {
                 let at = self.fault_pc;
-                match self.step_operator(program, program.code[at].get(), at, pc, base, top, &limits)? {
+                match self.step_operator(program, program.known(at), at, pc, base, top, &limits)? {
                     OpStep::None => {}
                     OpStep::Entered { base: b, top: t, pc: entry } => {
                         tick!();
@@ -8912,19 +8925,24 @@ impl Vm {
                 self.collect_heap(pool, top, limits.heap_bytes)?;
             }
             #[cfg(feature = "threaded")]
-            if HANDBACK && threaded::THREADED[code[pc].get().tag() as usize] {
+            if HANDBACK
+                && threaded::THREADED[code[pc].get().tag() as usize]
+                // The loop's code left at its first instruction: that is done here.
+                && !matches!(code[pc].get(), Insn::Loop { .. })
+            {
                 return Ok(Exit::Handback { pc, base, top });
             }
 
             // Taken each time: a call may have loaded code, and its operands with it.
             let ops = &program.operands[..];
-            let insn = code[pc].get();
+            let insn = program.real(code[pc].get()).ok_or(RunError::Fault(Fault::JumpRange))?;
             // Jump offsets count from the instruction itself.
             let here = pc;
             self.fault_pc = here;
             pc += 1;
             count!(instructions);
             match insn {
+                Insn::Loop { .. } => unreachable!("`Program::real` gives what it stands for"),
                 // First run of a function read lazily: its code, then it.
                 Insn::Undecoded {} => {
                     program.read_function_at(here)?;
@@ -9025,9 +9043,9 @@ impl Vm {
                 Insn::AddLoop { reg, step, .. } => {
                     // Typed when its loop is: the `Jump` after it goes to a number-only test.
                     // (`pc` is already past this instruction: at that `Jump`.)
-                    let typed = match program.code.get(pc).map(|insn| insn.get()) {
+                    let typed = match program.insn(pc) {
                         Some(Insn::Jump { target }) => {
-                            matches!(program.code.get(target as usize).map(|insn| insn.get()), Some(Insn::JumpIfNotLessNum { .. }))
+                            matches!(program.insn(target as usize), Some(Insn::JumpIfNotLessNum { .. }))
                         }
                         _ => false,
                     };

@@ -625,6 +625,40 @@ fn show_place(cx: &mut Cx, thrown: JsValue) -> Result<(), Throw> {
     cx.set_arrow(object, &format!("{}:{}\n{line}\n{}^\n", place.file, place.line, blank(&before)))
 }
 
+/// When JavaScript becomes machine code.
+#[cfg(feature = "jit")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Jit {
+    /// Never: the interpreter runs all of it.
+    Off,
+    /// A loop once it is hot.
+    #[default]
+    Hot,
+    /// Every loop within a few times round, and back in the interpreter as often: slow, for
+    /// testing that the two do the same.
+    Always,
+    /// A hot loop, if its code was made ahead of time ([Rt::embedded_native]). None is made here.
+    Ahead,
+}
+
+/// What a runtime starts with: `--jitless` sets it.
+#[cfg(feature = "jit")]
+pub static JITLESS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(feature = "jit")]
+impl Jit {
+    /// What `--jitless` or `VELA_JIT` says, the latter for comparing them: `0`, `ahead` or `always`.
+    pub fn asked() -> Self {
+        match std::env::var("VELA_JIT").as_deref() {
+            _ if JITLESS.load(std::sync::atomic::Ordering::Relaxed) => Jit::Off,
+            Ok("0") => Jit::Off,
+            Ok("always") => Jit::Always,
+            Ok("ahead") => Jit::Ahead,
+            _ => Jit::Hot,
+        }
+    }
+}
+
 impl Rt {
     pub fn new() -> Self {
         preset_prelude();
@@ -653,7 +687,52 @@ impl Rt {
         #[cfg(feature = "node")]
         vela_node::install(&mut rt.host);
         rt.register_eval();
+        #[cfg(feature = "jit")]
+        rt.set_jit(Jit::asked());
         rt
+    }
+
+    /// When loops become machine code from now on.
+    #[cfg(feature = "jit")]
+    pub fn set_jit(&self, jit: Jit) {
+        self.set_compiler(jit, vela_jit::Jit::default());
+    }
+
+    #[cfg(feature = "jit")]
+    fn set_compiler(&self, jit: Jit, compiler: vela_jit::Jit) {
+        use vela_vm::tier::{Compiler, When};
+        let compiler = if jit == Jit::Ahead { compiler.only_archive() } else { compiler };
+        let when = if jit == Jit::Always { When::Always } else { When::Hot };
+        let compiler = (jit != Jit::Off).then(|| Box::new(compiler) as Box<dyn Compiler>);
+        self.vm.borrow_mut().set_compiler(compiler, when);
+    }
+
+    /// [Rt::set_jit], which takes the loops that `archive` has from there: [Rt::embeddable_native]
+    /// made it. One for another Vela or processor is no error: the program runs without it.
+    ///
+    /// # Safety
+    ///
+    /// `archive` is what that gave, unchanged: it is run as it is.
+    #[cfg(feature = "jit")]
+    pub unsafe fn embedded_native(&self, jit: Jit, archive: &'static [u8]) {
+        // SAFETY: the caller's.
+        if let Some(archive) = unsafe { vela_jit::Archive::read(archive) } {
+            self.set_compiler(jit, vela_jit::Jit::with_archive(archive));
+        }
+    }
+
+    /// The machine code of the loops in the programs whose main files are `roots`, and how many
+    /// loops that is. What Vela's own library loops over is not in it.
+    #[cfg(feature = "jit")]
+    pub fn embeddable_native(&self, roots: &[PathBuf]) -> Option<(Vec<u8>, usize)> {
+        let mut regions = Vec::new();
+        for root in roots {
+            // One that does not compile says so when it is loaded.
+            if let Ok(program) = self.load(root) {
+                regions.extend(program.regions());
+            }
+        }
+        vela_jit::Archive::build(&regions)
     }
 
     /// `vela:eval`, which compiles and evaluates JavaScript source at runtime (`eval`, `Function`,
@@ -1218,19 +1297,25 @@ impl Rt {
     }
 
     /// The compiled code of `modules` (and whether each is a CommonJS one), the main one first. One
-    /// that does not compile says so when it is loaded.
-    pub fn embeddable_code(&mut self, modules: &[(std::path::PathBuf, bool)]) -> std::io::Result<Vec<u8>> {
+    /// that does not compile says so when it is loaded. With it, those of `modules` that together
+    /// load all of them.
+    pub fn embeddable_code(&mut self, modules: &[(std::path::PathBuf, bool)]) -> std::io::Result<(Vec<u8>, Vec<PathBuf>)> {
         let code = self.code();
         code.embed(&[]);
+        let mut roots = Vec::new();
         for (at, (path, is_commonjs)) in modules.iter().enumerate() {
-            if at == 0 || !is_commonjs && !code.has_module(path) {
+            let root = at == 0 || !is_commonjs && !code.has_module(path);
+            if root {
                 let _ = self.compile_to_run(path);
+            }
+            if root || *is_commonjs {
+                roots.push(path.clone());
             }
             if *is_commonjs {
                 let _ = vela_front::lint::repl::compile_required(path, &self.runtime_loader.borrow());
             }
         }
-        code.embeddable()
+        Ok((code.embeddable()?, roots))
     }
 
     /// Node's `NODE_COMPILE_CACHE`, in place of [Rt::cache_code]: the compiled code of all files

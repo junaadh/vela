@@ -20,8 +20,11 @@ name = "test262"
 required-features = ["cli", "node"]
 
 [features]
-default = ["threaded", "cli", "napi", "node"]
+default = ["threaded", "cli", "napi", "node", "jit"]
 threaded = ["vela-vm/threaded"]
+# Machine code for hot loops, while a program runs or ahead of time. The interpreter runs
+# everything else, and all of it without this.
+jit = ["dep:vela-jit", "threaded"]
 # Prints the commonest instruction pairs when the command line exits.
 pairs = ["vela-vm/pairs"]
 # The `vela` command line.
@@ -43,6 +46,7 @@ vela-ir = { path = "../vela-ir" }
 vela-vm = { path = "../vela-vm", default-features = false }
 vela-front = { path = "../vela-front" }
 vela-host = { path = "../vela-host" }
+vela-jit = { path = "../vela-jit", optional = true }
 vela-macros = { path = "../vela-macros" }
 vela-napi = { path = "../vela-napi", optional = true }
 vela-node = { path = "../vela-node", optional = true }

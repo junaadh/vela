@@ -649,6 +649,10 @@ fn run_main() -> std::process::ExitCode {
             if let Some(seed) = runtime.flags.random_seed {
                 vela_ir::RANDOM_SEED.store(seed, std::sync::atomic::Ordering::Relaxed);
             }
+            #[cfg(feature = "jit")]
+            if runtime.flags.jitless.is_some() {
+                vela::JITLESS.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             if runtime.flags.allow_natives_syntax.is_some() || told("__VELA_NATIVES_SYNTAX").is_some() {
                 vela_ir::NATIVES_SYNTAX.store(true, std::sync::atomic::Ordering::Relaxed);
             }
@@ -1017,6 +1021,11 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     #[cfg(feature = "node")]
     if let Some(application) = embedded {
         rt.embedded_code(application.code);
+        // SAFETY: `vela compile` put it there as `embeddable_native` gave it.
+        #[cfg(feature = "jit")]
+        unsafe {
+            rt.embedded_native(vela::Jit::asked(), application.native)
+        };
     }
     #[cfg(not(feature = "node"))]
     let embedded: Option<()> = None;

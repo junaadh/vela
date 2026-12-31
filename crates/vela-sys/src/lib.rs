@@ -17,6 +17,8 @@ pub mod embedded;
 #[cfg(not(target_family = "wasm"))]
 pub mod errors;
 #[cfg(not(target_family = "wasm"))]
+pub mod executable;
+#[cfg(not(target_family = "wasm"))]
 pub mod fs;
 #[cfg(not(target_family = "wasm"))]
 mod os;

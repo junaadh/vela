@@ -90,6 +90,11 @@ pub(crate) fn is(heap: &Heap, test: u16, value: Val) -> bool {
     quick(test, value).unwrap_or_else(|| type_of(heap, value) == usize::from(test))
 }
 
+/// The number `test` compares with, if it does.
+pub(crate) fn number(test: u16) -> Option<i32> {
+    (test > EMPTY_STRING).then(|| i32::from(test) - i32::from(ZERO))
+}
+
 /// The test as JavaScript, with `value` for what is tested.
 pub(crate) fn text(test: u16, value: &str) -> String {
     match test {

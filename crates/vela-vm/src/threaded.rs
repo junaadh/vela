@@ -854,6 +854,15 @@ macro_rules! handler {
                     }
                 };
             }
+            // The frame's registers as a slice, for a call that has them for itself.
+            #[allow(unused_macros)]
+            macro_rules! registers {
+                () => {
+                    // SAFETY: `regs` has `len` registers (see `frame`), and nothing else
+                    // uses them until the slice's last use, in this handler.
+                    unsafe { std::slice::from_raw_parts_mut(regs, len) }
+                };
+            }
             macro_rules! refresh {
                 () => {
                     (regs, len) = frame($cx)
@@ -933,7 +942,10 @@ macro_rules! handler {
             // call keeps the fast handler free of calls.
             macro_rules! slow {
                 ($d handler:ident) => {
-                    become $d handler($code, $pc, regs, len, $cx)
+                    slow!($d handler, $pc)
+                };
+                ($d handler:ident, $d pc:expr) => {
+                    become $d handler($code, $d pc, regs, len, $cx)
                 };
             }
             macro_rules! jump {
@@ -2187,6 +2199,7 @@ handler! {
             }
             refresh!();
         }
+        cx.vm.warm(cx.program, pc, cx.base..cx.top, cx.steps);
         next!(pc)
     }
 }
@@ -5071,6 +5084,18 @@ handlers! {
     }
 
     /// `new Promise(executor)` returned or threw into its synthetic frame.
+    /// A loop that has machine code.
+    Loop { at } => fn op_loop(code, pc, cx) {
+        match cx.program.natives.enter(code, at, pc, registers!(), cx.vm.heap.cells.all_mut(), &mut cx.steps) {
+            Some(crate::tier::Left::At(to)) if to != pc => next!(to),
+            // The first instruction, by itself, in the `match` loop: here it is this one again.
+            Some(crate::tier::Left::At(_)) | None => slow!(fallback),
+            Some(crate::tier::Left::NoSteps { from, to }) => {
+                cx.vm.fault_pc = from;
+                slow!(op_refuel_jump, to)
+            }
+        }
+    }
     PromiseDone { caught } => fn op_promise_done(code, pc, cx) {
         let Some((ret_pc, base, top)) = cx.vm.promise_done(cx.base, caught) else {
             core::mem::forget(cx.outcome.replace(Ok(Val::UNDEFINED)));

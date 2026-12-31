@@ -227,6 +227,7 @@ fn write_node(config: &Config) -> Result<(PathBuf, String), String> {
         assets: assets.iter().map(|(key, content)| (*key, &**content)).collect(),
         files,
         code: &[],
+        native: &[],
     };
     base.write(&application, Path::new(&config.output))?;
     Ok((executable, config.output.clone()))

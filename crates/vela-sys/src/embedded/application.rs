@@ -2,7 +2,7 @@
 //! that reading it touches no more than the index.
 
 /// The first bytes. The number is the format's.
-const MAGIC: &[u8; 8] = b"VELASEA1";
+const MAGIC: &[u8; 8] = b"VELASEA2";
 const DAMAGED: &str = "the application in this executable is damaged";
 
 /// How an application starts.
@@ -57,6 +57,8 @@ pub struct Application<'a> {
     pub files: Vec<(&'a str, File<'a>)>,
     /// The compiled code of the files, for this build of Vela.
     pub code: &'a [u8],
+    /// The machine code of its loops, if it was made with that.
+    pub native: &'a [u8],
 }
 
 struct Writer<'a> {
@@ -139,6 +141,7 @@ impl<'a> Application<'a> {
         out.text(self.main);
         out.content(self.source);
         out.content(self.code);
+        out.content(self.native);
         out.number(self.options.len());
         for option in &self.options {
             out.text(option);
@@ -206,6 +209,7 @@ impl<'a> Application<'a> {
             main: from.text()?,
             source: from.content()?,
             code: from.content()?,
+            native: from.content()?,
             options: from.list(Reader::text)?,
             assets: from.list(|from| Some((from.text()?, from.content()?)))?,
             files: from.list(|from| {
@@ -238,6 +242,7 @@ mod tests {
             assets: vec![("a\0b", b"\0\xff\xfe"), ("empty", b"")],
             files: vec![("src/main.ts", File::Content(b"0;")), ("src/link", File::Link("src/main.ts")), ("empty", File::Folder)],
             code: b"some code of an odd length",
+            native: b"machine code",
         }
     }
 
@@ -265,6 +270,6 @@ mod tests {
                 let _ = Application::read(&damaged);
             }
         }
-        assert_eq!(Application::read(b"VELASEA0"), Err(DAMAGED));
+        assert_eq!(Application::read(b"VELASEA1"), Err(DAMAGED));
     }
 }

@@ -3291,6 +3291,7 @@ dependencies = [
  "vela-front",
  "vela-host",
  "vela-ir",
+ "vela-jit",
  "vela-macros",
  "vela-napi",
  "vela-node",
@@ -3348,6 +3349,17 @@ version = "0.1.0"
 dependencies = [
  "rustc-hash",
  "serde",
+]
+
+[[package]]
+name = "vela-jit"
+version = "0.1.0"
+dependencies = [
+ "cranelift-codegen",
+ "cranelift-frontend",
+ "cranelift-native",
+ "vela-sys",
+ "vela-vm",
 ]
 
 [[package]]

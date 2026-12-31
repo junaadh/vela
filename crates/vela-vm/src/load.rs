@@ -320,6 +320,10 @@ pub(crate) enum Insn {
     /// Finishes `new Promise(executor)`: pops its catch handler on normal return, or
     /// rejects the promise with the caught error if still unsettled.
     PromiseDone { caught: bool },
+    /// Stands for the instruction at a loop's start once the loop has machine code: runs that
+    /// (see [crate::tier]). Only a running program has it; [crate::Program::insn] gives what it
+    /// stands for.
+    Loop { at: u32 },
 }
 }
 
@@ -522,7 +526,8 @@ impl Insn {
             | EachNext { .. }
             | StepNext { .. }
             | StepResult { .. }
-            | PromiseDone { .. } => None,
+            | PromiseDone { .. }
+            | Loop { .. } => None,
         }
     }
 }
@@ -1734,7 +1739,7 @@ impl Shift {
                 | PrivateGet { .. } | PrivateSet { .. } | PrivateAdd { .. } | HasProp { .. } | IterLen { .. } | ArrayNext { .. } | This { .. } | Callee { .. } | Suspend { .. } | Yield { .. }
                 | ResumeMode { .. } | Stack { .. } | NewObjectProto { .. } | MakeClass { .. }
                 | ConstructResult { .. } | InstanceOf { .. } | ArrayPush { .. } | ArrayExtend { .. } | Int { .. } | IntIndex { .. } | IntTest { .. } | IntJump { .. }
-                | WalkNext { .. } | IteratorMethod { .. } | NewGenerator { .. } | LastResult { .. } | StepNext { .. } | StepResult { .. } | AddImm { .. } | SubImm { .. } | MulImm { .. } | RemImm { .. } | StrictEqImm { .. } | UnitAt { .. } | AddLoop { .. } | IncLoop { .. } => {}
+                | WalkNext { .. } | IteratorMethod { .. } | NewGenerator { .. } | LastResult { .. } | StepNext { .. } | StepResult { .. } | AddImm { .. } | SubImm { .. } | MulImm { .. } | RemImm { .. } | StrictEqImm { .. } | UnitAt { .. } | AddLoop { .. } | IncLoop { .. } | Loop { .. } => {}
             }
         }
     }

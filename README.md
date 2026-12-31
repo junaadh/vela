@@ -496,7 +496,7 @@ The [language guide](docs/language.md) lists each feature with its status and di
 
 ## Performance
 
-Vela is an interpreter and has no JIT compiler. That makes it quick to start and light on short programs, while Node is faster at long, hot computations.
+Vela starts every program in its interpreter and makes machine code only of hot loops of numbers so far. That makes it quick to start and light on short programs, while Node is faster at most long, hot computations.
 
 Measured on 2026-12-26 on Apple silicon, against Node 26.12.1.
 
@@ -529,7 +529,7 @@ Measured on 2026-12-26 on Apple silicon, against Node 26.12.1.
 | Building strings | 6.0 | 7.7 | 69.3 |
 | Joining strings | 18.9 | 15.9 | 39.8 |
 
-With its JIT, Node is well ahead on hot code: `fib(32)`, called recursively, takes it 10 ms and Vela 59 ms.
+With its JIT, Node is well ahead on hot code that calls functions: `fib(32)`, called recursively, takes it 10 ms and Vela 59 ms.
 
 Vela keeps compiled code between runs, so the second start of a large program is faster than the first. `VELA_CODE_CACHE=0` turns that off, and [the language guide](docs/language.md#compiled-code-kept-between-runs) says where it is kept.
 
@@ -565,6 +565,7 @@ vela dis app.ts        # the bytecode
 | [`vela-front`](crates/vela-front) | The compiler's front end, module resolution, lints and the JavaScript built-ins |
 | [`vela-ir`](crates/vela-ir) | The intermediate code |
 | [`vela-vm`](crates/vela-vm) | The bytecode interpreter and the garbage collector |
+| [`vela-jit`](crates/vela-jit) | Machine code for hot loops, while a program runs or ahead of time |
 | [`vela-host`](crates/vela-host) | Conversion of values, classes and async functions between Rust and JavaScript |
 | [`vela-macros`](crates/vela-macros) | `#[vela::function]`, `#[vela::class]` and the other macros |
 | [`vela-node`](crates/vela-node) | The `node:*` modules |
@@ -581,6 +582,7 @@ The `vela` crate has these features, all on by default:
 | `node` | The `node:*` modules |
 | `napi` | Native addons |
 | `threaded` | The faster interpreter loop; without it, a plain `match` loop runs |
+| `jit` | Machine code for hot loops; without it, the interpreter runs everything |
 
 ## Development
 
