@@ -501,3 +501,15 @@ function run() {
         "true|true|1|2|prototype|prototype|true|true",
     );
 }
+
+/// Also where the steps of a run are taken anew, every 65,536 of them.
+#[test]
+fn a_getter_that_gives_a_method_runs_once_for_each_call() {
+    let source = "let gets = 0, calls = 0;
+        const o = { get m() { gets++; return () => { calls++; return 1; }; } };
+        const call = (x: any) => x.m(1);
+        for (let i = 0; i < 300000; i++) call(o);
+        gets === 300000 && calls === 300000 ? 'once' : `${gets} and ${calls}`";
+    let result = vela::Rt::new().run_source(std::path::Path::new("getter.ts"), source).unwrap();
+    assert_eq!(result, vela::Value::from("once"));
+}

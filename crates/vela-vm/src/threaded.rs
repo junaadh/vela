@@ -745,10 +745,14 @@ macro_rules! handler {
             // The same for a call instruction: its arguments are listed at `$d args`.
             macro_rules! call_known {
                 ($d callee:expr, $d this:expr, $d args:expr, $d dst:expr) => {
+                    call_known!($d callee, $d this, $d args, $d dst, spend)
+                };
+                // `$d spend`: `spend_here` once the instruction has done something.
+                ($d callee:expr, $d this:expr, $d args:expr, $d dst:expr, $d spend:ident) => {
                     if $cx.vm.current_realm == Val::UNDEFINED
                         && let Some(known) = $cx.vm.heap.targets.find($d callee)
                     {
-                        spend!();
+                        $d spend!();
                         answered!(known, $d dst.into());
                         let (this, program) = ($d this, $cx.program);
                         if let Some(argv) = arguments(program, $d args)
@@ -3324,7 +3328,8 @@ handler! {
         // `target_of` remembers one not yet called, which a site like this may never
         // reach otherwise.
         if !is_class_call && cx.vm.current_realm == Val::UNDEFINED && target_of(cx, callee).is_some() {
-            call_known!(callee, target, args, dst);
+            // A getter that gave the method has run: starting over would run it again.
+            call_known!(callee, target, args, dst, spend_here);
         }
         spend_here!();
         let this = if is_class_call { Val::UNDEFINED } else { target };
