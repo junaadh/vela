@@ -509,6 +509,19 @@ fn help_says_what_a_command_and_a_switch_do() {
     assert!(help(&["compile", "--help"]).contains("Usage: vela build"));
 }
 
+/// Vela's own command comes before a script of its name, which `run` runs.
+#[test]
+fn a_build_script_is_run_by_run() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("package.json"), r#"{ "scripts": { "build": "echo the script" } }"#).unwrap();
+    let ran = vela().args(["run", "build"]).current_dir(dir.path()).output().unwrap();
+    assert_eq!(String::from_utf8(ran.stdout).unwrap().trim(), "the script");
+    let built = vela().arg("build").current_dir(dir.path()).output().unwrap();
+    assert!(!built.status.success());
+    let said = String::from_utf8(built.stderr).unwrap();
+    assert!(said.contains("vela run build") && said.contains("names a build file"), "{said}");
+}
+
 #[test]
 fn startup_order_and_arguments() {
     let dir = tempfile::tempdir().unwrap();

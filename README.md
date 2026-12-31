@@ -618,6 +618,7 @@ When you change behaviour, compare it with real Node, add a test with Node's out
 | [Embedding](docs/embedding.md) | The Rust API |
 | [Lints](docs/lints.md) | Every lint, and how to set levels |
 | [Single executables](docs/sea.md) | `vela build`, `vela:sea` and `node:sea` |
+| [Build files](docs/build.md) | `build.ts`, its options, and Vela as a static library |
 | [Native addons](docs/napi.md) | Node-API support |
 | [Async](docs/async.md) | Generators, promises and the event loop |
 | [Performance ledger](docs/ledger.md) | Techniques, measurements and what is next |

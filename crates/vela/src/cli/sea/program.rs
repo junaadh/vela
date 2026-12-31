@@ -13,9 +13,16 @@ use vela_sys::embedded::{self, Application, Extension, Kind, ROOT, Tree};
 /// What to make, and of what.
 #[derive(clap::Args)]
 pub struct Program {
-    /// The program's main file.
-    #[arg(value_hint = clap::ValueHint::FilePath)]
-    file: PathBuf,
+    /// The program's main file, or the names of executables in the build file that package.json names
+    /// (`"vela": { "build": "./build.ts" }`): all of them if there is nothing here.
+    #[arg(value_name = "FILE_OR_NAME", value_hint = clap::ValueHint::FilePath)]
+    what: Vec<String>,
+    /// Build for release, which the build file is told: with machine code unless it says otherwise.
+    #[arg(long, conflicts_with_all = ["output", "include", "node_options", "conditions", "runtime"])]
+    release: bool,
+    /// Give an option of the build file a value.
+    #[arg(long, value_name = "NAME=VALUE", conflicts_with_all = ["output", "include", "node_options", "conditions", "runtime"])]
+    set: Vec<String>,
     /// Where to write the executable; the name of the main file without its extension.
     #[arg(short, long, value_name = "FILE", value_hint = clap::ValueHint::FilePath)]
     output: Option<PathBuf>,
@@ -40,6 +47,19 @@ pub struct Program {
 impl Program {
     pub fn node_options(&self) -> Option<&str> {
         self.node_options.as_deref()
+    }
+
+    /// The main file, unless it is for the build file to say what is built. A path is a file, and so
+    /// is a name that a file has.
+    fn file(&self) -> Option<&Path> {
+        let [what] = &*self.what else { return None };
+        let file = Path::new(what);
+        (file.components().nth(1).is_some() || file.is_file()).then_some(file)
+    }
+
+    /// Whether something was said of the one executable that is made of a file.
+    fn says_how(&self) -> bool {
+        self.output.is_some() || !self.include.is_empty() || self.node_options.is_some() || !self.conditions.is_empty() || self.runtime.is_some() || self.native()
     }
 
     fn native(&self) -> bool {
@@ -106,9 +126,18 @@ fn within(path: &Path, root: &Path) -> Option<String> {
 }
 
 pub fn compile(program: &Program, mut options: Vec<String>, style: Style) -> Result<i32, Error> {
-    let main = vela_front::resolve_main(&program.file);
+    let Some(file) = program.file() else {
+        if program.says_how() {
+            return Err("options such as --output are for a file, `vela build app.ts`: the build file says them of its executables".into());
+        }
+        return crate::cli::build::package(&program.what, program.release, &program.set);
+    };
+    if program.release || !program.set.is_empty() {
+        return Err("--release and --set are for a build file, and not for a file".into());
+    }
+    let main = vela_front::resolve_main(file);
     if !main.is_file() {
-        return Err(format!("no file {}", program.file.display()).into());
+        return Err(format!("no file {}", file.display()).into());
     }
     if let Some(gone) = program.include.iter().find(|path| !path.exists()) {
         return Err(format!("--include: no file or folder {}", gone.display()).into());

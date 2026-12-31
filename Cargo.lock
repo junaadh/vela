@@ -3286,6 +3286,7 @@ dependencies = [
  "annotate-snippets",
  "clap",
  "clap_complete",
+ "serde",
  "serde_json",
  "tempfile",
  "vela-front",

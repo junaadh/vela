@@ -28,7 +28,7 @@ jit = ["dep:vela-jit", "threaded"]
 # Prints the commonest instruction pairs when the command line exits.
 pairs = ["vela-vm/pairs"]
 # The `vela` command line.
-cli = ["dep:serde_json", "dep:tempfile", "dep:clap", "dep:clap_complete", "vela-front/clap"]
+cli = ["dep:serde", "dep:serde_json", "dep:tempfile", "dep:clap", "dep:clap_complete", "vela-front/clap"]
 # Native addons (`.node` files) through Node-API.
 napi = ["dep:vela-napi"]
 # Node's built-in modules (`node:path`, ...), ported from Node's own library.
@@ -53,6 +53,7 @@ vela-node = { path = "../vela-node", optional = true }
 annotate-snippets = "0.12"
 clap = { version = "4", features = ["derive", "wrap_help"], optional = true }
 clap_complete = { version = "4", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", features = ["raw_value"], optional = true }
 tempfile = { version = "3", optional = true }
 
