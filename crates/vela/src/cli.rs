@@ -17,7 +17,7 @@ use vela::{Error, Options, Rt, TargetConfig, Value};
 
 /// Runs JavaScript and TypeScript.
 #[derive(Parser)]
-#[command(name = "vela", version, about, propagate_version = true, args_conflicts_with_subcommands = true, args_override_self = true)]
+#[command(name = "vela", version, about, args_conflicts_with_subcommands = true, args_override_self = true)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
@@ -192,9 +192,13 @@ struct Direct {
 enum Command {
     /// Start an interactive TypeScript and JavaScript session.
     Repl,
-    /// Run a package.json script or compile and run a file.
+    /// Run a package.json script, or a file with its lints shown.
     #[command(args_override_self = true)]
     Run {
+        /// Stop after this many steps (calls, loop iterations and what regular expressions
+        /// try); no limit unless given.
+        #[arg(long, value_name = "STEPS")]
+        max_steps: Option<u64>,
         #[command(flatten)]
         compile: Compile,
         #[command(flatten, next_help_heading = "Node options")]
@@ -209,14 +213,20 @@ enum Command {
         #[arg(required = true, value_name = "BIN_OR_ARG")]
         args: Vec<String>,
     },
-    /// Make one executable of a program and every file it loads.
+    /// Make one executable of a program: its files, its bytecode and Vela itself.
     #[cfg(feature = "node")]
-    Compile(sea::program::Program),
-    /// Print a file's IR (text form).
-    EmitIr(Compile),
-    /// Print a file's bytecode.
-    Dis(Compile),
-    /// Run IR text, from `emit-ir`.
+    #[command(alias = "compile")]
+    Build(sea::program::Program),
+    /// Print what Vela makes of a file, for work on Vela.
+    Dump {
+        /// Which form of the program.
+        #[arg(value_enum)]
+        form: Form,
+        #[command(flatten)]
+        compile: Compile,
+    },
+    /// Run IR text, from `dump ir`.
+    #[command(hide = true)]
     RunIr {
         #[arg(value_hint = ValueHint::FilePath)]
         file: PathBuf,
@@ -230,6 +240,15 @@ enum Command {
     Completions { shell: clap_complete::Shell },
 }
 
+/// What `vela dump` prints.
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Form {
+    /// The intermediate code, as text that `run-ir` reads.
+    Ir,
+    /// What the interpreter runs.
+    Bytecode,
+}
+
 /// A source file to compile, and how.
 #[derive(Args)]
 struct Compile {
@@ -239,10 +258,6 @@ struct Compile {
     /// Ignore type annotations and inference: run only the generic code.
     #[arg(long)]
     no_types: bool,
-    /// Stop after this many steps (calls, loop iterations and what regular expressions
-    /// try); no limit unless given.
-    #[arg(long, value_name = "STEPS")]
-    max_steps: Option<u64>,
     /// Follow this Node release's semantics, the newest the range allows (`22`,
     /// `^24.14`); over `package.json`'s `vela.node`, then `engines.node`.
     #[arg(long, value_name = "RANGE", help_heading = "Node options")]
@@ -631,7 +646,7 @@ fn run_main() -> std::process::ExitCode {
                 cli.direct.args.first().map(std::path::Path::new),
                 cli.direct.args.get(1..).unwrap_or_default(),
             )),
-            Some(Command::Run { runtime, compile, args }) => Some((
+            Some(Command::Run { runtime, compile, args, .. }) => Some((
                 runtime,
                 Some(compile.file.as_path()),
                 args.as_slice(),
@@ -1022,7 +1037,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     #[cfg(feature = "node")]
     if let Some(application) = embedded {
         rt.embedded_code(application.code);
-        // SAFETY: `vela compile` put it there as `embeddable_native` gave it.
+        // SAFETY: `vela build` put it there as `embeddable_native` gave it.
         #[cfg(feature = "jit")]
         unsafe {
             rt.embedded_native(vela::Jit::asked(), application.native)
@@ -1200,6 +1215,7 @@ fn run(
     let mut no_require_module = false;
     let mut hooks = false;
     let mut heap_size = None;
+    let mut steps = None;
     let mut preloads = (Vec::new(), Vec::new());
     let (compile, action) = match command {
         Command::X { args } => return package::binary(&args[0], &args[1..]),
@@ -1216,7 +1232,7 @@ fn run(
             let preloads = (Vec::new(), Vec::new());
             return repl::run(style, &preloads);
         }
-        Command::Run { compile, runtime, args } => {
+        Command::Run { compile, max_steps, runtime, args } => {
             if runtime.check {
                 return check_syntax(Some(compile.file), None);
             }
@@ -1234,19 +1250,19 @@ fn run(
                 enable_permissions(&runtime.flags, &runtime.require, Some(&compile.file.display().to_string()));
             }
             heap_size = runtime.heap();
+            steps = max_steps;
             preloads = (runtime.require, runtime.import);
             (compile, Action::Run(args))
         }
         #[cfg(feature = "node")]
-        Command::Compile(program) => {
+        Command::Build(program) => {
             let options = match program.node_options() {
                 Some(options) => node_args::env_arguments(options, direct_parser)?,
                 None => Vec::new(),
             };
             return sea::program::compile(&program, options, style);
         }
-        Command::EmitIr(compile) => (compile, Action::EmitIr),
-        Command::Dis(compile) => (compile, Action::Dis),
+        Command::Dump { form, compile } => (compile, Action::Dump(form)),
         Command::RunIr { file, entry } => {
             let rt = Rt::new();
             let module = vela_ir::text::parse(&std::fs::read_to_string(file)?)?;
@@ -1264,7 +1280,7 @@ fn run(
     };
     let mut rt = Rt::new();
     // As `node` runs: no step budget unless asked for (embedders keep `Limits`' default).
-    rt.set_limits(runtime_limits(heap_size, compile.max_steps));
+    rt.set_limits(runtime_limits(heap_size, steps));
     if compile.no_types {
         rt.set_options(Options {
             use_type_evidence: false,
@@ -1307,7 +1323,7 @@ fn run(
     }
     let compiled = match action {
         Action::Run(_) => rt.compile_to_run(&compile.file),
-        Action::EmitIr | Action::Dis => rt.compile(&compile.file),
+        Action::Dump(_) => rt.compile(&compile.file),
     };
     for diagnostic in rt.take_diagnostics() {
         eprintln!("{}\n", vela::diagnostic::render_lint(&diagnostic, style));
@@ -1346,16 +1362,15 @@ fn run(
             // What Node's 'exit' left in `process.exitCode`.
             return Ok(rt.exit_code().unwrap_or(0));
         }
-        Action::EmitIr => print!("{}", vela_ir::text::print(&compiled.into_module())),
-        Action::Dis => print!("{}", vela::Program::new(compiled.into_module())?.disassemble()),
+        Action::Dump(Form::Ir) => print!("{}", vela_ir::text::print(&compiled.into_module())),
+        Action::Dump(Form::Bytecode) => print!("{}", vela::Program::new(compiled.into_module())?.disassemble()),
     }
     Ok(0)
 }
 
 enum Action {
     Run(Vec<String>),
-    EmitIr,
-    Dis,
+    Dump(Form),
 }
 
 /// The lints and groups, as `rustc -W help` lists them.

@@ -1,4 +1,4 @@
-//! Single executable applications: Node's `--build-sea` and `node:sea`, and `vela compile`. No Node
+//! Single executable applications: Node's `--build-sea` and `node:sea`, and `vela build`. No Node
 //! at hand can make one (Homebrew's is built without it), so what is expected is what Node's source
 //! (src/node_sea.cc, lib/internal/main/embedding.js) and the fixtures of its own tests say.
 #![cfg(all(feature = "node", feature = "cli", any(target_os = "macos", target_os = "linux")))]
@@ -214,7 +214,7 @@ fn a_program_is_compiled_with_all_it_loads() {
         ("packages/linked/node_modules/dep/lib/index.js", "module.exports = 'dep';"),
     ]);
     std::os::unix::fs::symlink("../../packages/linked", dir.join("app/node_modules/linked")).unwrap();
-    let compiled = vela(&dir, &["compile", "app/main.ts", "--output", "tool", "--include", "app/child.ts", "--node-options=--stack-trace-limit=4"]);
+    let compiled = vela(&dir, &["build", "app/main.ts", "--output", "tool", "--include", "app/child.ts", "--node-options=--stack-trace-limit=4"]);
     assert_eq!(text(&compiled.stderr), "");
     assert_eq!(compiled.status.code(), Some(0));
     std::fs::remove_dir_all(dir.join("app")).unwrap();
@@ -241,7 +241,7 @@ fn a_program_can_have_the_machine_code_of_its_loops() {
         ("total.cjs", "module.exports = (n) => { let t = 0; while (n > 0) { t = (t + n) | 0; n -= 1; } return t; };"),
     ];
     let dir = folder("native", &files);
-    let compiled = vela(&dir, &["compile", "main.ts", "-o", "tool", "--native"]);
+    let compiled = vela(&dir, &["build", "main.ts", "-o", "tool", "--native"]);
     assert!(compiled.status.success(), "{compiled:?}");
     let said = text(&compiled.stdout);
     assert!(said.contains(" loops as machine code, "), "{said}");
@@ -257,7 +257,9 @@ fn a_program_has_its_command_line_and_environment_to_itself() {
 console.log(isMainThread, Error.stackTraceLimit, process.argv.slice(2), process.execArgv);
 if (isMainThread) new Worker(__filename);";
     let dir = folder("alone", &[("main.js", main)]);
-    assert!(vela(&dir, &["compile", "main.js"]).status.success());
+    // By its short name.
+    let built = std::process::Command::new(env!("CARGO_BIN_EXE_velac")).arg("main.js").current_dir(&dir).output().unwrap();
+    assert!(built.status.success(), "{built:?}");
     for options in ["--stack-trace-limit=3", "--no-such-option"] {
         let ran = Command::new(dir.join("main")).args(["run", "--version", "-e", "1"]).env("NODE_OPTIONS", options).output().unwrap();
         prints(&ran, "true 10 [ 'run', '--version', '-e', '1' ] []\nfalse 10 [] []\n");
@@ -274,7 +276,7 @@ fn a_program_of_a_workspace_follows_the_node_its_root_names() {
         ("apps/api/package.json", r#"{"name":"api"}"#),
         ("apps/api/main.js", "console.log(typeof require('buffer').SlowBuffer);"),
     ]);
-    let compiled = vela(&dir, &["compile", "apps/api/main.js", "-o", "tool"]);
+    let compiled = vela(&dir, &["build", "apps/api/main.js", "-o", "tool"]);
     assert_eq!(text(&compiled.stderr), "");
     std::fs::remove_dir_all(dir.join("apps")).unwrap();
     std::fs::remove_file(dir.join("package.json")).unwrap();
@@ -285,7 +287,7 @@ fn a_program_of_a_workspace_follows_the_node_its_root_names() {
 fn what_a_program_does_not_have_is_told_of_and_fails_where_it_is_loaded() {
     let main = "try { require('./gone'); } catch (error) { console.log(error.code); }\nconsole.log(require('vela:sea').isSea());";
     let dir = folder("gone", &[("main.js", main)]);
-    let compiled = vela(&dir, &["compile", "main.js"]);
+    let compiled = vela(&dir, &["build", "main.js"]);
     assert!(text(&compiled.stderr).contains("Cannot find module './gone'"), "{}", text(&compiled.stderr));
     assert_eq!(compiled.status.code(), Some(0));
     prints(&run(Path::new("/"), dir.join("main"), &[]), "MODULE_NOT_FOUND\ntrue\n");

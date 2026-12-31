@@ -35,7 +35,7 @@ pub(crate) fn install(registry: &mut Registry) {
                 application().is_some_and(|application| application.kind != Kind::Program && !application.quiet)
             })
         })
-        // Whether `vela compile` made it.
+        // Whether `vela build` made it.
         .and_then(|module| module.function("isProgram", |_: &mut Cx| -> bool { application().is_some_and(|application| application.kind == Kind::Program) }))
         .and_then(|module| {
             module.function("embeddedRoot", |_: &mut Cx| -> Option<String> {

@@ -60,3 +60,8 @@ tempfile = { version = "3", optional = true }
 name = "velax"
 path = "src/velax.rs"
 required-features = ["cli"]
+
+[[bin]]
+name = "velac"
+path = "src/velac.rs"
+required-features = ["cli", "node"]

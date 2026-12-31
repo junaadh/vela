@@ -1,4 +1,4 @@
-//! All files a program is made of, for `vela compile`: those its modules name, whichever way they
+//! All files a program is made of, for `vela build`: those its modules name, whichever way they
 //! are loaded, and those that say how they are found and what they mean (`package.json`,
 //! `tsconfig.json`, declaration files, links). What a program only computes the name of cannot be
 //! known: `Graph::problems` tells of the imports, and the caller names the rest.

@@ -348,7 +348,7 @@ React `renderToString` of 150 rows went from 2.79 to 2.75 ms. A LOS login went f
 2. **Loops of numbers. Done 2026-12-31**, for both uses, by one compiler:
    - *Finding them costs nothing.* No counters: a run takes its steps 65,536 at a time, and the backward jump that finds none left is looked at (`Vm::warm`). A loop that is met with 100,000 steps spent is compiled.
    - *`vela-vm/src/tier.rs`* cuts the loop out as a `Region`, which has no addresses and no positions, and puts `Insn::Loop` at its start. It knows of no code generator: `Compiler` is a trait. Everything that reads bytecode for a message or a trace asks `Program::insn`, which gives the instruction that was there.
-   - *`vela-jit`* makes code of a region with Cranelift. The code calls nothing and has no relocations, so the same bytes serve the JIT and an `Archive` made ahead of time (`vela compile --native`), where a loop is found by its region.
+   - *`vela-jit`* makes code of a region with Cranelift. The code calls nothing and has no relocations, so the same bytes serve the JIT and an `Archive` made ahead of time (`vela build --native`), where a loop is found by its region.
    - *Numbers stay numbers.* A slot is an `i32`, an `f64`, a boolean or a value in all of a loop, by what the frame had when it was found hot; ahead of time that is guessed. Boxed values in integer registers made a float loop slower than the interpreter (21.6 to 30.1 ms); held as floats it takes 6.7. Code that leaves too often is given up, made once more with fewer guesses, and then left alone.
    - *The interface* is C's: `extern "C" fn(*mut Context) -> u64`. The archive is stamped with the version, the processor and the form of values.
 

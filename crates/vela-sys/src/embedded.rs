@@ -1,4 +1,4 @@
-//! The application inside this executable, if it is one: what `vela compile` and Node's
+//! The application inside this executable, if it is one: what `vela build` and Node's
 //! `--build-sea` put into a copy of `vela` ([container::attach]), and its files, which are read
 //! where the system mapped them.
 

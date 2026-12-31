@@ -490,6 +490,25 @@ fn node_help_keeps_compiler_options_separate() {
     }
 }
 
+/// The help tells what the switch it shows does, not its opposite, and leaves out those that do nothing.
+#[test]
+fn help_says_what_a_command_and_a_switch_do() {
+    let help = |args: &[&str]| String::from_utf8(vela().args(args).output().unwrap().stdout).unwrap();
+    let node = help(&["--help"]);
+    for (switch, what) in [("--no-experimental-sqlite", "Leave out the SQLite module"), ("--no-experimental-websocket", "Leave out the WebSocket global")] {
+        let (_, after) = node.split_once(switch).unwrap();
+        assert!(after.lines().nth(1).unwrap().contains(what), "{after}");
+    }
+    assert!(!node.contains("nothing to do") && !node.contains("--gc-interval"), "{node}");
+    // It is still taken.
+    assert!(vela().args(["--gc-interval=5", "-e", "0"]).output().unwrap().status.success());
+    for (name, shown) in [("build", true), ("dump", true), ("compile", false), ("run-ir", false), ("dis", false)] {
+        assert_eq!(node.lines().any(|line| line.split_whitespace().next() == Some(name) && line.starts_with("  ")), shown, "{name}:\n{node}");
+    }
+    assert!(!help(&["dump", "--help"]).contains("--max-steps") && help(&["run", "--help"]).contains("--max-steps"));
+    assert!(help(&["compile", "--help"]).contains("Usage: vela build"));
+}
+
 #[test]
 fn startup_order_and_arguments() {
     let dir = tempfile::tempdir().unwrap();

@@ -1,4 +1,4 @@
-//! `vela compile`: a program with everything it loads in one executable.
+//! `vela build`: a program with everything it loads in one executable.
 
 use super::{Base, this_executable};
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,13 +28,13 @@ pub struct Program {
     /// Conditions for the `exports` of packages, here and when the program runs.
     #[arg(short = 'C', long, value_name = "CONDITION")]
     conditions: Vec<String>,
-    /// Make machine code of its loops now, and not when they are hot.
+    /// Make machine code now of what has it, and not when it is hot. The interpreter runs the rest.
     #[cfg(feature = "jit")]
-    #[arg(long, conflicts_with = "executable")]
+    #[arg(long, conflicts_with = "runtime")]
     native: bool,
-    /// The `vela` to put the program in, for another system: this one unless given.
-    #[arg(long, value_name = "FILE", value_hint = clap::ValueHint::FilePath)]
-    executable: Option<PathBuf>,
+    /// The `vela` that runs the program, for another system: this one unless given.
+    #[arg(long, value_name = "VELA", value_hint = clap::ValueHint::FilePath)]
+    runtime: Option<PathBuf>,
 }
 
 impl Program {
@@ -167,21 +167,21 @@ pub fn compile(program: &Program, mut options: Vec<String>, style: Style) -> Res
         files,
         ..Default::default()
     };
-    let code = match program.executable {
+    let code = match program.runtime {
         // Its compiled code would be another's.
         Some(_) => Code::default(),
         None => compiled(&application, &modules, loader, program.native())?,
     };
     application.code = &code.bytecode;
     application.native = &code.native;
-    let executable = program.executable.clone().map_or_else(this_executable, Ok)?;
+    let executable = program.runtime.clone().map_or_else(this_executable, Ok)?;
     let written = Base::read(&executable).and_then(|base| base.write(&application, &output));
     // `--build-sea` says so of itself.
     written.map_err(|problem| problem.trim_start_matches("Error: ").to_owned())?;
     let size: usize = contents.iter().map(|(_, content)| content.len()).sum();
-    println!("{}: {} files, {} KiB, and {} KiB of compiled code", output.display(), contents.len(), size.div_ceil(1024), code.bytecode.len().div_ceil(1024));
+    println!("{}: {} files, {} KiB, and {} KiB of bytecode", output.display(), contents.len(), size.div_ceil(1024), code.bytecode.len().div_ceil(1024));
     if program.native() {
-        println!("{} loops as machine code, {} KiB", code.loops, code.native.len().div_ceil(1024));
+        println!("{} functions and loops as machine code, {} KiB", code.loops, code.native.len().div_ceil(1024));
     }
     Ok(0)
 }
@@ -194,7 +194,7 @@ struct Code {
 }
 
 /// The compiled code of `modules`, made where the application will have them, and with `native`
-/// the machine code of their loops.
+/// the machine code of their functions and loops.
 fn compiled(application: &Application, modules: &[(PathBuf, bool)], loader: LoaderConfig, native: bool) -> Result<Code, Error> {
     // This process makes one application, and what is mounted stays.
     let application = Application::read(application.bytes().leak())?;

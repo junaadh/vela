@@ -44,21 +44,27 @@ impl Loader {
     }
 }
 
-// Declare both spellings together. Clap handles ordering, including an
+/// Whether a switch is marked as one that does nothing here: it is taken, and not in the help.
+#[cfg(feature = "node")]
+fn is_idle(marks: &[bool]) -> bool {
+    !marks.is_empty()
+}
+
+// Declare both spellings together, and say in the help what the one does that is shown. Clap handles ordering, including an
 // explicit reversal of a default, before we serialize the bootstrap options.
 #[cfg(feature = "node")]
 macro_rules! switches {
-    ($($on:ident, $off:ident, $key:literal, $help:literal, $hide:literal $(, was $old:literal)?;)*) => {
+    ($($on:ident, $off:ident, $key:literal, $help:literal, $hide:literal $(, was $old:literal)? $(, idle $idle:literal)?;)*) => {
         #[derive(Args, Default)]
         pub struct NodeFlags {
             $(
                 // On whatever `=value` follows it, as in Node.
                 #[doc = $help]
-                #[arg(long = $key, aliases = [stringify!($on) $(, $old)?], overrides_with = stringify!($off), hide = $hide,
+                #[arg(long = $key, aliases = [stringify!($on) $(, $old)?], overrides_with = stringify!($off), hide = is_idle(&[$($idle)?]) || $hide,
                     num_args = 0..=1, require_equals = true, default_missing_value = "", value_name = "VALUE")]
                 pub $on: Option<String>,
                 #[doc = $help]
-                #[arg(long = concat!("no-", $key), aliases = [stringify!($off) $(, concat!("no-", $old))?], overrides_with = stringify!($on), hide = !$hide,
+                #[arg(long = concat!("no-", $key), aliases = [stringify!($off) $(, concat!("no-", $old))?], overrides_with = stringify!($on), hide = is_idle(&[$($idle)?]) || !$hide,
                     num_args = 0..=1, require_equals = true, default_missing_value = "", value_name = "VALUE")]
                 pub $off: Option<String>,
             )*
@@ -245,7 +251,7 @@ switches! {
     experimental_stream_iter, no_experimental_stream_iter, "experimental-stream-iter", "Enable the iterable streams API.", false;
     experimental_bench, no_experimental_bench, "experimental-bench", "Enable the benchmark module and runner.", false;
     experimental_import_text, no_experimental_import_text, "experimental-import-text", "Let import attributes say type: 'text'.", false;
-    experimental_sqlite, no_experimental_sqlite, "experimental-sqlite", "Enable the SQLite module.", true;
+    experimental_sqlite, no_experimental_sqlite, "experimental-sqlite", "Leave out the SQLite module.", true;
     experimental_vfs, no_experimental_vfs, "experimental-vfs", "Enable the virtual file system module.", false;
     permission, no_permission, "permission", "Refuse files, processes, sockets and addons that no --allow- flag grants.", false;
     permission_audit, no_permission_audit, "permission-audit", "Tell of what --permission would refuse, and allow it.", false;
@@ -259,11 +265,11 @@ switches! {
     allow_wasi, no_allow_wasi, "allow-wasi", "Let a program under --permission use WASI.", false;
     allow_worker, no_allow_worker, "allow-worker", "Let a program under --permission start workers.", false;
     experimental_import_meta_resolve, no_experimental_import_meta_resolve, "experimental-import-meta-resolve", "Let import.meta.resolve take the URL to start from as its second argument.", false;
-    experimental_wasm_modules, no_experimental_wasm_modules, "experimental-wasm-modules", "Import WebAssembly files as modules: always on.", true;
+    experimental_wasm_modules, no_experimental_wasm_modules, "experimental-wasm-modules", "WebAssembly files are modules all the same: nothing to do.", true, idle true;
     entry_url, no_entry_url, "entry-url", "The program is a URL, not a file.", false;
     jitless, no_jitless, "jitless", "Make no machine code: the interpreter runs all JavaScript, and there is no WebAssembly.", false;
-    experimental_websocket, no_experimental_websocket, "experimental-websocket", "Provide the WebSocket global.", true;
-    experimental_webstorage, no_experimental_webstorage, "experimental-webstorage", "Provide the Web Storage globals.", true;
+    experimental_websocket, no_experimental_websocket, "experimental-websocket", "Leave out the WebSocket global.", true;
+    experimental_webstorage, no_experimental_webstorage, "experimental-webstorage", "Leave out the Web Storage globals.", true;
     force_node_api_uncaught_exceptions_policy, no_force_node_api_uncaught_exceptions_policy, "force-node-api-uncaught-exceptions-policy", "Report what thread-safe functions of addons throw as uncaught.", false;
     abort_on_uncaught_exception, no_abort_on_uncaught_exception, "abort-on-uncaught-exception", "Abort instead of exiting on an uncaught exception.", false;
     insecure_http_parser, no_insecure_http_parser, "insecure-http-parser", "Use an HTTP parser that accepts invalid headers.", false;
@@ -276,27 +282,27 @@ switches! {
     tls_min_v1_3, no_tls_min_v1_3, "tls-min-v1.3", "Set the default TLS minimum to TLSv1.3.", false;
     tls_max_v1_2, no_tls_max_v1_2, "tls-max-v1.2", "Set the default TLS maximum to TLSv1.2.", false;
     tls_max_v1_3, no_tls_max_v1_3, "tls-max-v1.3", "Set the default TLS maximum to TLSv1.3.", false;
-    network_family_autoselection, no_network_family_autoselection, "network-family-autoselection", "Try the addresses of both families of a host in turn.", true;
-    require_module, no_require_module, "require-module", "Let require() load ES modules.", true, was "experimental-require-module";
+    network_family_autoselection, no_network_family_autoselection, "network-family-autoselection", "Try only the first address of a host, and not both families in turn.", true;
+    require_module, no_require_module, "require-module", "Refuse ES modules in require().", true, was "experimental-require-module";
     js_defer_import_eval, no_js_defer_import_eval, "js-defer-import-eval", "V8's flag for import defer.", false;
-    js_source_phase_imports, no_js_source_phase_imports, "js-source-phase-imports", "V8's flag for import source: always on.", true;
-    harmony_import_attributes, no_harmony_import_attributes, "harmony-import-attributes", "V8's flag for import attributes: always on.", true;
+    js_source_phase_imports, no_js_source_phase_imports, "js-source-phase-imports", "V8's flag for import source, which is always on: nothing to do.", true, idle true;
+    harmony_import_attributes, no_harmony_import_attributes, "harmony-import-attributes", "V8's flag for import attributes, which are always on: nothing to do.", true, idle true;
     experimental_web_worker, no_experimental_web_worker, "experimental-web-worker", "Have the browsers' Worker as a global.", false;
     experimental_vm_modules, no_experimental_vm_modules, "experimental-vm-modules", "Have vm.SourceTextModule and vm.SyntheticModule.", false;
     experimental_print_required_tla, no_experimental_print_required_tla, "experimental-print-required-tla", "Show where a module that require() refuses awaits.", false;
     trace_env, no_trace_env, "trace-env", "Print each access to process.env.", false;
     trace_exit, no_trace_exit, "trace-exit", "Show the stack when the program calls process.exit().", false;
     frozen_intrinsics, no_frozen_intrinsics, "frozen-intrinsics", "Freeze the built-in objects and their prototypes.", false;
-    zero_fill_buffers, no_zero_fill_buffers, "zero-fill-buffers", "Zero every new Buffer: always on.", false;
-    async_context_frame, no_async_context_frame, "async-context-frame", "Node's choice of how async context is kept.", true;
-    concurrent_array_buffer_sweeping, no_concurrent_array_buffer_sweeping, "concurrent-array-buffer-sweeping", "A V8 flag about its collector: nothing to do.", true;
-    concurrent_recompilation, noconcurrent_recompilation, "concurrent-recompilation", "A V8 flag about its compiler: nothing to do.", true;
-    debug_arraybuffer_allocations, no_debug_arraybuffer_allocations, "debug-arraybuffer-allocations", "A Node debug flag: nothing to do.", false;
-    enable_sharedarraybuffer_per_context, no_enable_sharedarraybuffer_per_context, "enable-sharedarraybuffer-per-context", "A V8 flag: nothing to do.", false;
-    gc_interval, no_gc_interval, "gc-interval", "A V8 flag about its collector: nothing to do.", false;
-    maglev, no_maglev, "maglev", "A V8 flag about its compiler: nothing to do.", true;
-    predictable_gc_schedule, no_predictable_gc_schedule, "predictable-gc-schedule", "A V8 flag about its collector: nothing to do.", false;
-    stress_compaction, no_stress_compaction, "stress-compaction", "A V8 flag about its collector: nothing to do.", false;
+    zero_fill_buffers, no_zero_fill_buffers, "zero-fill-buffers", "Every new Buffer is zeroed: nothing to do.", false, idle true;
+    async_context_frame, no_async_context_frame, "async-context-frame", "Node's choice of how async context is kept: nothing to do.", true, idle true;
+    concurrent_array_buffer_sweeping, no_concurrent_array_buffer_sweeping, "concurrent-array-buffer-sweeping", "A V8 flag about its collector: nothing to do.", true, idle true;
+    concurrent_recompilation, noconcurrent_recompilation, "concurrent-recompilation", "A V8 flag about its compiler: nothing to do.", true, idle true;
+    debug_arraybuffer_allocations, no_debug_arraybuffer_allocations, "debug-arraybuffer-allocations", "A Node debug flag: nothing to do.", false, idle true;
+    enable_sharedarraybuffer_per_context, no_enable_sharedarraybuffer_per_context, "enable-sharedarraybuffer-per-context", "A V8 flag: nothing to do.", false, idle true;
+    gc_interval, no_gc_interval, "gc-interval", "A V8 flag about its collector: nothing to do.", false, idle true;
+    maglev, no_maglev, "maglev", "A V8 flag about its compiler: nothing to do.", true, idle true;
+    predictable_gc_schedule, no_predictable_gc_schedule, "predictable-gc-schedule", "A V8 flag about its collector: nothing to do.", false, idle true;
+    stress_compaction, no_stress_compaction, "stress-compaction", "A V8 flag about its collector: nothing to do.", false, idle true;
     report_compact, no_report_compact, "report-compact", "Write diagnostic reports on one line.", false;
     report_exclude_env, no_report_exclude_env, "report-exclude-env", "Leave the environment out of diagnostic reports.", false;
     report_exclude_network, no_report_exclude_network, "report-exclude-network", "Leave the network interfaces out of diagnostic reports.", false;
@@ -304,14 +310,14 @@ switches! {
     report_on_process_timeout, no_report_on_process_timeout, "report-on-process-timeout", "Write a diagnostic report when --process-timeout ends the program.", false;
     report_on_signal, no_report_on_signal, "report-on-signal", "Write a diagnostic report when a signal comes.", false;
     report_uncaught_exception, no_report_uncaught_exception, "report-uncaught-exception", "Write a diagnostic report of an uncaught error.", false;
-    strip_types, no_strip_types, "strip-types", "Look for tests in TypeScript files.", true, was "experimental-strip-types";
+    strip_types, no_strip_types, "strip-types", "Look for no tests in TypeScript files.", true, was "experimental-strip-types";
     test_only, no_test_only, "test-only", "Run only the tests marked with the only option.", false;
     test_force_exit, no_test_force_exit, "test-force-exit", "Exit once every known test has finished.", false;
     test_randomize, no_test_randomize, "test-randomize", "Run tests in a random order.", false;
     test_update_snapshots, no_test_update_snapshots, "test-update-snapshots", "Regenerate the snapshots of tests.", false;
-    test_coverage_include_all, no_test_coverage_include_all, "test-coverage-include-all", "Cover files that no test loads.", true;
-    experimental_test_coverage, no_experimental_test_coverage, "experimental-test-coverage", "Collect coverage from the test runner.", true;
-    experimental_test_module_mocks, no_experimental_test_module_mocks, "experimental-test-module-mocks", "Enable module mocks in the test runner.", true;
+    test_coverage_include_all, no_test_coverage_include_all, "test-coverage-include-all", "Leave files that no test loads out of the coverage.", true;
+    experimental_test_coverage, no_experimental_test_coverage, "experimental-test-coverage", "Collect no coverage from the test runner.", true;
+    experimental_test_module_mocks, no_experimental_test_module_mocks, "experimental-test-module-mocks", "Leave out module mocks in the test runner.", true;
 }
 
 // The options of Node's test runner that take a value, as `internal/options` reads them.

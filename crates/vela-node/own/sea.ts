@@ -1,4 +1,4 @@
-// `vela:sea`: the application this executable is, if `vela compile` or `--build-sea` made it one.
+// `vela:sea`: the application this executable is, if `vela build` or `--build-sea` made it one.
 
 import { embeddedRoot } from 'vela:node/sea';
 import { isSea, getAsset, getRawAsset, getAssetAsBlob, getAssetKeys } from 'node:internal/sea';

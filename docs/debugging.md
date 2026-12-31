@@ -6,8 +6,8 @@ after the current language work.
 
 ## What exists
 
-- `vela emit-ir <file>`: the IR as text; `vela run-ir` runs it back.
-- `vela dis <file>`: the bytecode.
+- `vela dump ir <file>`: the IR as text; `vela run-ir` runs it back.
+- `vela dump bytecode <file>`: the bytecode.
 - Errors carry a stack (`file:line:column` per frame), from the VM's map of bytecode
   positions to source locations.
 - `Rt::set_counting` and `Rt::stats`: execution counters, reachable only from Rust.

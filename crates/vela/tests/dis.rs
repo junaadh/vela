@@ -27,7 +27,7 @@ fn built_in_modules_call_the_host_directly() {
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("main.cjs");
     std::fs::write(&file, "require('buffer');").unwrap();
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_vela")).arg("dis").arg(&file).output().unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_vela")).args(["dump", "bytecode"]).arg(&file).output().unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     let text = String::from_utf8(output.stdout).unwrap();
     let from = text.find(":utf8Slice\"  frame").expect("the function is there");

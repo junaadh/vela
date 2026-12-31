@@ -29,7 +29,7 @@ loop {
 `rt.compile(path)` and `rt.link(compiled)` are the two halves of `rt.load`, and
 `rt.run_program(&program, vela_front::ENTRY)` runs one: a host can show a compile's
 warnings (`rt.take_diagnostics()`) before it links. `rt.compile_file(path)` gives the
-whole program as one IR module, the prelude's functions included, as `vela emit-ir`
+whole program as one IR module, the prelude's functions included, as `vela dump ir`
 prints it.
 
 `rt.compile_to_run(path)` and `rt.run_compiled(compiled)` do the same for a program that

@@ -856,7 +856,7 @@ declare module 'vela:node/sea' {
   export function isSea(): boolean;
   /** Whether it has files. */
   export function isVfsEnabled(): boolean;
-  /** Whether `vela compile` made it. */
+  /** Whether `vela build` made it. */
   export function isProgram(): boolean;
   /** The folder they are in. */
   export function embeddedRoot(): string | undefined;

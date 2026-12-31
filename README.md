@@ -22,7 +22,7 @@ for (const row of db.prepare("SELECT shout(text) AS text FROM notes WHERE stars 
 ```console
 $ vela notes.ts
 WRITE THE README!
-$ vela compile notes.ts -o notes && ./notes
+$ vela build notes.ts -o notes && ./notes
 WRITE THE README!
 ```
 
@@ -37,7 +37,7 @@ WRITE THE README!
 - **Node's library.** The `node:*` modules are ports of Node 26.12.1's own sources, and are checked against Node's own tests.
 - **Types make code faster, never different.** Annotations and inference choose specialized instructions. Guards check them, so a wrong type costs speed and does not change the result.
 - **Problems are explained.** Errors show the source, and mistakes the compiler can see are lints in the style of Clippy.
-- **One file to ship.** `vela compile` puts a program, its dependencies and its compiled code in one executable.
+- **One file to ship.** `vela build` puts a program, its dependencies, its bytecode and Vela itself in one executable.
 - **Made to be embedded.** Rust functions, structs and classes become JavaScript modules, with generated `.d.ts` files, execution limits and an event loop the host can drive.
 
 ## Install
@@ -52,7 +52,7 @@ cargo install --path crates/vela
 vela --version
 ```
 
-This installs `vela` and `velax`, a short form of `vela x`. Development happens on macOS on Apple silicon. Linux has code of its own for system calls and native addons, but gets less testing. The default macOS build needs macOS 12 or later; set `MACOSX_DEPLOYMENT_TARGET` when building for an older one.
+This installs `vela`, `velax` (short for `vela x`) and `velac` (short for `vela build`). Development happens on macOS on Apple silicon. Linux has code of its own for system calls and native addons, but gets less testing. The default macOS build needs macOS 12 or later; set `MACOSX_DEPLOYMENT_TARGET` when building for an older one.
 
 For completions in your shell:
 
@@ -66,12 +66,12 @@ vela completions zsh > ~/.zfunc/_vela
 |---|---|
 | `vela app.ts one two` | Runs a file; what follows it goes to the program |
 | `vela run app.ts -- one two` | The same, with compiler lints shown |
-| `vela run dev` | Runs the `dev` script of the nearest `package.json` |
+| `vela run dev` | Runs the `dev` script of the nearest `package.json`. `vela dev` does too, where Vela has no command of that name: `vela build` is Vela's own, `vela run build` the script |
 | `vela x vite --version` | Runs a binary from `node_modules/.bin` |
 | `vela --test` | Runs test files with Node's test runner |
 | `vela --watch server.ts` | Runs again when a loaded file changes |
 | `vela -p "1 + 2"` | Evaluates code and prints the result |
-| `vela compile app.ts -o app` | Makes one executable |
+| `vela build app.ts -o app` | Makes one executable; `velac app.ts -o app` for short |
 | `vela repl` | Starts an interactive session |
 
 Vela does not install packages: use npm, pnpm, Yarn or Bun for that. In scripts and binaries that Vela starts, `node` is Vela, so tools with a `#!/usr/bin/env node` line run on it too.
@@ -290,8 +290,8 @@ if (input == 1) start();
 ## Single executables
 
 ```console
-$ vela compile notes.ts -o notes
-notes: 2 files, 1 KiB, and 3 KiB of compiled code
+$ vela build notes.ts -o notes
+notes: 2 files, 1 KiB, and 3 KiB of bytecode
 $ ./notes
 WRITE THE README!
 ```
@@ -299,7 +299,7 @@ WRITE THE README!
 The executable needs neither Vela nor `node_modules` where it runs. Vela follows imports, `require`, workers made with `new URL("./worker.ts", import.meta.url)` and paths built from `import.meta.dirname`. Add anything else with `--include`:
 
 ```sh
-vela compile server.ts -o server --include ./public
+vela build server.ts -o server --include ./public
 ```
 
 An executable holds the whole runtime, so the smallest is about 128 MB. Node's own format works as well, with `vela --build-sea sea-config.json` and `node:sea`. [docs/sea.md](docs/sea.md) has the details and limits.
@@ -555,8 +555,8 @@ Vela keeps compiled code between runs, so the second start of a large program is
 You can look at each step:
 
 ```sh
-vela emit-ir app.ts    # the intermediate code
-vela dis app.ts        # the bytecode
+vela dump ir app.ts          # the intermediate code
+vela dump bytecode app.ts    # the bytecode
 ```
 
 | Crate | Role |
@@ -578,7 +578,7 @@ The `vela` crate has these features, all on by default:
 
 | Feature | Adds |
 |---|---|
-| `cli` | The `vela` and `velax` commands |
+| `cli` | The `vela`, `velax` and `velac` commands |
 | `node` | The `node:*` modules |
 | `napi` | Native addons |
 | `threaded` | The faster interpreter loop; without it, a plain `match` loop runs |
@@ -617,7 +617,7 @@ When you change behaviour, compare it with real Node, add a test with Node's out
 | [Language](docs/language.md) | Every language and Node feature, its status and its differences |
 | [Embedding](docs/embedding.md) | The Rust API |
 | [Lints](docs/lints.md) | Every lint, and how to set levels |
-| [Single executables](docs/sea.md) | `vela compile`, `vela:sea` and `node:sea` |
+| [Single executables](docs/sea.md) | `vela build`, `vela:sea` and `node:sea` |
 | [Native addons](docs/napi.md) | Node-API support |
 | [Async](docs/async.md) | Generators, promises and the event loop |
 | [Performance ledger](docs/ledger.md) | Techniques, measurements and what is next |

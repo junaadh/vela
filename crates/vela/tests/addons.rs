@@ -93,7 +93,7 @@ fn a_compiled_program_has_its_addons() {
     std::fs::write(dir.join("main.cjs"), main).unwrap();
     let run = |program: &str, args: &[&str]| Command::new(program).args(args).current_dir(&dir).output().unwrap();
     let plain = run(vela, &["main.cjs"]);
-    let compiled = run(vela, &["compile", "main.cjs", "-o", "app"]);
+    let compiled = run(vela, &["build", "main.cjs", "-o", "app"]);
     assert!(compiled.status.success(), "{compiled:?}");
     std::fs::remove_file(dir.join("basic.node")).unwrap();
     let ran = run(dir.join("app").to_str().unwrap(), &[]);

@@ -1153,7 +1153,7 @@ impl Rt {
     }
 
     /// The program at `path` compiled, with the prelude's functions when it uses them:
-    /// one module, as `emit-ir` prints it.
+    /// one module, as `dump ir` prints it.
     pub fn compile_file(&self, path: impl AsRef<Path>) -> Result<vela_ir::Module, Error> {
         Ok(self.compile(path)?.into_module())
     }
