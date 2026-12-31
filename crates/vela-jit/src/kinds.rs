@@ -27,6 +27,11 @@ fn join(a: Option<Kind>, b: Option<Kind>) -> Option<Kind> {
 }
 
 impl Kinds {
+    /// Nothing is known.
+    pub(crate) fn none() -> Self {
+        Self { kinds: BTreeMap::new(), wide: BTreeSet::new() }
+    }
+
     pub(crate) fn of(webs: &Webs, seen: Option<&Seen>) -> Self {
         let region = &webs.region;
         let written: BTreeSet<u16> = region.steps.iter().filter_map(|step| step.op.dst()).collect();
@@ -120,6 +125,20 @@ impl Kinds {
             | Op::JumpTruthy { .. }
             | Op::JumpNumber { .. }
             | Op::JumpIs { .. } => None,
+            Op::JumpTest { .. }
+            | Op::Switch { .. }
+            | Op::UnitAt { .. }
+            | Op::This { .. }
+            | Op::Callee { .. }
+            | Op::Call { .. }
+            | Op::Return { .. }
+            | Op::ReturnIs { .. }
+            | Op::Make { .. }
+            | Op::New { .. }
+            | Op::Constructed { .. }
+            | Op::SuperProperty { .. }
+            | Op::PlainArray { .. }
+            | Op::Leave => unreachable!("only whole functions have it"),
         }
     }
 
@@ -129,7 +148,7 @@ impl Kinds {
         const DEEPEST: u32 = 16;
         let steps = &webs.region.steps;
         let sum = |op: &Op| match *op {
-            Op::Arith { op: Arith::Add | Arith::Sub, dst, a, b } => Some((dst, [a, b])),
+            Op::Arith { op: Arith::Add | Arith::Step | Arith::Sub, dst, a, b } => Some((dst, [a, b])),
             _ => None,
         };
         // How many sums each is made of at most. One that is made of itself only gets deeper, until

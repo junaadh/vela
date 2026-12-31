@@ -1,0 +1,949 @@
+//! A whole function as Cranelift's IR.
+//!
+//! The frame has every value at all times, as the interpreter has it, and code goes on in registers
+//! with those it saw since the last place that something else jumps to. So it can leave, call and
+//! be entered anywhere, with nothing to put in order.
+//!
+//! There is much code of functions and it runs a little at a time, so it is short: a function has
+//! the usual way of each step, and the rest is in [crate::stubs], which all functions share.
+
+use crate::kinds::Kinds;
+use crate::lower::{Lower, Side, conditions, offset};
+use crate::stubs::{Stub, asked, code};
+use crate::webs::Webs;
+use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
+use cranelift_codegen::ir::types::{I32, I64};
+use cranelift_codegen::ir::{Block, BlockArg, Function, InstBuilder, MemFlagsData, SigRef, Value};
+use cranelift_codegen::isa::TargetIsa;
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch, Variable as Var};
+use std::collections::{BTreeMap, HashMap};
+use std::mem::offset_of;
+use vela_vm::tier::orders::EQUAL;
+use vela_vm::tier::{Arith, Bitwise, Callee, Cases, Context, Frame, Kind, Make, Op, Operand, Region, Way, bits, helpers, layout, layout_of_calls as calls, leaves, left, ways};
+
+/// What only a function's code has.
+pub(crate) struct Whole<'a> {
+    pub(crate) region: &'a Region,
+    pub(crate) function: Frame,
+    /// The values in registers, by their slots.
+    known: BTreeMap<u16, Side>,
+    /// The instruction it starts at, which differs from program to program.
+    start: Var,
+    constants: Value,
+    /// Where it leaves at an instruction for another reason than that it could not do it, by that.
+    planned: BTreeMap<(i32, u64), Block>,
+    /// How functions' code is called, and how the stubs are.
+    pub(crate) codes: SigRef,
+    stubs: SigRef,
+}
+
+impl<'a> Whole<'a> {
+    pub(crate) fn new(region: &'a Region, function: Frame, constants: Value, isa: &dyn TargetIsa, b: &mut FunctionBuilder) -> Self {
+        let (codes, stubs) = (b.import_signature(code()), b.import_signature(asked(isa)));
+        Self { region, function, known: BTreeMap::new(), start: b.declare_var(I64), constants, planned: BTreeMap::new(), codes, stubs }
+    }
+}
+
+pub(crate) fn lower(region: &Region, isa: &dyn TargetIsa, func: &mut Function, context: &mut FunctionBuilderContext) -> Option<()> {
+    let function = region.function?;
+    let (webs, kinds) = (Webs::none(region), Kinds::none());
+    func.signature = code();
+    let mut b = FunctionBuilder::new(func, context);
+    let entry = b.create_block();
+    b.append_block_params_for_function_params(entry);
+    b.switch_to_block(entry);
+    let &[given, frame, at, constants, way, callee, this] = b.block_params(entry) else { return None };
+    let whole = Whole::new(region, function, constants, isa, &mut b);
+    let blocks: HashMap<i32, Block> = region.labels.iter().map(|&(place, _)| (place, b.create_block())).collect();
+    let starts: HashMap<u32, i32> = region.labels.iter().map(|&(place, at)| (at, place)).collect();
+    let mut lower = Lower::whole_function(b, &webs, &kinds, given, frame, whole, blocks);
+    lower.ways_in(at, way, callee, this);
+
+    let joins = joins(region);
+    let mut open = false;
+    for (at, step) in region.steps.iter().enumerate() {
+        if let Some(place) = starts.get(&(at as u32)) {
+            let block = lower.blocks[place];
+            if open {
+                lower.b.ins().jump(block, &[]);
+            }
+            lower.b.switch_to_block(block);
+            if joins.contains(place) {
+                lower.own().known.clear();
+            }
+        }
+        lower.step(step.from, step.leave, step.op);
+        open = !step.op.ends();
+    }
+    lower.ways_out();
+    lower.b.seal_all_blocks();
+    lower.b.finalize(isa.frontend_config());
+    Some(())
+}
+
+/// The places that code gets to from elsewhere than the step before.
+fn joins(region: &Region) -> std::collections::BTreeSet<i32> {
+    let mut joins: std::collections::BTreeSet<i32> = region.entries.iter().copied().chain([0]).collect();
+    joins.extend(region.switches.iter().flat_map(|table| table.cases.iter().map(|&(_, to)| to).chain([table.default])));
+    let next = |at: usize| region.steps.get(at + 1).map(|step| step.from);
+    let mut before = HashMap::new();
+    for (at, step) in region.steps.iter().enumerate() {
+        for to in step.op.targets() {
+            *before.entry(to).or_insert(0) += 1;
+            if next(at) != Some(to) {
+                joins.insert(to);
+            }
+        }
+        if !step.op.ends()
+            && let Some(to) = next(at).filter(|&to| to != step.from)
+        {
+            *before.entry(to).or_insert(0) += 1;
+        }
+    }
+    joins.extend(before.into_iter().filter(|&(_, count)| count > 1).map(|(to, _)| to));
+    joins
+}
+
+impl<'a> Lower<'a> {
+    pub(crate) fn own(&mut self) -> &mut Whole<'a> {
+        self.whole.as_mut().expect("the code of a function")
+    }
+
+    pub(crate) fn load(&mut self, base: Value, at: usize) -> Value {
+        self.b.ins().load(I64, MemFlagsData::trusted(), base, at as i32)
+    }
+
+    pub(crate) fn store(&mut self, value: Value, base: Value, at: usize) {
+        self.b.ins().store(MemFlagsData::trusted(), value, base, at as i32);
+    }
+
+    pub(crate) fn store_low(&mut self, value: Value, base: Value, at: usize) {
+        self.b.ins().istore32(MemFlagsData::trusted(), value, base, at as i32);
+    }
+
+    /// Item `index` of `size` bytes at `base`.
+    pub(crate) fn item(&mut self, base: Value, index: Value, size: usize) -> Value {
+        let at = match size.is_power_of_two() {
+            true => self.b.ins().ishl_imm_u(index, i64::from(size.trailing_zeros())),
+            false => self.b.ins().imul_imm_u(index, size as i64),
+        };
+        self.b.ins().iadd(base, at)
+    }
+
+    pub(crate) fn constant(&mut self, at: usize) -> Value {
+        let constants = self.own().constants;
+        self.b.ins().load(I64, MemFlagsData::trusted().with_readonly(true).with_can_move(true), constants, at as i32 * 8)
+    }
+
+    /// Where the region's property site `site` is.
+    pub(crate) fn site(&mut self, site: u32) -> Value {
+        if self.whole.is_none() {
+            return self.sites[site as usize];
+        }
+        let at = self.constant(1 + site as usize);
+        let sites = self.field_of_context(offset_of!(Context, sites));
+        self.b.ins().iadd(sites, at)
+    }
+
+    /// What is in `slot`.
+    pub(crate) fn known(&mut self, slot: u16) -> Side {
+        if let Some(&side) = self.own().known.get(&slot) {
+            return side;
+        }
+        let side = Side::Boxed(self.b.ins().load(I64, MemFlagsData::trusted(), self.frame, offset(slot)));
+        self.own().known.insert(slot, side);
+        side
+    }
+
+    /// Writes `slot`.
+    pub(crate) fn keep(&mut self, slot: u16, side: Side) {
+        let value = self.stored(side);
+        self.b.ins().store(MemFlagsData::trusted(), value, self.frame, offset(slot));
+        self.own().known.insert(slot, side);
+    }
+
+    pub(crate) fn value(&mut self, slot: u16) -> Value {
+        let side = self.get(slot);
+        self.boxed(side)
+    }
+
+    /// What `stub` gives for these.
+    pub(crate) fn ask(&mut self, stub: Stub, a: Value, b: Value, c: Value) -> Value {
+        let (table, at) = match stub.of_runtime() {
+            Some(at) => (offset_of!(Context, helpers), at),
+            None => (offset_of!(Context, stubs), stub as usize * 8),
+        };
+        let table = self.field_of_context(table);
+        let code = self.b.ins().load(I64, MemFlagsData::trusted().with_readonly(true).with_can_move(true), table, at as i32);
+        let signature = self.own().stubs;
+        let call = self.b.ins().call_indirect(signature, code, &[self.given, a, b, c]);
+        self.b.inst_results(call)[0]
+    }
+
+    /// Where it leaves the instruction at `place` to the interpreter, as it was made to.
+    fn planned(&mut self, place: i32) -> Block {
+        self.leaves_as(place, left::PLANNED)
+    }
+
+    fn leaves_as(&mut self, place: i32, why: u64) -> Block {
+        if let Some(&block) = self.own().planned.get(&(place, why)) {
+            return block;
+        }
+        let block = self.b.create_block();
+        self.b.set_cold_block(block);
+        self.own().planned.insert((place, why), block);
+        block
+    }
+
+    /// The instruction at `place`.
+    fn instruction(&mut self, place: i32) -> Value {
+        let start = self.own().start;
+        let start = self.b.use_var(start);
+        self.b.ins().iadd_imm_s(start, i64::from(place))
+    }
+
+    /// Goes to where way `way` leads, which is at instruction `at`.
+    fn ways_in(&mut self, at: Value, way: Value, callee: Value, this: Value) {
+        let Whole { region, start, .. } = *self.own();
+        let (called, others) = (self.b.create_block(), self.b.create_block());
+        // The usual one first.
+        self.b.ins().brif(way, others, &[], called, &[]);
+        self.b.switch_to_block(others);
+        let mut switch = Switch::new();
+        let first = self.b.create_block();
+        for (number, &place) in region.entries.iter().enumerate() {
+            let block = self.b.create_block();
+            switch.set_entry(u128::from(ways::ENTRIES) + number as u128, block);
+            let here = self.b.current_block().expect("code is being written");
+            self.b.switch_to_block(block);
+            let from = self.b.ins().iadd_imm_s(at, -i64::from(place));
+            self.b.def_var(start, from);
+            let to = self.blocks[&place];
+            self.b.ins().jump(to, &[]);
+            self.b.switch_to_block(here);
+        }
+        switch.emit(&mut self.b, way, first);
+        self.b.switch_to_block(first);
+        self.b.def_var(start, at);
+        let body = self.blocks[&0];
+        self.b.ins().jump(body, &[]);
+        self.b.switch_to_block(called);
+        self.b.def_var(start, at);
+        self.open_frame();
+        // Where the interpreter reads them, for a function that does.
+        let reads = |op: fn(&Op) -> bool| region.steps.iter().any(|step| op(&step.op));
+        if reads(|op| matches!(op, Op::This { .. })) {
+            let place = self.field_of_context(offset_of!(Context, this));
+            self.store(this, place, 0);
+        }
+        if reads(|op| matches!(op, Op::Callee { .. })) {
+            let place = self.field_of_context(offset_of!(Context, callee));
+            self.store(callee, place, 0);
+        }
+        self.b.ins().jump(body, &[]);
+    }
+
+    /// What a call does to the frame, where the arguments are already.
+    fn open_frame(&mut self) {
+        let Frame { params, captures, cleared, counting, .. } = self.own().function;
+        let given = self.load(self.given, offset_of!(Context, called_with));
+        let low = self.b.ins().ireduce(I32, given);
+        let count = self.b.ins().uextend(I64, low);
+        let takes = params - u32::from(counting);
+        if takes != 0 {
+            let (missing, all) = (self.b.create_block(), self.b.create_block());
+            self.b.set_cold_block(missing);
+            let enough = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, count, i64::from(takes));
+            self.b.ins().brif(enough, all, &[], missing, &[]);
+            self.b.switch_to_block(missing);
+            let undefined = self.bits(bits::UNDEFINED);
+            for slot in 0..takes {
+                let value = self.load(self.frame, slot as usize * 8);
+                let has = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThan, count, i64::from(slot));
+                let value = self.b.ins().select(has, value, undefined);
+                self.store(value, self.frame, slot as usize * 8);
+            }
+            self.b.ins().jump(all, &[]);
+            self.b.switch_to_block(all);
+        }
+        if counting {
+            let count = self.boxed(Side::Int(low));
+            self.store(count, self.frame, takes as usize * 8);
+        }
+        if captures != 0 {
+            let first = self.b.ins().ushr_imm_u(given, 32);
+            let captured = self.field_of_context(offset_of!(Context, captured));
+            let cells = self.item(captured, first, 4);
+            let top = self.bits(bits::CELL_TOP << bits::CELL_SHIFT);
+            for at in 0..captures {
+                let cell = self.b.ins().uload32(MemFlagsData::trusted(), cells, at as i32 * 4);
+                let cell = self.b.ins().bor(cell, top);
+                self.store(cell, self.frame, (params + at) as usize * 8);
+            }
+        }
+        if cleared > captures {
+            let unset = self.bits(bits::UNINIT);
+            for at in captures..cleared {
+                self.store(unset, self.frame, (params + at) as usize * 8);
+            }
+        }
+    }
+
+    /// Leaves with `gives`, from a frame of `slots` slots.
+    fn leave_frame(&mut self, frame: Value, slots: Value, gives: Value) {
+        self.store(slots, self.given, offset_of!(Context, slots));
+        self.store(frame, self.given, offset_of!(Context, frame));
+        self.b.ins().return_(&[gives, gives]);
+    }
+
+    /// Everywhere the code leaves, by one way.
+    fn ways_out(&mut self) {
+        let out = self.b.create_block();
+        self.b.set_cold_block(out);
+        let gives = self.b.append_block_param(out, I64);
+        for ((from, to), block) in std::mem::take(&mut self.backward) {
+            self.b.switch_to_block(block);
+            let left = self.load(self.given, offset_of!(Context, steps));
+            let empty = self.b.create_block();
+            self.b.set_cold_block(empty);
+            self.go_on_if(left, empty);
+            let left = self.b.ins().iadd_imm_s(left, -1);
+            self.store(left, self.given, offset_of!(Context, steps));
+            let back = self.blocks[&to];
+            self.b.ins().jump(back, &[]);
+            self.b.switch_to_block(empty);
+            let (from, to) = (self.instruction(from), self.instruction(to));
+            let from = self.b.ins().iadd_imm_s(from, left::NO_STEPS as i64);
+            let from = self.b.ins().ishl_imm_u(from, 32);
+            let both = self.b.ins().bor(from, to);
+            self.b.ins().jump(out, &[BlockArg::Value(both)]);
+        }
+        let refused = std::mem::take(&mut self.exits).into_iter().map(|(gives, block)| (gives as u32 as i32, left::REFUSED, block));
+        let planned = std::mem::take(&mut self.own().planned).into_iter().map(|((place, why), block)| (place, why, block));
+        for (place, why, block) in refused.chain(planned).collect::<Vec<_>>() {
+            self.b.switch_to_block(block);
+            let at = self.instruction(place);
+            let both = self.b.ins().iadd_imm_s(at, (why << 32) as i64);
+            self.b.ins().jump(out, &[BlockArg::Value(both)]);
+        }
+        self.b.switch_to_block(out);
+        let slots = i64::from(self.own().function.slots);
+        let slots = self.b.ins().iconst(I64, slots);
+        self.leave_frame(self.frame, slots, gives);
+    }
+
+    /// Whether `slot` always has the cell of a variable the function captured.
+    pub(crate) fn is_capture(&self, slot: u16) -> bool {
+        self.whole.as_ref().is_some_and(|whole| {
+            let Frame { params, captures, .. } = whole.function;
+            (params..params + captures).contains(&u32::from(slot))
+        })
+    }
+
+    /// The property that `site` is for, of `target`; leaves when that takes more than a look, which is
+    /// `last`'s: [Stub::Property] or [Stub::Method].
+    pub(crate) fn find(&mut self, target: Value, site: u32, last: Stub, leave: Block) -> Value {
+        let site = self.site(site);
+        let (slow, done) = (self.b.create_block(), self.b.create_block());
+        self.b.set_cold_block(slow);
+        let result = self.b.append_block_param(done, I64);
+        let record = self.record_of(target, true, slow);
+        let shape = self.field(record, layout::OBJECT_SHAPE);
+        let known = self.field(site, layout::SITE_SHAPE);
+        let same = self.b.ins().icmp(IntCC::Equal, shape, known);
+        self.go_on_if(same, slow);
+        let holder = self.field(site, layout::SITE_HOLDER);
+        let own = self.b.ins().icmp_imm_u(IntCC::Equal, holder, i64::from(layout::OWN));
+        self.go_on_if(own, slow);
+        let start = self.field(record, layout::OBJECT_START);
+        let slot = self.field(site, layout::SITE_SLOT);
+        let place = self.value_at(start, slot);
+        let value = self.load(place, 0);
+        self.b.ins().jump(done, &[BlockArg::Value(value)]);
+        self.b.switch_to_block(slow);
+        let value = self.ask(Stub::Inherited, target, site, site);
+        let none = self.is(value, bits::HOLE);
+        let slower = self.b.create_block();
+        self.b.set_cold_block(slower);
+        self.b.ins().brif(none, slower, &[], done, &[BlockArg::Value(value)]);
+        self.b.switch_to_block(slower);
+        let value = self.ask(last, target, site, site);
+        let none = self.is(value, bits::HOLE);
+        self.b.ins().brif(none, leave, &[], done, &[BlockArg::Value(value)]);
+        self.b.switch_to_block(done);
+        result
+    }
+
+    /// Writes the property that `site` is for.
+    pub(crate) fn put(&mut self, object: u16, site: u32, src: u16, leave: Block) {
+        let (target, value) = (self.value(object), self.value(src));
+        let (slow, done) = (self.b.create_block(), self.b.create_block());
+        self.b.set_cold_block(slow);
+        let place = self.property(object, site, true, slow);
+        self.store(value, place, 0);
+        self.b.ins().jump(done, &[]);
+        self.b.switch_to_block(slow);
+        let site = self.site(site);
+        let put = self.ask(Stub::SetProperty, target, site, value);
+        self.b.ins().brif(put, done, &[], leave, &[]);
+        self.b.switch_to_block(done);
+    }
+
+    /// Writes to `dst` what `stub` gives; leaves when that is nothing.
+    fn answer(&mut self, dst: u16, stub: Stub, a: Value, b: Value, c: Value, leave: Block) {
+        let value = self.ask(stub, a, b, c);
+        let none = self.is(value, bits::HOLE);
+        let next = self.b.create_block();
+        self.b.ins().brif(none, leave, &[], next, &[]);
+        self.b.switch_to_block(next);
+        self.set(dst, Side::Boxed(value));
+    }
+
+    /// `length` of an array or a string.
+    pub(crate) fn length(&mut self, dst: u16, array: u16, leave: Block) {
+        let value = self.value(array);
+        let (other, done) = (self.b.create_block(), self.b.create_block());
+        self.b.set_cold_block(other);
+        let result = self.b.append_block_param(done, I64);
+        let record = self.record_of(value, false, other);
+        let len = self.field(record, layout::ARRAY_LEN);
+        // None: it may be sparse. More than an `i32` has: no `i32`.
+        let less = self.b.ins().iadd_imm_s(len, -1);
+        let usual = self.b.ins().icmp_imm_u(IntCC::UnsignedLessThan, less, i64::from(i32::MAX));
+        self.go_on_if(usual, other);
+        let len = self.b.ins().ireduce(I32, len);
+        let len = self.boxed(Side::Int(len));
+        self.b.ins().jump(done, &[BlockArg::Value(len)]);
+        self.b.switch_to_block(other);
+        let len = self.ask(Stub::Length, value, value, value);
+        let none = self.is(len, bits::HOLE);
+        self.b.ins().brif(none, leave, &[], done, &[BlockArg::Value(len)]);
+        self.b.switch_to_block(done);
+        self.set(dst, Side::Boxed(result));
+    }
+
+    fn is_number(&self, side: Side) -> bool {
+        matches!(side, Side::Int(_) | Side::Float(_))
+    }
+
+    /// Goes to `yes` when `a === c`, which are not both `i32`s.
+    pub(crate) fn same(&mut self, a: Side, c: Side, yes: Block, no: Block) {
+        if self.is_number(a) || self.is_number(c) {
+            // What is no number is not the same as one.
+            let (x, y) = (self.float(a, no), self.float(c, no));
+            let holds = self.b.ins().fcmp(FloatCC::Equal, x, y);
+            self.b.ins().brif(holds, yes, &[], no, &[]);
+            return;
+        }
+        let (x, y) = (self.boxed(a), self.boxed(c));
+        let holds = self.ask(Stub::Same, x, y, y);
+        self.b.ins().brif(holds, yes, &[], no, &[]);
+    }
+
+    /// Goes to `yes` when `a` and `c` are in one of `orders`, or with `strict` `===`.
+    pub(crate) fn order_of_values(&mut self, orders: u8, strict: bool, a: Side, c: Side, leave: Block, yes: Block, no: Block) {
+        let (ints, _) = conditions(orders);
+        let others = self.b.create_block();
+        self.b.set_cold_block(others);
+        if !matches!((a, c), (Side::Float(_), _) | (_, Side::Float(_))) {
+            let (x, y) = (self.int(a, others), self.int(c, others));
+            let holds = self.b.ins().icmp(ints, x, y);
+            self.b.ins().brif(holds, yes, &[], no, &[]);
+        } else {
+            self.b.ins().jump(others, &[]);
+        }
+        self.b.switch_to_block(others);
+        if strict && orders == EQUAL {
+            return self.same(a, c, yes, no);
+        }
+        let (x, y) = (self.boxed(a), self.boxed(c));
+        let orders = self.b.ins().iconst(I64, i64::from(orders));
+        let holds = self.ask(Stub::Order, x, y, orders);
+        let none = self.is(holds, bits::HOLE);
+        let next = self.b.create_block();
+        self.b.ins().brif(none, leave, &[], next, &[]);
+        self.b.switch_to_block(next);
+        self.b.ins().brif(holds, yes, &[], no, &[]);
+    }
+
+    /// Goes to `yes` when `value` is true.
+    pub(crate) fn truthy_value(&mut self, value: Value, yes: Block, no: Block) {
+        for (constant, to) in [(bits::TRUE, yes), (bits::FALSE, no), (bits::UNDEFINED, no)] {
+            let is_it = self.is(value, constant);
+            let next = self.b.create_block();
+            self.b.ins().brif(is_it, to, &[], next, &[]);
+            self.b.switch_to_block(next);
+        }
+        let top = self.b.ins().ushr_imm_u(value, bits::OBJECT_SHIFT);
+        let object = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, top, bits::OBJECT_TOP as i64);
+        let next = self.b.create_block();
+        self.b.set_cold_block(next);
+        self.b.ins().brif(object, yes, &[], next, &[]);
+        self.b.switch_to_block(next);
+        let holds = self.ask(Stub::Truthy, value, value, value);
+        self.b.ins().brif(holds, yes, &[], no, &[]);
+    }
+
+    /// Arithmetic: of `i32`s here, and of all else by the stubs.
+    pub(crate) fn arith_of_values(&mut self, from: i32, dst: u16, op: Arith, a: Operand, c: Operand, leave: Block) {
+        let (a, c) = (self.numeric(a), self.numeric(c));
+        let (others, done) = (self.b.create_block(), self.b.create_block());
+        self.b.set_cold_block(others);
+        let result = self.b.append_block_param(done, I64);
+        if op == Arith::Div || matches!((a, c), (Side::Float(_), _) | (_, Side::Float(_))) {
+            self.b.ins().jump(others, &[]);
+        } else {
+            let (x, y) = (self.int(a, others), self.int(c, others));
+            let int = match op {
+                Arith::Rem => self.rest(x, y, others),
+                _ => self.int_arith(op, x, y, others),
+            };
+            let value = self.boxed(Side::Int(int));
+            self.b.ins().jump(done, &[BlockArg::Value(value)]);
+        }
+        self.b.switch_to_block(others);
+        let (x, y) = (self.boxed(a), self.boxed(c));
+        let op_number = self.b.ins().iconst(I64, op as i64);
+        let value = self.ask(Stub::Arith, x, y, op_number);
+        let none = self.is(value, bits::HOLE);
+        if op != Arith::Add {
+            self.b.ins().brif(none, leave, &[], done, &[BlockArg::Value(value)]);
+        } else {
+            let texts = self.b.create_block();
+            self.b.set_cold_block(texts);
+            self.b.ins().brif(none, texts, &[], done, &[BlockArg::Value(value)]);
+            self.b.switch_to_block(texts);
+            let value = self.ask(Stub::Add, x, y, y);
+            let none = self.is(value, bits::HOLE);
+            let next = self.b.create_block();
+            self.b.ins().brif(none, leave, &[], next, &[]);
+            self.b.switch_to_block(next);
+            self.store(value, self.frame, usize::from(dst) * 8);
+            self.collects(from + 1);
+            self.b.ins().jump(done, &[BlockArg::Value(value)]);
+        }
+        self.b.switch_to_block(done);
+        self.set(dst, Side::Boxed(result));
+    }
+
+    /// ToInt32 of `side`; leaves when it is no number.
+    fn low(&mut self, side: Side, leave: Block) -> Value {
+        if let Side::Int(int) = side {
+            return int;
+        }
+        let value = self.boxed(side);
+        let (others, done) = (self.b.create_block(), self.b.create_block());
+        self.b.set_cold_block(others);
+        let result = self.b.append_block_param(done, I32);
+        let int = self.int(Side::Boxed(value), others);
+        self.b.ins().jump(done, &[BlockArg::Value(int)]);
+        self.b.switch_to_block(others);
+        let whole = self.ask(Stub::Low, value, value, value);
+        let none = self.is(whole, bits::HOLE);
+        let low = self.b.ins().ireduce(I32, whole);
+        self.b.ins().brif(none, leave, &[], done, &[BlockArg::Value(low)]);
+        self.b.switch_to_block(done);
+        result
+    }
+
+    pub(crate) fn bitwise_of_values(&mut self, dst: u16, op: Bitwise, a: Operand, c: Operand, leave: Block) {
+        let (a, c) = (self.numeric(a), self.numeric(c));
+        let (x, y) = (self.low(a, leave), self.low(c, leave));
+        let side = self.bits_of(op, x, y, Kind::Other, leave);
+        self.set(dst, side);
+    }
+
+    /// `target[key]`.
+    pub(crate) fn element(&mut self, dst: u16, target: u16, key: u16, leave: Block) {
+        let (slow, done) = (self.b.create_block(), self.b.create_block());
+        self.b.set_cold_block(slow);
+        let result = self.b.append_block_param(done, I64);
+        let (value, at) = (self.value(target), self.value(key));
+        let record = self.record_of(value, false, slow);
+        let index = self.int(Side::Boxed(at), slow);
+        let index = self.b.ins().uextend(I64, index);
+        let len = self.field(record, layout::ARRAY_LEN);
+        let has = self.b.ins().icmp(IntCC::UnsignedLessThan, index, len);
+        self.go_on_if(has, slow);
+        let start = self.field(record, layout::ARRAY_START);
+        let place = self.value_at(start, index);
+        let found = self.load(place, 0);
+        let hole = self.is(found, bits::HOLE);
+        self.b.ins().brif(hole, slow, &[], done, &[BlockArg::Value(found)]);
+        self.b.switch_to_block(slow);
+        let found = self.ask(Stub::Element, value, at, at);
+        let none = self.is(found, bits::HOLE);
+        self.b.ins().brif(none, leave, &[], done, &[BlockArg::Value(found)]);
+        self.b.switch_to_block(done);
+        self.set(dst, Side::Boxed(result));
+    }
+
+    pub(crate) fn put_element(&mut self, target: u16, key: u16, src: u16, leave: Block) {
+        let (object, at, value) = (self.value(target), self.value(key), self.value(src));
+        let put = self.ask(Stub::SetElement, object, at, value);
+        self.go_on_if(put, leave);
+    }
+
+    /// Puts the `count` values listed from `args` on above the frame, where there is always room
+    /// for as many ([vela_vm::tier::ABOVE]).
+    fn put_above(&mut self, (args, count): (usize, usize)) -> Value {
+        let slots = self.own().function.slots;
+        let region = self.own().region;
+        for (at, &slot) in region.lists[args..args + count].iter().enumerate() {
+            let value = self.get(slot);
+            let value = self.stored(value);
+            self.b.ins().store(MemFlagsData::trusted(), value, self.frame, (slots as usize + at) as i32 * 8);
+        }
+        self.b.ins().iadd_imm_s(self.frame, i64::from(slots) * 8)
+    }
+
+    /// Leaves before the instruction at `next`, with all of the one before done, when a collection
+    /// is due.
+    fn collects(&mut self, next: i32) {
+        let due = self.load(self.given, offset_of!(Context, due));
+        let leave = self.leaves_as(next, left::DUE);
+        let next = self.b.create_block();
+        self.b.ins().brif(due, leave, &[], next, &[]);
+        self.b.switch_to_block(next);
+    }
+
+    fn make(&mut self, from: i32, dst: u16, what: Make, args: (usize, usize)) {
+        let leave = self.planned(from);
+        let above = self.put_above(args);
+        let (kind, func) = what.words();
+        let what = self.bits(u64::from(func) << 32 | u64::from(kind));
+        let count = self.bits(args.1 as u64);
+        self.answer(dst, Stub::Make, what, above, count, leave);
+        self.collects(from + 1);
+    }
+
+    /// `new`: a constructor that only stores is done by the runtime, any other is entered.
+    fn new_object(&mut self, from: i32, op: Op) {
+        let Op::New { dst, proto, callee, result, made, args, count } = op else { return };
+        let args = (args as usize, usize::from(count));
+        let leave = self.planned(from);
+        let (proto, class) = (self.value(proto), self.value(callee));
+        let above = self.put_above(args);
+        let all = self.b.ins().bor_imm_u(above, (args.1 as i64) << 48);
+        let object = self.ask(Stub::Construct, proto, class, all);
+        let none = self.is(object, bits::HOLE);
+        let next = self.b.create_block();
+        self.b.ins().brif(none, leave, &[], next, &[]);
+        self.b.switch_to_block(next);
+        self.store(object, self.frame, usize::from(dst) * 8);
+        let constructor = self.load(self.given, offset_of!(Context, constructor));
+        let undefined = self.bits(bits::UNDEFINED);
+        let built = self.b.ins().icmp(IntCC::Equal, constructor, undefined);
+        let (all_done, enters) = (self.b.create_block(), self.b.create_block());
+        self.b.ins().brif(built, all_done, &[], enters, &[]);
+        self.b.switch_to_block(all_done);
+        self.store(undefined, self.frame, usize::from(result) * 8);
+        self.store(object, self.frame, usize::from(made) * 8);
+        self.collects(from + 3);
+        let next = self.blocks[&(from + 3)];
+        self.b.ins().jump(next, &[]);
+        self.b.switch_to_block(enters);
+        self.call(from, from + 2, result, constructor, object, args.1);
+    }
+
+    /// The getter that `site` finds for `object`. Where it is a property like any other, that is read
+    /// and it goes on after.
+    fn getter(&mut self, from: i32, dst: u16, object: Value, site: u32) -> Value {
+        let leave = self.planned(from);
+        let place = self.site(site);
+        let getter = self.ask(Stub::Getter, object, place, place);
+        let none = self.is(getter, bits::HOLE);
+        let (plain, gets) = (self.b.create_block(), self.b.create_block());
+        self.b.ins().brif(none, plain, &[], gets, &[]);
+        self.b.switch_to_block(plain);
+        let value = self.find(object, site, Stub::Property, leave);
+        self.store(value, self.frame, usize::from(dst) * 8);
+        let next = self.blocks[&(from + 1)];
+        self.b.ins().jump(next, &[]);
+        self.b.switch_to_block(gets);
+        getter
+    }
+
+    /// The constructor of `class` to call on `this` for `super(...)`. One that only stores is done
+    /// by the runtime, and it goes on after.
+    fn construct_super(&mut self, from: i32, dst: u16, class: Value, this: Value, args: (usize, usize)) -> Value {
+        let leave = self.planned(from);
+        let above = self.put_above(args);
+        let all = self.b.ins().bor_imm_u(above, (args.1 as i64) << 48);
+        let constructor = self.ask(Stub::ConstructSuper, class, this, all);
+        let none = self.is(constructor, bits::HOLE);
+        let next = self.b.create_block();
+        self.b.ins().brif(none, leave, &[], next, &[]);
+        self.b.switch_to_block(next);
+        let done = self.is(constructor, bits::UNDEFINED);
+        let (built, enters) = (self.b.create_block(), self.b.create_block());
+        self.b.ins().brif(done, built, &[], enters, &[]);
+        self.b.switch_to_block(built);
+        self.store(constructor, self.frame, usize::from(dst) * 8);
+        self.collects(from + 2);
+        let next = self.blocks[&(from + 2)];
+        self.b.ins().jump(next, &[]);
+        self.b.switch_to_block(enters);
+        constructor
+    }
+
+    /// Calls `callee` on `this` with the `count` arguments above the frame, for the instruction at
+    /// `from`, and goes on at `to` with the result in `dst`. A function of the runtime's only for a
+    /// call, which goes on at the next.
+    ///
+    /// The frame's record is the interpreter's, and the code is called as code is: a return goes
+    /// where the processor expects it. When what is called leaves, so does this.
+    fn call(&mut self, from: i32, to: i32, dst: u16, callee: Value, this: Value, count: usize) {
+        let given = self.given;
+        let leave = self.planned(from);
+        let slots = self.own().function.slots;
+        // It starts over when it is found out what is called.
+        let begin = self.b.create_block();
+        let count = self.b.ins().iconst(I64, count as i64);
+        self.b.ins().jump(begin, &[callee, this, count].map(BlockArg::Value));
+        let [callee, this, count] = [(); 3].map(|()| self.b.append_block_param(begin, I64));
+        self.b.switch_to_block(begin);
+        // Nothing is done before all is known to be there: a step, a function called lately, its
+        // code, and room for its frame and the record.
+        let steps = self.load(given, offset_of!(Context, steps));
+        self.go_on_if(steps, leave);
+        let targets = self.field_of_context(offset_of!(Context, targets));
+        let index = self.b.ins().band_imm_u(callee, calls::TARGETS as i64 - 1);
+        let target = self.item(targets, index, calls::TARGET);
+        let known = self.load(target, calls::TARGET_CALLEE);
+        let same = self.b.ins().icmp(IntCC::Equal, known, callee);
+        let (found, other) = (self.b.create_block(), self.b.create_block());
+        self.b.set_cold_block(other);
+        self.b.ins().brif(same, found, &[], other, &[]);
+        self.b.switch_to_block(other);
+        self.call_other(from, dst, (callee, this, count), to == from + 1, begin, leave);
+
+        self.b.switch_to_block(found);
+        let entry = self.field(target, calls::TARGET_ENTRY);
+        let all = self.field_of_context(offset_of!(Context, ways));
+        let way = self.item(all, entry, size_of::<Way>());
+        let code = self.load(way, offset_of!(Way, code));
+        self.go_on_if(code, leave);
+        let depth = self.load(given, offset_of!(Context, depth));
+        let deepest = self.field_of_context(offset_of!(Context, deepest));
+        let room = self.b.ins().icmp(IntCC::UnsignedLessThan, depth, deepest);
+        self.go_on_if(room, leave);
+        let size = self.b.ins().uload16(I64, MemFlagsData::trusted(), target, calls::TARGET_FRAME as i32);
+        let top = self.b.ins().iadd_imm_s(self.frame, i64::from(slots) * 8);
+        let end = self.item(top, size, 8);
+        // Less what has to be above it.
+        let last = self.field_of_context(offset_of!(Context, last_top));
+        let room = self.b.ins().icmp(IntCC::UnsignedLessThanOrEqual, end, last);
+        self.go_on_if(room, leave);
+
+        let steps = self.b.ins().iadd_imm_s(steps, -1);
+        self.store(steps, given, offset_of!(Context, steps));
+        let frames = self.field_of_context(offset_of!(Context, frames));
+        let record = self.item(frames, depth, calls::FRAME);
+        let identity = self.load(target, calls::TARGET_IDENTITY);
+        self.store(identity, record, calls::FRAME_CLOSURE);
+        let undefined = self.bits(bits::UNDEFINED);
+        self.store(undefined, record, calls::FRAME_REALM);
+        let back = self.instruction(to);
+        self.store_low(back, record, calls::FRAME_RETURN);
+        let regs = self.field_of_context(offset_of!(Context, regs));
+        let base = self.b.ins().isub(self.frame, regs);
+        let base = self.b.ins().ushr_imm_u(base, 3);
+        self.store_low(base, record, calls::FRAME_BASE);
+        let above = self.b.ins().iadd_imm_s(base, i64::from(slots));
+        self.store_low(above, record, calls::FRAME_TOP);
+        let slot = self.b.ins().iconst(I64, i64::from(dst));
+        self.store_low(slot, record, calls::FRAME_DST);
+        let depth = self.b.ins().iadd_imm_s(depth, 1);
+        self.store(depth, given, offset_of!(Context, depth));
+        let captures = self.field(target, calls::TARGET_CAPTURES);
+        let captures = self.b.ins().ishl_imm_u(captures, 32);
+        let called_with = self.b.ins().bor(captures, count);
+        self.store(called_with, given, offset_of!(Context, called_with));
+        let constants = self.load(way, offset_of!(Way, constants));
+        let called = self.b.ins().iconst(I64, ways::CALL as i64);
+        let signature = self.own().codes;
+        let call = self.b.ins().call_indirect(signature, code, &[given, top, entry, constants, called, callee, this]);
+        let &[how, value] = self.b.inst_results(call) else { unreachable!("it gives two") };
+        // It left, and the frames are the interpreter's.
+        let (left, back) = (self.b.create_block(), self.b.create_block());
+        self.b.set_cold_block(left);
+        self.b.ins().brif(how, left, &[], back, &[]);
+        self.b.switch_to_block(left);
+        self.b.ins().return_(&[how, how]);
+        self.b.switch_to_block(back);
+        let depth = self.load(given, offset_of!(Context, depth));
+        let depth = self.b.ins().iadd_imm_s(depth, -1);
+        self.store(depth, given, offset_of!(Context, depth));
+        self.store(value, self.frame, usize::from(dst) * 8);
+        let next = self.blocks[&to];
+        self.b.ins().jump(next, &[]);
+    }
+
+    /// Calls a function that was not called lately: goes to `begin` with it when it now is among
+    /// those that were, or with what to call instead. With `runtimes` it may be one of the runtime's,
+    /// which is done here.
+    fn call_other(&mut self, from: i32, dst: u16, (callee, this, count): (Value, Value, Value), runtimes: bool, begin: Block, leave: Block) {
+        let slots = self.own().function.slots;
+        let above = self.b.ins().iadd_imm_s(self.frame, i64::from(slots) * 8);
+        let many = self.b.ins().ishl_imm_u(count, 48);
+        let above = self.b.ins().bor(above, many);
+        let stub = if runtimes { Stub::CallOther } else { Stub::LookUp };
+        let value = self.ask(stub, callee, this, above);
+        let known = self.is(value, helpers::FOUND);
+        let next = self.b.create_block();
+        self.b.ins().brif(known, begin, &[callee, this, count].map(BlockArg::Value), next, &[]);
+        self.b.switch_to_block(next);
+        if !runtimes {
+            self.b.ins().jump(leave, &[]);
+            return;
+        }
+        let again = self.is(value, helpers::AGAIN);
+        let (instead, next) = (self.b.create_block(), self.b.create_block());
+        self.b.ins().brif(again, instead, &[], next, &[]);
+        self.b.switch_to_block(instead);
+        let instead = [0, 1, 2].map(|at| BlockArg::Value(self.load(self.given, offset_of!(Context, again) + at * 8)));
+        self.b.ins().jump(begin, &instead);
+        self.b.switch_to_block(next);
+        let nothing = self.is(value, bits::UNINIT);
+        let next = self.b.create_block();
+        self.b.ins().brif(nothing, leave, &[], next, &[]);
+        self.b.switch_to_block(next);
+        let failed = self.is(value, bits::HOLE);
+        let (fails, next) = (self.leaves_as(from, left::FAILED), self.b.create_block());
+        self.b.ins().brif(failed, fails, &[], next, &[]);
+        self.b.switch_to_block(next);
+        self.store(value, self.frame, usize::from(dst) * 8);
+        self.collects(from + 1);
+        let next = self.blocks[&(from + 1)];
+        self.b.ins().jump(next, &[]);
+    }
+
+    /// What only functions have.
+    pub(crate) fn step_of_function(&mut self, from: i32, op: Op) {
+        match op {
+            Op::Leave => {
+                let leave = self.planned(from);
+                self.b.ins().jump(leave, &[]);
+            }
+            Op::This { dst } | Op::Callee { dst } => {
+                let at = match op {
+                    Op::This { .. } => offset_of!(Context, this),
+                    _ => offset_of!(Context, callee),
+                };
+                let place = self.field_of_context(at);
+                let value = self.load(place, 0);
+                self.set(dst, Side::Boxed(value));
+            }
+            Op::UnitAt { point, dst, text, at } => {
+                let (text, at) = (self.value(text), self.value(at));
+                let point = self.b.ins().iconst(I64, i64::from(point));
+                let leave = self.exit(leaves(from));
+                let unit = self.ask(Stub::UnitAt, text, at, point);
+                let none = self.is(unit, bits::HOLE);
+                let next = self.b.create_block();
+                self.b.ins().brif(none, leave, &[], next, &[]);
+                self.b.switch_to_block(next);
+                let low = self.b.ins().ireduce(I32, unit);
+                self.set(dst, Side::Int(low));
+            }
+            Op::JumpTest { src, test, yes, no } => {
+                let (yes, no) = (self.target(from, yes), self.target(from, no));
+                let value = self.value(src);
+                let test = self.b.ins().iconst(I64, i64::from(test));
+                let holds = self.ask(Stub::Is, value, test, test);
+                self.b.ins().brif(holds, yes, &[], no, &[]);
+            }
+            Op::Switch { src, table } => {
+                let region = self.own().region;
+                let Cases { cases, default } = &region.switches[table as usize];
+                let default = self.target(from, *default);
+                let side = self.get(src);
+                let leave = self.exit(leaves(from));
+                let value = match side {
+                    Side::Int(value) => value,
+                    side => {
+                        let value = self.boxed(side);
+                        let (ints, others) = (self.b.create_block(), self.b.create_block());
+                        let is_int = self.is_int(value);
+                        self.b.ins().brif(is_int, ints, &[], others, &[]);
+                        self.b.switch_to_block(others);
+                        let is_float = self.is_float(value);
+                        self.b.ins().brif(is_float, leave, &[], default, &[]);
+                        self.b.switch_to_block(ints);
+                        self.b.ins().ireduce(I32, value)
+                    }
+                };
+                let mut switch = Switch::new();
+                for &(value, to) in cases {
+                    let to = self.target(from, to);
+                    switch.set_entry(u128::from(value as u32), to);
+                }
+                switch.emit(&mut self.b, value, default);
+            }
+            Op::Call { dst, callee, args, count } => {
+                let takes = callee.takes();
+                let undefined = self.bits(bits::UNDEFINED);
+                let (callee, this) = match callee {
+                    Callee::Known(bits) => (self.bits(bits), undefined),
+                    Callee::Slot(slot) => (self.value(slot), undefined),
+                    Callee::On { callee, this } => {
+                        let leave = self.planned(from);
+                        let constructing = self.field_of_context(offset_of!(Context, constructing));
+                        let plain = self.b.ins().icmp_imm_u(IntCC::Equal, constructing, 0);
+                        self.go_on_if(plain, leave);
+                        (self.value(callee), self.value(this))
+                    }
+                    Callee::Getter { object, site } => {
+                        let object = self.value(object);
+                        (self.getter(from, dst, object, site), object)
+                    }
+                    Callee::Super { class, this } => {
+                        let (class, this) = (self.value(class), self.value(this));
+                        (self.construct_super(from, dst, class, this, (args as usize, count.into())), this)
+                    }
+                    Callee::Method { object, site } => {
+                        let leave = self.planned(from);
+                        let object = self.value(object);
+                        (self.find(object, site, Stub::Method, leave), object)
+                    }
+                };
+                self.put_above((args as usize, count.into()));
+                self.call(from, from + takes, dst, callee, this, count.into());
+            }
+            Op::New { .. } => self.new_object(from, op),
+            Op::Constructed { dst, value, object } => {
+                let (value, object) = (self.value(value), self.value(object));
+                let new = self.ask(Stub::Constructed, value, object, object);
+                self.set(dst, Side::Boxed(new));
+            }
+            Op::SuperProperty { dst, home, key } => {
+                let (home, key) = (self.value(home), self.value(key));
+                let leave = self.planned(from);
+                self.answer(dst, Stub::SuperProperty, home, key, key, leave);
+            }
+            Op::PlainArray { dst, src, strings } => {
+                let value = self.value(src);
+                let strings = self.b.ins().iconst(I64, i64::from(strings));
+                let leave = self.planned(from);
+                self.answer(dst, Stub::PlainArray, value, strings, strings, leave);
+            }
+            Op::Make { dst, what, args, count } => self.make(from, dst, what, (args as usize, count.into())),
+            // Whoever called it takes the frame's record away.
+            Op::Return { src } => {
+                let value = self.value(src);
+                self.gives_back(value);
+            }
+            Op::ReturnIs { bits } => {
+                let value = self.bits(bits);
+                self.gives_back(value);
+            }
+            _ => unreachable!("`Lower::step` does the others"),
+        }
+    }
+
+    fn gives_back(&mut self, value: Value) {
+        let returned = self.b.ins().iconst(I64, left::RETURNED as i64);
+        self.b.ins().return_(&[returned, value]);
+    }
+}

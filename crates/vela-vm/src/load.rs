@@ -3459,6 +3459,51 @@ fn fused_tests(code: &mut [Insn], entry: usize) {
 /// `This::stores` of a function that is no initializer.
 pub(crate) const NO_INIT: i8 = -1;
 
+/// A call of the function at `entry` when that is `this.a = p; this.b = 0; this.c = []; ...`: its
+/// stores into `object`, or none when it does nothing, with `argument` for its parameters. See
+/// [initializer].
+#[inline(always)]
+pub(crate) fn stores(program: &crate::Program, heap: &mut crate::heap::Heap, sites: &[Site], entry: u32, object: crate::Val, argument: impl Fn(usize) -> Option<crate::Val>) -> Option<()> {
+    // `this`, the stores, then `return undefined` (see [initializer]). A function
+    // left for later has no code there.
+    let entry = entry as usize;
+    let Insn::This { stores, skip, .. } = program.code.get(entry)?.get() else {
+        return None;
+    };
+    let stores = usize::try_from(stores).ok()?;
+    let start = entry + 1 + usize::from(skip);
+    let body = program.code.get(start..start + stores)?;
+    // A loop, not an iterator with a closure: LLVM leaves the closure a call.
+    let mut body = body.iter();
+    while let Some(insn) = body.next() {
+        let mut insn = insn.get();
+        let mut made = None;
+        // The usual one, a parameter's, first.
+        if !matches!(insn, Insn::SetProp { .. } | Insn::DefineProp { .. }) {
+            made = Some(match insn {
+                Insn::Int { value, .. } => crate::Val::int(value),
+                Insn::Num { value, .. } => crate::Val::num(*program.nums.get(value as usize)?),
+                Insn::Str { value, .. } => program.string_constant(value)?,
+                Insn::ShortStr { units, .. } => crate::Val::short(crate::value::Short::from_padded(units)),
+                Insn::Bool { value, .. } => crate::Val::bool(value),
+                Insn::Null { .. } => crate::Val::NULL,
+                Insn::Undef { .. } => crate::Val::UNDEFINED,
+                Insn::NewObject { .. } => heap.try_new_object()?,
+                Insn::NewArray { .. } => heap.try_new_array(0)?.0,
+                _ => return None,
+            });
+            insn = body.next()?.get();
+        }
+        let (Insn::SetProp { src, site } | Insn::DefineProp { src, site }) = insn else { return None };
+        let value = match made {
+            Some(made) => made,
+            None => argument(usize::from(src))?,
+        };
+        heap.set_cached(object, sites.get(site as usize)?.ic, value)?;
+    }
+    Some(())
+}
+
 /// Counts, in `This::stores`, the instructions of a function that is `this.a = p; this.b = 0;
 /// this.c = []; ...; return undefined` for parameters, constants, `{}` and `[]`: a constructor
 /// a fused `new` may run without a frame. A value that is not a parameter is made right

@@ -2,7 +2,7 @@
 
 use crate::{Codegen, Processor};
 use std::collections::{HashMap, HashSet};
-use vela_vm::tier::{Region, bits, layout};
+use vela_vm::tier::{Region, bits, layout, layout_of_calls};
 
 const MAGIC: &[u8; 8] = b"VELAAOT1";
 
@@ -10,7 +10,7 @@ const MAGIC: &[u8; 8] = b"VELAAOT1";
 /// steps look (the version covers what the steps mean).
 fn stamp() -> String {
     let values = [bits::INT_TOP, bits::NUM_MAX, bits::UNDEFINED, bits::NULL, bits::FALSE, bits::UNINIT, bits::CELL_TOP, bits::OBJECT_TOP, bits::HOLE];
-    format!("{} {} {} {values:x?} {:?}", env!("CARGO_PKG_VERSION"), std::env::consts::ARCH, std::env::consts::OS, layout::ALL)
+    format!("{} {} {} {values:x?} {:?} {:?}", env!("CARGO_PKG_VERSION"), std::env::consts::ARCH, std::env::consts::OS, layout::ALL, layout_of_calls::ALL)
 }
 
 /// The code of a program's loops.
@@ -33,6 +33,9 @@ impl Archive {
             out.extend_from_slice(bytes);
         };
         part(&mut out, stamp().as_bytes());
+        // The key of no region.
+        part(&mut out, &[]);
+        part(&mut out, &codegen.stubs()?);
         for region in regions {
             let key = region.key();
             if !seen.contains(&key)
@@ -71,13 +74,18 @@ impl Archive {
         rest.is_empty().then_some(Self { code })
     }
 
-    /// How many loops it has.
+    /// How many loops and functions it has.
     pub fn len(&self) -> usize {
-        self.code.len()
+        self.code.len().saturating_sub(1)
     }
 
     pub fn is_empty(&self) -> bool {
-        self.code.is_empty()
+        self.len() == 0
+    }
+
+    /// What functions share.
+    pub(crate) fn stubs(&self) -> Option<&'static [u8]> {
+        self.code.get(&[][..]).copied()
     }
 
     pub(crate) fn get(&self, region: &Region) -> Option<&'static [u8]> {

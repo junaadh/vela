@@ -110,8 +110,8 @@ fn code_can_be_made_ahead_of_time() {
     std::fs::write(dir.join("mean.ts"), "let calls = 0; export function mean(n: number) { let s = 0; for (let i = 0; i < n; i++) { s += i / 2; calls++; } return s / calls; }").unwrap();
 
     let (archive, loops) = Rt::new().embeddable_native(&[main.clone()]).unwrap();
-    // `mean` has a copy for numbers and one for the rest.
-    assert_eq!(loops, 3);
+    // Three loops, as `mean` has a copy for numbers and one for the rest, and the functions.
+    assert!(loops > 3, "{loops}");
     let archive: &'static [u8] = archive.leak();
     let run = |jit, archive| {
         let rt = Rt::new();
@@ -147,18 +147,110 @@ fn loops_over_arrays_and_objects_are_compiled() {
     same(changes).unwrap();
 }
 
-/// Against what Node gives: loops of numbers, and over arrays and objects of every kind.
+/// As [same], for functions.
+#[track_caller]
+fn same_calls(source: &str) -> Result<Value, String> {
+    let [off, hot, always] = ALL.map(|jit| {
+        let rt = Rt::new();
+        rt.set_jit(jit);
+        let program = rt.load_source("calls.ts", source).unwrap();
+        // Those compiled beside the program may be there the next time.
+        let mut results: Vec<Result<Value, String>> = (0..3)
+            .map(|_| {
+                let result = rt.start(&program).and_then(|mut run| {
+                    run.run_until_idle()?;
+                    run.result()
+                });
+                result.map_err(|error| error.to_string())
+            })
+            .collect();
+        results.dedup();
+        assert_eq!(results.len(), 1, "{jit:?} {source}");
+        (results.remove(0), program.native_functions())
+    });
+    assert_eq!(off.1, 0, "{source}");
+    // The others' may still be made when the program is over.
+    assert!(always.1 > 0, "no function was compiled: {source}");
+    assert_eq!(off.0, hot.0, "{source}");
+    assert_eq!(off.0, always.0, "{source}");
+    off.0
+}
+
+#[test]
+fn functions_are_compiled_with_their_calls() {
+    let fib = same_calls("function fib(n: number): number { return n < 2 ? n : fib(n - 1) + fib(n - 2); } fib(24)");
+    assert_eq!(fib, Ok(Value::Number(46368.0)));
+    let methods = "class A { x = 1; add(n: number) { this.x += n; return this; } get twice() { return this.x * 2; } }
+        class B extends A { add(n: number) { return super.add(n + 1); } }
+        let s = 0; const all = [new A(), new B()]; for (let i = 0; i < 60000; i++) { const o = all[i & 1]; s += o.add(1).twice; if (i % 100 === 0) all[i & 1] = i & 128 ? new A() : new B(); } s";
+    same_calls(methods).unwrap();
+    // Fewer and more arguments than there are parameters.
+    same_calls("const f = (a?: any, b?: any) => (b === undefined ? 1 : 2) + (a ?? 5); let s = 0; for (let i = 0; i < 60000; i++) s += (f as any)() + f(i) + (f as any)(i, 1, 2, 3); s").unwrap();
+    same_calls("let n = 0; const inc = () => { n++; }, twice = (f: () => void) => { f(); f(); }; for (let i = 0; i < 60000; i++) twice(inc); n").unwrap();
+}
+
+/// `++` makes a number of a string, and an object is converted once: the call that does it returns to
+/// an instruction that then runs again, which compiled code must not start over.
+#[test]
+fn compiled_code_converts_as_often_as_it_should() {
+    let steps = same_calls("const next = (x: any) => { x++; return x; }; let s = ''; for (let i = 0; i < 20000; i++) s = typeof next(i & 1 ? '5' : i) + next('5'); let t = ''; for (let i: any = '0'; i < 3; i++) t += typeof i; s + t");
+    assert_eq!(steps, Ok(Value::from("number6stringnumbernumber")));
+    let converted = same_calls("let calls = 0; const o: any = { toString() { calls++; return 't'; }, valueOf() { calls++; return 2; } };
+        const text = (o: any) => String(o) + `<${o}>`, sum = (o: any) => o * 2 + (o < 3 ? 1 : 0);
+        for (let i = 0; i < 20000; i++) { text(o); sum(o); } calls");
+    assert_eq!(converted, Ok(Value::Number(80000.0)));
+    // Compiled while a trap of its first read runs, which is not to run twice; and a loop's test.
+    let trapped = same_calls("let gets = 0; const p: any = new Proxy({}, { get() { gets++; let n = 0; for (let i = 0; i < 9; i++) n += i; return n; } });
+        const read = (o: any) => o.a + o.b; read(p); read(p); let i = 0; while (p.x) if (++i === 10) break; gets");
+    assert_eq!(trapped, Ok(Value::Number(14.0)));
+}
+
+/// Errors have the functions they came through, and end the calls they pass.
+#[test]
+fn errors_pass_through_compiled_calls() {
+    let caught = "const inner = (i: number) => { if (i % 7 === 0) throw new Error('at ' + i); return i; };
+        const outer = (i: number) => inner(i) + 1;
+        let s = 0, stack = ''; for (let i = 1; i < 60000; i++) { try { s += outer(i); } catch (error: any) { s += error.message.length; stack = error.stack; } } s + stack";
+    let Ok(Value::String(text)) = same_calls(caught) else { panic!("a string") };
+    let text = String::from_utf16_lossy(&text);
+    assert!(text.contains("at inner") && text.contains("at outer"), "{text}");
+    same_calls("const inner = (o: any) => o.missing.x, outer = (o: any) => inner(o); let s = 0; for (let i = 0; i < 60000; i++) s += outer(i === 59000 ? {} : { missing: { x: 1 } }); s").unwrap_err();
+}
+
+/// The machine's stack is not what limits how deep calls go.
+#[test]
+fn compiled_calls_go_as_deep_as_others() {
+    same_calls("const deep = (n: number): number => n === 0 ? 0 : 1 + deep(n - 1); let s = 0; for (let i = 0; i < 40; i++) s += deep(3000); s").unwrap();
+    same_calls("let most = 0; const down = (n: number): number => { most = n; return down(n + 1) + 1; }; let name = ''; for (let i = 0; i < 6; i++) { try { down(0); } catch (error: any) { name = error.name; } } name + most").unwrap();
+}
+
+/// Values that only compiled code made are found by a collection.
+#[test]
+fn collections_see_what_compiled_calls_hold() {
+    let source = "class Node { constructor(public left: any, public right: any, public text: string) {} }
+        const make = (depth: number): any => depth === 0 ? null : new Node(make(depth - 1), make(depth - 1), 'n' + depth + 'x'.repeat(depth));
+        const size = (node: any): number => node === null ? 0 : node.text.length + size(node.left) + size(node.right);
+        const closures = (n: number) => { const list = []; for (let i = 0; i < n; i++) { let held = [i]; list.push(() => held[0]); } return list; };
+        let s = 0; for (let i = 0; i < 40; i++) { s += size(make(12)); for (const f of closures(500)) s += f(); } s";
+    same_calls(source).unwrap();
+}
+
+/// Against what Node gives: loops of numbers, those over arrays and objects of every kind, and
+/// functions that call each other.
 #[cfg(all(feature = "cli", feature = "node"))]
 #[test]
-fn random_loops_give_what_node_gives() {
+fn random_programs_give_what_node_gives() {
     let fixtures = [
         ("tests/fixtures/jit_loops.cjs", include_str!("fixtures/jit_loops.txt")),
         ("tests/fixtures/jit_heap.cjs", include_str!("fixtures/jit_heap.txt")),
+        ("tests/fixtures/jit_calls.cjs", include_str!("fixtures/jit_calls.txt")),
     ];
     for (fixture, expected) in fixtures {
+        // Programs of functions do more each.
+        let count = if fixture.contains("calls") { "160" } else { "400" };
         for mode in ["0", "hot", "always"] {
             let mut vela = std::process::Command::new(env!("CARGO_BIN_EXE_vela"));
-            let output = vela.args([fixture, "2", "400"]).env("VELA_JIT", mode).env("VELA_ERRORS", "node").output().unwrap();
+            let output = vela.args([fixture, "2", count]).env("VELA_JIT", mode).env("VELA_ERRORS", "node").output().unwrap();
             assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{fixture} {mode}: {}", String::from_utf8_lossy(&output.stderr));
         }
     }

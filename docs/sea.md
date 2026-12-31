@@ -24,7 +24,7 @@ It follows the program from its main file and takes every file that is loaded, w
 | `--include PATH` | a file or folder that is found by a computed name |
 | `--node-options OPTIONS` | options it always runs with. It does not read `NODE_OPTIONS` |
 | `-C`, `--conditions CONDITION` | conditions for packages' `exports` |
-| `--native` | make the machine code of its loops over numbers, arrays and objects now, not when they are hot. The rest runs as it does without this |
+| `--native` | make the machine code of its functions, and of its loops over numbers, arrays and objects, now and not when they are hot. The rest runs as it does without this |
 | `--executable FILE` | another `vela` to put the program in, for another system. It has no compiled code then |
 
 An import of what is not there is told of, and fails when the program gets to it, as it does without

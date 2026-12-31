@@ -344,58 +344,21 @@ fn frameless_init(cx: &mut Cx<'_>, pc: usize, object: Val, ctor: crate::heap::Ct
     Some(dst)
 }
 
-/// The call of a `CallThis` whose operands are at `args`, when the function at `entry` is
-/// `this.a = p; this.b = 0; this.c = []; ...`: its stores into `object`, or none when it does
-/// nothing. See [frameless_init].
+/// The call of a `CallThis` whose operands are at `args`, when the function at `entry` only
+/// stores into `object`: see [crate::load::stores].
 #[inline(always)]
 fn only_stores(cx: &mut Cx<'_>, entry: u32, object: Val, args: u32) -> Option<()> {
     let program = cx.program;
     let vm = &mut *cx.vm;
-    // `this`, the stores, then `return undefined` (see `load::initializer`). A function
-    // left for later has no code there.
-    let entry = entry as usize;
-    let Insn::This { stores, skip, .. } = program.code.get(entry)?.get() else {
-        return None;
-    };
-    let stores = usize::try_from(stores).ok()?;
-    let start = entry + 1 + usize::from(skip);
     // `[callee, this, count, slots...]`
     let ops = program.operands.get(args as usize + 2..)?;
     let (&count, slots) = ops.split_first()?;
     let slots = slots.get(..count as usize)?;
-    let body = program.code.get(start..start + stores)?;
     let frame = vm.regs.get(cx.base..cx.top)?;
-    let sites = &vm.sites;
-    // A loop, not an iterator with a closure: LLVM leaves the closure a call.
-    let mut body = body.iter();
-    while let Some(insn) = body.next() {
-        let mut insn = insn.get();
-        let mut made = None;
-        // The usual one, a parameter's, first.
-        if !matches!(insn, Insn::SetProp { .. } | Insn::DefineProp { .. }) {
-            made = Some(match insn {
-                Insn::Int { value, .. } => Val::int(value),
-                Insn::Num { value, .. } => Val::num(*program.nums.get(value as usize)?),
-                Insn::Str { value, .. } => program.string_constant(value)?,
-                Insn::ShortStr { units, .. } => Val::short(crate::value::Short::from_padded(units)),
-                Insn::Bool { value, .. } => Val::bool(value),
-                Insn::Null { .. } => Val::NULL,
-                Insn::Undef { .. } => Val::UNDEFINED,
-                Insn::NewObject { .. } => vm.heap.try_new_object()?,
-                Insn::NewArray { .. } => vm.heap.try_new_array(0)?.0,
-                _ => return None,
-            });
-            insn = body.next()?.get();
-        }
-        let (Insn::SetProp { src, site } | Insn::DefineProp { src, site }) = insn else { return None };
-        let value = match (made, slots.get(src as usize)) {
-            (Some(made), _) => made,
-            (None, Some(&slot)) => *frame.get(slot as usize)?,
-            (None, None) => Val::UNDEFINED,
-        };
-        vm.heap.set_cached(object, sites.get(site as usize)?.ic, value)?;
-    }
-    Some(())
+    crate::load::stores(program, &mut vm.heap, &vm.sites, entry, object, |at| match slots.get(at) {
+        Some(&slot) => frame.get(slot as usize).copied(),
+        None => Some(Val::UNDEFINED),
+    })
 }
 
 enum EachFast {
@@ -936,6 +899,28 @@ macro_rules! handler {
                     become TABLE[tag as usize]($code, to, regs, len, $cx)
                 }};
             }
+            // The last frame of a stack returns `$d value`: a generator's, back to the stack that
+            // resumed it, or the outermost function's, and the run is over.
+            #[allow(unused_macros)]
+            macro_rules! returns_last {
+                ($d value:expr) => {{
+                    let value = $d value;
+                    let resumer = if $cx.vm.in_task() { $cx.vm.return_from_task($cx.program.func_base, value) } else { None };
+                    let (pc, base, top) = match resumer {
+                        Some(Ok(next)) => next,
+                        Some(Err(error)) => fail!(error),
+                        None => {
+                            // Not `outcome = Some(..)`, for the reason in `fail!`.
+                            core::mem::forget($cx.outcome.replace(Ok(value)));
+                            return;
+                        }
+                    };
+                    $cx.base = base;
+                    $cx.top = top;
+                    refresh!();
+                    next!(pc)
+                }};
+            }
             // The rest of this instruction, in a handler of its own. Slow paths call out
             // (to convert, concatenate, compare strings), and any call in a handler makes
             // LLVM give it a stack frame on every path, the fast one included. A tail
@@ -1267,6 +1252,7 @@ handler! {
     /// Runs instructions without a handler in the `match` loop, until it reaches one
     /// that has a handler again.
     fn fallback(code, pc, cx) {
+        let steps = cx.steps;
         let exit = cx.vm.run_from::<_, false, true>(
             cx.program, &cx.host, cx.limits, pc, cx.base, cx.top, &mut cx.steps,
         );
@@ -1278,6 +1264,10 @@ handler! {
                 cx.base = base;
                 cx.top = top;
                 refresh!();
+                // It took new ones, as `op_refuel` does.
+                if cx.steps > steps {
+                    cx.vm.warm_functions(cx.program, pc, cx.steps);
+                }
                 next!(pc)
             }
         }
@@ -2153,6 +2143,7 @@ handler! {
             }
             refresh!();
         }
+        cx.vm.warm_functions(cx.program, pc, cx.steps);
         next!(pc)
     }
 }
@@ -2181,6 +2172,62 @@ handler! {
 }
 
 handler! {
+    /// An instruction that called JavaScript for something it needs runs again with that, and got
+    /// machine code in between. Only its own handler knows how it goes on, so it has its place back.
+    #[cold]
+    #[inline(never)]
+    fn op_run_again(code, pc, cx) {
+        code[pc].set(cx.program.known(pc));
+        next!(pc)
+    }
+}
+
+handler! {
+    /// Fails as the built-in did that compiled code called at `pc`.
+    #[cold]
+    #[inline(never)]
+    fn op_failed(code, pc, cx) {
+        match cx.vm.heap.failed.take() {
+            Some(error) => fail!(error),
+            None => next!(pc),
+        }
+    }
+}
+
+handler! {
+    /// The code of a function, from here on.
+    #[inline(never)]
+    fn op_enter_code(code, pc, cx) {
+        match cx.vm.run_native(cx.program, &cx.limits, pc, &mut cx.base, &mut cx.top, &mut cx.steps) {
+            Some(crate::tier::Out::At(to)) => {
+                refresh!();
+                next!(to)
+            }
+            Some(crate::tier::Out::NoSteps { from, to }) => {
+                refresh!();
+                cx.vm.fault_pc = from;
+                slow!(op_refuel_jump, to)
+            }
+            Some(crate::tier::Out::Due(to)) => {
+                refresh!();
+                safepoint!();
+                next!(to)
+            }
+            Some(crate::tier::Out::Last(value)) => {
+                refresh!();
+                returns_last!(value)
+            }
+            Some(crate::tier::Out::Failed(at)) => {
+                refresh!();
+                slow!(op_failed, at)
+            }
+            // The instruction by itself, in the `match` loop: here it is this one again.
+            Some(crate::tier::Out::Here) | None => slow!(fallback),
+        }
+    }
+}
+
+handler! {
     /// Where `jump!` goes with no step left: `pc` is the jump's target, `fault_pc` its own.
     #[cold]
     #[inline(never)]
@@ -2200,6 +2247,7 @@ handler! {
             refresh!();
         }
         cx.vm.warm(cx.program, pc, cx.base..cx.top, cx.steps);
+        cx.vm.warm_functions(cx.program, pc, cx.steps);
         next!(pc)
     }
 }
@@ -2215,20 +2263,7 @@ handler! {
             Insn::Return { src } => r!(src),
             _ => Val::UNDEFINED,
         };
-        let resumer = if cx.vm.in_task() { cx.vm.return_from_task(cx.program.func_base, value) } else { None };
-        let (pc, base, top) = match resumer {
-            Some(Ok(next)) => next,
-            Some(Err(error)) => fail!(error),
-            None => {
-                // Not `outcome = Some(..)`, for the reason in `fail!`.
-                core::mem::forget(cx.outcome.replace(Ok(value)));
-                return;
-            }
-        };
-        cx.base = base;
-        cx.top = top;
-        refresh!();
-        next!(pc)
+        returns_last!(value)
     }
 }
 
@@ -5086,6 +5121,12 @@ handlers! {
     /// `new Promise(executor)` returned or threw into its synthetic frame.
     /// A loop that has machine code.
     Loop { at } => fn op_loop(code, pc, cx) {
+        if cx.vm.runs_again(cx.base, pc) {
+            slow!(op_run_again)
+        }
+        if at & crate::tier::ENTRY != 0 {
+            slow!(op_enter_code)
+        }
         match cx.program.natives.enter(code, at, pc, registers!(), &mut cx.vm.heap, &cx.vm.sites, &mut cx.steps) {
             Some(crate::tier::Left::At(to)) if to != pc => next!(to),
             // The first instruction, by itself, in the `match` loop: here it is this one again.

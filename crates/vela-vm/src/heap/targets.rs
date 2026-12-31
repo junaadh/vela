@@ -88,7 +88,7 @@ impl Target {
     }
 }
 
-const SLOTS: usize = 1024;
+pub(crate) const SLOTS: usize = 1024;
 /// Of the built-ins: a program calls few of them often.
 const BUILT_INS: usize = 128;
 
@@ -113,6 +113,11 @@ impl Targets {
     #[inline(always)]
     fn slot(callee: Val) -> usize {
         callee.low() as usize % SLOTS
+    }
+
+    /// Where they are: `callee`'s is at its low half's remainder by [SLOTS].
+    pub(crate) fn start(&self) -> *const Target {
+        self.slots.as_ptr()
     }
 
     #[inline(always)]

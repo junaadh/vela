@@ -383,8 +383,28 @@ React `renderToString` of 150 rows went from 2.79 to 2.75 ms. A LOS login went f
    | insertion sort of 2,000 | 9.0 | 1.8 | 0.5 |
 
    - *What it does not have:* calls, strings, typed arrays, new objects. A loop with one of these on every way round stays in the interpreter.
-4. **Whole functions, and calls between them:** `Context` has the room for the runtime's functions. Calls are most of what Babel and TypeScript do.
-5. **All of a program ahead of time:** once functions are compiled, an `Archive` of them, entered without a first run in the interpreter.
+4. **Whole functions, and calls between them. Done 2027-01-01:**
+   - *Finding them costs nothing either.* Where a run takes new steps (each 8,192 with a compiler), the function there and four that called it are counted. One seen twice is compiled, and so is one that compiled code calls often and finds without code.
+   - *Beside the program.* A thread of its own compiles functions (`vela-jit/src/worker.rs`), and they are put in place, many at once, the next time steps are taken.
+   - *The frame has every value at all times,* and a call makes the interpreter's own record. So the code can leave before any instruction, and traces, exceptions and collections see what they always did.
+   - *Calls are the machine's calls.* When code leaves, all of it on the machine's stack is dropped: a caller is entered again by a table from instruction to code (`Way`) when the interpreter returns to it. Jumping for calls and returns instead, by one shared place, was slower than the interpreter (704 to 612 ms): the processor could not tell where a return goes.
+   - *Code is short.* A function has the usual way of each step; the rest is asked of the runtime (`Helpers`) or of a few shared stubs. None of these runs JavaScript or collects.
+   - *Leaving is watched.* An instruction that is refused often is left to the interpreter when the code is made again. By rate: one that is refused once in ten times stays.
+
+   ms, fastest of 5 (as above):
+
+   | | Interpreter | With code | Node |
+   |---|---|---|---|
+   | `fib(27)` | 6.1 | 1.9 | 1.0 |
+   | methods, 500,000 rounds | 11.5 | 6.5 | 0.1 |
+   | closures called through another, 300,000 | 5.6 | 3.1 | 0.4 |
+   | a tree of 32,767 nodes, made and summed | 2.0 | 1.0 | 0.3 |
+   | classes with `super` and a getter, 600,000 | 40 | 21 | 2.5 |
+   | TypeScript parses 3 MB, the first time | 620 | 525 | 127 |
+   | the same, once warm | 601 | 373 | 74 |
+
+   - *What it does not have:* `try`, generators and `async`, spread, `forEach` and its kin, private fields, `instanceof`, string `switch`. Each is left to the interpreter. No function is put into another, which is most of what Node still has over this.
+5. **All of a program ahead of time.** The archive has functions, but they are put in place only when they are warm. Next: all at the start, and a count of the instructions that leave, down to none.
 
 ---
 

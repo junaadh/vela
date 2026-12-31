@@ -19,6 +19,11 @@ pub(crate) struct Webs {
 }
 
 impl Webs {
+    /// Those of code that keeps its values in the frame: the slots.
+    pub(crate) fn none(region: &Region) -> Self {
+        Self { region: region.clone(), given: BTreeSet::new(), homes: Vec::new(), first: u16::MAX }
+    }
+
     /// `None` when there are more than numbers for them.
     pub(crate) fn of(region: &Region) -> Option<Self> {
         let labels: HashMap<i32, usize> = region.labels.iter().map(|&(place, at)| (place, at as usize)).collect();

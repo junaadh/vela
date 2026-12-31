@@ -1442,6 +1442,8 @@ pub struct Vm {
     pub(crate) current_realm: Val,
     /// The realm of the running entry function, restored when a return leaves no frame.
     pub(crate) run_realm: Val,
+    /// Whether any other than the main realm was ever current.
+    pub(crate) realms: bool,
     /// The function being entered, for the callee's `callee` instruction. Set only for
     /// functions that read it (`FuncInfo::callee`).
     callee: Val,
@@ -2225,6 +2227,7 @@ impl Vm {
             id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             current_realm: Val::UNDEFINED,
             run_realm: Val::UNDEFINED,
+            realms: false,
             ..Self::default()
         }
     }
@@ -2837,6 +2840,7 @@ impl Vm {
         if info.callee {
             self.callee = callee;
         }
+        self.realms |= realm != Val::UNDEFINED;
         self.current_realm = realm;
         self.run_realm = realm;
         Ok(top)
@@ -4451,6 +4455,7 @@ impl Vm {
     /// Sets the realm lookups use. Every live frame records it, so returning from the
     /// function that called this keeps the new realm instead of restoring the caller's old one.
     pub(crate) fn set_realm(&mut self, realm: Val) {
+        self.realms |= realm != Val::UNDEFINED;
         self.current_realm = realm;
         self.run_realm = realm;
         for frame in &mut self.frames {
@@ -4507,6 +4512,7 @@ impl Vm {
             return;
         }
         if let Some(realm) = self.realm_for_call(program, func, captures, own) {
+            self.realms |= realm != Val::UNDEFINED;
             self.current_realm = realm;
         }
     }
@@ -4955,7 +4961,9 @@ impl Vm {
             // So that every few jumps one asks for more, and has its loop looked at. Not one step:
             // an instruction that takes two before it does anything would start over for ever.
             Some(tier) if tier.when == tier::When::Always => 4,
-            _ if self.nesting == 0 => FUEL,
+            // So that the functions the time goes into are seen.
+            Some(_) if self.nesting == 0 => FUEL / 8,
+            None if self.nesting == 0 => FUEL,
             _ => 64,
         };
         // Never the last ones, which a regular expression may need.
@@ -7233,6 +7241,12 @@ impl Vm {
         if let Some(entry) = self.sites.get_mut(site) {
             entry.ic = ic;
         }
+    }
+
+    /// Whether the instruction at `pc` of the frame at `base` is one of those.
+    #[inline]
+    pub(crate) fn runs_again(&self, base: usize, pc: usize) -> bool {
+        self.awaiting.last().is_some_and(|last| last.base == base && last.pc == pc)
     }
 
     /// Notes that the instruction at `pc` of the frame at `base` runs again once the call it

@@ -315,6 +315,12 @@ impl Val {
         Val::tagged(TAG_SPECIAL, SYMBOL_BASE + id as u64)
     }
 
+    /// The value with these bits, which are of one.
+    #[inline(always)]
+    pub(crate) const fn from_raw(bits: u64) -> Val {
+        Val(bits)
+    }
+
     /// The NaN-boxed bits: one value's identity.
     #[inline(always)]
     pub(crate) const fn raw_bits(self) -> u64 {

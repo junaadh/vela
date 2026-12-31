@@ -54,6 +54,11 @@ impl Ic {
         Ic { shape, slot, next: shape, holder: NO_PROTO, chain: Chain::ALWAYS }
     }
 
+    /// Whether it finds an accessor.
+    pub(crate) fn gets(&self) -> bool {
+        self.shape < NUMBERS && self.shape & GETTER != 0
+    }
+
     /// Whether it finds an own data property of the object.
     pub(crate) fn own(&self) -> bool {
         self.holder == NO_PROTO && self.shape & GETTER == 0
@@ -73,6 +78,12 @@ impl Chain {
     /// Never holds: a chain with a proxy in it.
     pub(crate) const NEVER: Chain = Chain { id: 0, count: 0 };
 }
+
+/// Where a [Chain] has its two parts; and the size of a count of changes, and where in it that is.
+pub(crate) const CHAIN_ID: usize = std::mem::offset_of!(Chain, id);
+pub(crate) const CHAIN_COUNT: usize = std::mem::offset_of!(Chain, count);
+pub(crate) const COUNT: usize = size_of::<Count>();
+pub(crate) const COUNTED: usize = std::mem::offset_of!(Count, count);
 
 struct Count {
     count: u32,
@@ -96,6 +107,10 @@ impl Chains {
     pub(crate) fn clear(&mut self) {
         self.counts.truncate(1);
         self.users.clear();
+    }
+
+    pub(crate) fn counts(&self) -> *const u8 {
+        self.counts.as_ptr().cast()
     }
 
     /// Whether nothing in `chain` changed since it was made.

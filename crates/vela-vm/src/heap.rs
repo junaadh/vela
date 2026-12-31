@@ -192,6 +192,12 @@ impl<T: AnyBitPattern> Slab<T> {
         &mut self.items[..self.len]
     }
 
+    /// How many slots there is memory for.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    pub(crate) fn room(&self) -> usize {
+        self.items.len()
+    }
+
     /// Where the slots are, which is where they stay.
     #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
     pub(crate) fn start_mut(&mut self) -> *mut T {
@@ -868,7 +874,7 @@ fn index_name(name: &[u16]) -> Option<u32> {
     u32::try_from(n).ok().filter(|&i| i != u32::MAX)
 }
 
-pub(crate) use crate::cache::Ic;
+pub(crate) use crate::cache::{ABSENT, CHAIN_COUNT, CHAIN_ID, COUNT, COUNTED, Ic};
 
 /// `value` as an array's `length`.
 fn array_length(value: Val) -> Result<u32, Fault> {
@@ -1690,6 +1696,15 @@ impl Heap {
     pub(crate) fn captures(&self, rec: ClosureRec) -> Option<&[u32]> {
         let start = rec.caps_start as usize;
         self.captured.data.get(start..start + rec.caps_len as usize)
+    }
+
+    /// A closure of the main realm's that captures these cells, without growing anything.
+    pub(crate) fn try_new_closure(&mut self, func: u32, cells: &[Val]) -> Option<Val> {
+        let (start, capacity) = self.try_reserve_closure(cells.len())?;
+        for (at, cell) in cells.iter().enumerate() {
+            self.set_capture(start, at, cell.as_cell()?)?;
+        }
+        self.finish_closure(func, start, cells.len() as u32, capacity, Val::UNDEFINED)
     }
 
     pub(crate) fn new_closure(&mut self, func: u32, cells: &[u32]) -> Result<Val, RunError> {
@@ -9193,6 +9208,11 @@ impl Heap {
         let ic = self.written.get(self.objects.get(target.as_object()?)?.shape, atom)?;
         self.set_cached(target, ic, value).or_else(|| self.set_growing(target, ic, value))?;
         Some(ic)
+    }
+
+    /// Where the counts of the prototype chains' changes are.
+    pub(crate) fn chain_counts(&self) -> *const u8 {
+        self.chains.counts()
     }
 
     /// `set_cached` when all it lacked was room for the property it adds, which is made here.

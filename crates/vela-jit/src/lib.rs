@@ -7,7 +7,10 @@
 
 mod archive;
 mod kinds;
+mod functions;
 mod lower;
+mod stubs;
+mod worker;
 mod webs;
 
 pub use archive::Archive;
@@ -16,7 +19,9 @@ use cranelift_codegen::settings::{self, Configurable};
 use cranelift_codegen::{Context, control::ControlPlane, isa::OwnedTargetIsa};
 use cranelift_frontend::FunctionBuilderContext;
 use vela_sys::executable::Executable;
-use vela_vm::tier::{Compiler, Entry, Native, Region, Seen};
+use std::collections::VecDeque;
+use std::sync::Arc;
+use vela_vm::tier::{Asked, Compiler, Entry, Native, Region, Seen};
 
 /// The processor code is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,12 +54,68 @@ impl Codegen {
     /// The code of `region`: a function as [Entry] says. Without `seen`, ahead of time, what its
     /// slots will have is guessed.
     pub fn compile(&mut self, region: &Region, seen: Option<&Seen>) -> Option<Vec<u8>> {
+        if region.function.is_some() {
+            return self.function(region);
+        }
         self.context.clear();
         let webs = webs::Webs::of(region)?;
         lower::lower(&webs, &kinds::Kinds::of(&webs, seen), &*self.isa, &mut self.context.func, &mut self.builder);
+        self.bytes()
+    }
+
+    fn bytes(&mut self) -> Option<Vec<u8>> {
         let code = self.context.compile(&*self.isa, &mut ControlPlane::default()).ok()?;
         // It would not run just anywhere.
         code.buffer.relocs().is_empty().then(|| code.buffer.data().to_vec())
+    }
+
+    fn function(&mut self, region: &Region) -> Option<Vec<u8>> {
+        self.context.clear();
+        functions::lower(region, &*self.isa, &mut self.context.func, &mut self.builder)?;
+        self.bytes()
+    }
+
+    /// What the code of all functions goes to ([stubs]): where each is, then all of them.
+    pub fn stubs(&mut self) -> Option<Vec<u8>> {
+        let mut all = vec![0; stubs::WRITTEN.len() * 8];
+        for (at, stub) in stubs::WRITTEN.into_iter().enumerate() {
+            self.context.clear();
+            stubs::write(stub, &*self.isa, &mut self.context.func, &mut self.builder);
+            let code = self.bytes()?;
+            all.resize(all.len().next_multiple_of(ALIGNED), 0);
+            let start = all.len() as u64;
+            all[at * 8..][..8].copy_from_slice(&start.to_le_bytes());
+            all.extend(code);
+        }
+        Some(all)
+    }
+}
+
+/// At what multiples code may start.
+const ALIGNED: usize = 16;
+
+/// What functions share, where it can run.
+struct Stubs {
+    places: Box<[*const u8]>,
+    _code: Executable,
+}
+
+// SAFETY: the addresses are of memory that only it has and nothing writes.
+unsafe impl Send for Stubs {}
+// SAFETY: as above.
+unsafe impl Sync for Stubs {}
+
+impl Stubs {
+    fn new(bytes: &[u8]) -> Option<Self> {
+        let code = Executable::new(bytes).ok()?;
+        let place = |at: &[u8]| {
+            let at = u64::from_le_bytes(at.try_into().ok()?) as usize;
+            bytes.get(at..)?;
+            // SAFETY: inside the memory, which has all of the bytes.
+            Some(unsafe { code.as_ptr().add(at) })
+        };
+        let places = bytes.get(..stubs::WRITTEN.len() * 8)?.chunks(8).map(place).collect::<Option<_>>()?;
+        Some(Self { places, _code: code })
     }
 }
 
@@ -67,6 +128,12 @@ pub struct Jit {
     archive: Option<Archive>,
     /// Whether loops not in the archive are left to the interpreter.
     only_archive: bool,
+    /// What functions share, from the first on.
+    stubs: Option<Arc<Stubs>>,
+    /// Makes functions, from the first on.
+    worker: Option<worker::Worker>,
+    /// Those that are made.
+    done: VecDeque<(Asked, Region, Option<Native>)>,
 }
 
 impl Jit {
@@ -79,6 +146,29 @@ impl Jit {
     pub fn only_archive(mut self) -> Self {
         self.only_archive = true;
         self
+    }
+
+    /// Has `made` where they can run, all in one place.
+    fn place(&mut self, made: Vec<(Asked, Region, Option<Vec<u8>>)>) {
+        let mut all = Vec::new();
+        let starts: Vec<Option<usize>> = made
+            .iter()
+            .map(|(.., code)| {
+                let code = code.as_ref()?;
+                all.resize(all.len().next_multiple_of(ALIGNED), 0);
+                all.extend(code);
+                Some(all.len() - code.len())
+            })
+            .collect();
+        let memory = Executable::new(&all).ok().map(Arc::new).zip(self.stubs.clone());
+        for ((asked, region, code), start) in made.into_iter().zip(starts) {
+            let native = code.and(start).zip(memory.clone()).map(|(start, (memory, stubs))| {
+                // SAFETY: `Codegen` made both, now or for the archive, and the memory has the
+                // function from `start` on for as long as it is kept.
+                unsafe { Native::of_function(stubs.places.as_ptr(), memory.as_ptr().add(start), Box::new((memory, stubs))) }
+            });
+            self.done.push_back((asked, region, native));
+        }
     }
 
     fn code(&mut self, region: &Region, seen: &Seen) -> Option<Executable> {
@@ -106,5 +196,46 @@ impl Compiler for Jit {
         // SAFETY: the code is this region's, and `lower` makes what `Native::new` asks for.
         // Moving `code` leaves its mapping where it is.
         Some(unsafe { Native::new(entry, Box::new(code)) })
+    }
+
+    fn ask(&mut self, asked: Asked, region: Region, now: bool) {
+        if let Some((code, stubs)) = self.archive.as_ref().and_then(|archive| Some((archive.get(&region)?, archive.stubs()?))) {
+            if self.stubs.is_none() {
+                self.stubs = Stubs::new(stubs).map(Arc::new);
+            }
+            return self.place(vec![(asked, region, Some(code.to_vec()))]);
+        }
+        if self.only_archive {
+            return;
+        }
+        if now {
+            if self.codegen.is_none() {
+                self.codegen = Codegen::new(Processor::This);
+            }
+            if self.stubs.is_none() {
+                self.stubs = self.codegen.as_mut().and_then(Codegen::stubs).and_then(|stubs| Stubs::new(&stubs)).map(Arc::new);
+            }
+            let code = self.codegen.as_mut().and_then(|codegen| codegen.compile(&region, None));
+            return self.place(vec![(asked, region, code)]);
+        }
+        if self.worker.is_none() {
+            self.worker = worker::Worker::new();
+        }
+        if let Some(worker) = &mut self.worker {
+            worker.ask(asked, region);
+        }
+    }
+
+    fn finished(&mut self) -> Option<(Asked, Region, Option<Native>)> {
+        if self.done.is_empty()
+            && let Some(worker) = &mut self.worker
+            && let Some(made) = worker.made()
+        {
+            if self.stubs.is_none() {
+                self.stubs = worker.stubs().and_then(|stubs| Stubs::new(&stubs)).map(Arc::new);
+            }
+            self.place(made);
+        }
+        self.done.pop_front()
     }
 }

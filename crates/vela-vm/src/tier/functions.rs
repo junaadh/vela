@@ -1,0 +1,1235 @@
+//! Whole functions as machine code, and the calls between them.
+//!
+//! Which functions the time goes into is seen where a run takes new steps: the function there and
+//! those that called it are counted, so a call counts nothing. One seen a few times is compiled,
+//! beside the program.
+//!
+//! The code keeps every value in the interpreter's frame, and a call makes the same record the
+//! interpreter's does ([crate::Frame]) before it jumps to the function's code. So the stack is at
+//! all times what the interpreter would have, for traces, errors and collections, and there is
+//! nothing of it on the machine's. A function without code, or an instruction there is no code
+//! for, is the interpreter's: the code leaves there, and has an entry after it, where the
+//! interpreter finds an `Insn::Loop` again.
+
+use super::*;
+use crate::heap::direct::Direct;
+use crate::heap::targets::Target as Known;
+use crate::load::FuncInfo;
+use crate::switch;
+use crate::value::V;
+use crate::Limits;
+
+/// How many registers there are above every frame that code runs in: room for a call's arguments,
+/// so that they are put there before anything is asked.
+pub const ABOVE: usize = 256;
+/// In the number of an `Insn::Loop`: it is the entry of a function's code.
+pub(crate) const ENTRY: u32 = 1 << 31;
+/// How many calls of compiled code are on the machine's stack at most: the interpreter's frames
+/// have no such limit, and code leaves when it is reached.
+const NESTED: usize = 512;
+/// How often a function is seen where time goes before it is compiled.
+const WARM: u32 = 2;
+/// The steps between two looks at where the time goes, at least.
+const SPENT: u64 = 4096;
+/// How many of the calls that led there are looked at.
+const CALLERS: usize = 4;
+/// How often code leaves at an instruction before it is made again without that, if it does so
+/// at least once in this many steps.
+const REFUSED: u32 = 64;
+const OFTEN: u64 = 8;
+/// How often code leaves at a call before what that calls is compiled as well.
+const CALLED: u32 = 16;
+/// How often code is made again.
+const REMADE: u32 = 6;
+/// The most entries of a program.
+const ENTRIES: usize = 1 << 20;
+
+/// The code to go on with at an instruction: its address, and in the top 16 bits which of the
+/// ways into it. 0 when there is none.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Way {
+    pub code: u64,
+    /// The function's constants: the slots of its frame, then where its property sites are among
+    /// the program's, in bytes, then the cells of its module variables.
+    pub constants: *const u64,
+}
+
+/// The ways into a function's code: by a call, whose frame has the arguments only; at the start,
+/// with the frame as the interpreter made it; and then at each of its [Region::entries].
+pub mod ways {
+    pub const CALL: u64 = 0;
+    pub const START: u64 = 1;
+    pub const ENTRIES: u64 = 2;
+    pub const SHIFT: i64 = 48;
+}
+
+/// Calls the code of a function, which has a calling convention of its own: with the frame, the
+/// instruction it goes on at, the constants, the way in, the function, what it is called on (both
+/// for [ways::CALL] alone) and the code.
+pub type Shim = unsafe extern "C" fn(*mut Context, *mut u64, u64, *const u64, u64, u64, u64, *const u8) -> Gave;
+
+/// What a function's code gives: how it left, with the instruction to go on at in the low half;
+/// or 0 and the value it returned.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Gave {
+    pub how: u64,
+    pub value: u64,
+}
+
+/// How a function's code left, in the high half beside the instruction to go on at: it could not
+/// do that one; it never does; or, from [left::NO_STEPS] on, which jump to it found no step left.
+pub mod left {
+    /// It did not.
+    pub const RETURNED: u64 = 0;
+    pub const REFUSED: u64 = 1;
+    pub const PLANNED: u64 = 2;
+    /// It did the one before, and a collection is due.
+    pub const DUE: u64 = 3;
+    /// It did part of it, which failed: `Heap::failed`.
+    pub const FAILED: u64 = 4;
+    pub const NO_STEPS: u64 = 5;
+}
+
+/// What the code calls. None of these runs JavaScript or collects.
+pub type Helper = extern "C" fn(*mut Context, u64, u64, u64) -> u64;
+
+#[repr(C)]
+pub struct Helpers {
+    /// The unit of a string at an index, or with the third the code point; [bits::HOLE] when
+    /// the interpreter has to look.
+    pub unit_at: Helper,
+    /// A string's length, likewise.
+    pub length: Helper,
+    /// Whether two values are `===`.
+    pub same: Helper,
+    pub truthy: Helper,
+    /// Whether a value passes a test (see [crate::immediate]).
+    pub is: Helper,
+    /// The property a site is for, of any value; [bits::HOLE] when it takes more than a look.
+    pub property: Helper,
+    /// The same of a method that is called: where the prelude calls one of an array or a string it
+    /// means the built-in, whatever has its name (`Vm::calls_by_name`), and looks up none.
+    pub method: Helper,
+    /// Writes the third there; 0 when it did not.
+    pub set_property: Helper,
+    /// Has a function among those called lately: [helpers::FOUND], or [bits::UNINIT] when it
+    /// cannot be.
+    pub look_up: Helper,
+    /// The same; and when it is one of the runtime's, calls it on the second, with the arguments at
+    /// the third, whose number is in the top 16 bits: [bits::HOLE] when that failed. For
+    /// `f.call(...)` it is [helpers::AGAIN]: what to call instead is in [Context::again], with the
+    /// arguments moved to where that has them.
+    pub call_other: Helper,
+    /// The getter that a site finds for a value; [bits::HOLE] when it finds none.
+    pub getter: Helper,
+    /// `super(...)` of a class on an object, with the arguments likewise: the function to call, or
+    /// [bits::UNDEFINED] when it only stores and is done; [bits::HOLE] when the interpreter has to.
+    pub construct_super: Helper,
+    /// Makes what the first says ([Make::words], the second in the high half) of the values at
+    /// the second, as many as the third; [bits::HOLE] when there is no room.
+    pub make: Helper,
+    /// `a + b` of primitives that are not both numbers; [bits::HOLE] for others.
+    pub add: Helper,
+    /// The element of the first at the second, of any value; [bits::HOLE] when JavaScript runs.
+    pub element: Helper,
+    /// Writes the third there; 0 when it did not.
+    pub set_element: Helper,
+    /// The object of `new` for the prototype and the class, with the arguments as `built_in`
+    /// gets them; [bits::HOLE] when the interpreter has to. [Context::constructor] says whether
+    /// the constructor is still to be called.
+    pub construct: Helper,
+    /// What `new` gives, for what the constructor returned and the object.
+    pub constructed: Helper,
+    /// `super.key` of a method whose home object is the first; [bits::HOLE] when that takes more
+    /// than a look.
+    pub super_property: Helper,
+    /// Whether the first is surely an array to go through by index, or with the second a
+    /// string; [bits::HOLE] when that takes more than a look.
+    pub plain_array: Helper,
+}
+
+pub mod helpers {
+    /// No value of a program's has these bits: a cell is not one.
+    pub const FOUND: u64 = super::super::bits::CELL_TOP << super::super::bits::CELL_SHIFT;
+    pub const AGAIN: u64 = FOUND + 1;
+}
+
+static HELPERS: Helpers = Helpers { unit_at, length, same, truthy, is, property, method, set_property, look_up, call_other, getter, construct_super, make, add, element, set_element, construct, constructed, super_property, plain_array };
+
+/// # Safety
+///
+/// `context` is one [Vm::run_native] made, for as long as that runs.
+unsafe fn heap<'a>(context: *mut Context) -> &'a mut Heap {
+    // SAFETY: the `Vm`'s heap, which nothing else has while compiled code runs.
+    unsafe { &mut *(*context).heap.cast::<Heap>() }
+}
+
+/// # Safety
+///
+/// As [heap].
+unsafe fn program<'a>(context: *mut Context) -> &'a Program {
+    // SAFETY: the running program.
+    unsafe { &*(*context).program.cast::<Program>() }
+}
+
+extern "C" fn unit_at(context: *mut Context, text: u64, at: u64, point: u64) -> u64 {
+    // SAFETY: compiled code passes on its context.
+    let heap = unsafe { heap(context) };
+    let Some(at) = Val::from_raw(at).as_int() else { return bits::HOLE };
+    heap.unit_at_quick(Val::from_raw(text), at, point != 0).map_or(bits::HOLE, |unit| Val::int(unit.into()).raw_bits())
+}
+
+extern "C" fn length(context: *mut Context, text: u64, _: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let (heap, program) = unsafe { (heap(context), program(context)) };
+    let text = Val::from_raw(text);
+    let len = heap.array_length(text, crate::value::LENGTH).or_else(|| heap.string_length(text, crate::value::LENGTH)).and_then(Val::as_num);
+    let len = len.or_else(|| match text.unpack() {
+        V::Str(crate::value::S::Const(id)) => Some(program.pool().get(id).len() as f64),
+        _ => None,
+    });
+    len.map_or(bits::HOLE, |len| Val::num_compact(len).raw_bits())
+}
+
+extern "C" fn same(context: *mut Context, a: u64, b: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let (heap, program) = unsafe { (heap(context), program(context)) };
+    crate::value::strict_eq(program.pool(), heap, Val::from_raw(a), Val::from_raw(b)).into()
+}
+
+extern "C" fn truthy(_: *mut Context, value: u64, _: u64, _: u64) -> u64 {
+    Val::from_raw(value).truthy().into()
+}
+
+extern "C" fn is(context: *mut Context, value: u64, test: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    crate::immediate::is(unsafe { heap(context) }, test as u16, Val::from_raw(value)).into()
+}
+
+extern "C" fn property(context: *mut Context, target: u64, site: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`, and the site is one of the region's, by its address.
+    let (heap, site) = unsafe { (heap(context), &mut *(site as *mut Site)) };
+    let target = Val::from_raw(target);
+    if let Some(value) = heap.value_cached(target, site.ic) {
+        return value.raw_bits();
+    }
+    // Another structure than last time, one that some site met.
+    if let Some((value, ic)) = heap.get_shared(target, site.atom) {
+        site.ic = ic;
+        return value.raw_bits();
+    }
+    if heap.proxy_id(target).is_some() {
+        return bits::HOLE;
+    }
+    // A getter of the runtime's, as `size` is.
+    let getter = heap.getter_cached(target, site.ic).and_then(|getter| match getter.unpack() {
+        V::Fn(func) => Some(func),
+        V::Closure(index) => heap.closure(index).map(|rec| rec.func),
+        _ => None,
+    });
+    // SAFETY: as in `unit_at`.
+    let pool = unsafe { program(context) }.pool();
+    if let Some(leaf) = getter.and_then(|func| heap.direct(func)?.leaf) {
+        let value = leaf(heap, pool, target, &[]);
+        heap.failed = None;
+        // SAFETY: the context is the running code's own.
+        unsafe { made(context, heap) };
+        return if value == Val::UNINIT { bits::HOLE } else { value.raw_bits() };
+    }
+    let value = if target.is_array() {
+        // One with properties of its own has no cache.
+        let value = heap.get(pool, target, site.atom).ok();
+        // A getter's call: the interpreter finds it again.
+        heap.pending = None;
+        value
+    } else if let Some(ic) = heap.site_ic(pool, target, site.atom) {
+        site.ic = ic;
+        heap.value_cached(target, ic)
+    } else {
+        None
+    };
+    // SAFETY: as above.
+    unsafe { made(context, heap) };
+    value.map_or(bits::HOLE, Val::raw_bits)
+}
+
+extern "C" fn method(context: *mut Context, target: u64, site: u64, _: u64) -> u64 {
+    // SAFETY: as in `property`.
+    let (heap, site) = unsafe { (heap(context), &mut *(site as *mut Site)) };
+    let target = Val::from_raw(target);
+    if let Some(value) = heap.value_cached(target, site.ic) {
+        return value.raw_bits();
+    }
+    let Some((value, ic)) = heap.get_shared(target, site.atom) else { return bits::HOLE };
+    site.ic = ic;
+    value.raw_bits()
+}
+
+extern "C" fn set_property(context: *mut Context, target: u64, site: u64, value: u64) -> u64 {
+    // SAFETY: as in `property`.
+    let (heap, site) = unsafe { (heap(context), &mut *(site as *mut Site)) };
+    let (target, value) = (Val::from_raw(target), Val::from_raw(value));
+    if heap.set_cached(target, site.ic, value).is_some() {
+        return 1;
+    }
+    let set = if target.is_array() {
+        // SAFETY: as in `unit_at`.
+        let set = heap.set(unsafe { program(context) }.pool(), target, site.atom, value);
+        // As in `property`.
+        heap.pending = None;
+        set.is_ok().then_some(site.ic)
+    } else {
+        heap.set_shared(target, site.atom, value)
+    };
+    // SAFETY: the context is the running code's own.
+    unsafe { made(context, heap) };
+    let Some(ic) = set else { return 0 };
+    site.ic = ic;
+    1
+}
+
+extern "C" fn add(context: *mut Context, a: u64, b: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let (heap, program) = unsafe { (heap(context), program(context)) };
+    let (a, b) = (Val::from_raw(a), Val::from_raw(b));
+    if a.converts() || b.converts() {
+        return bits::HOLE;
+    }
+    let sum = heap.operate(program.pool(), crate::Arith::Add, a, b);
+    // SAFETY: as in `property`.
+    unsafe { made(context, heap) };
+    sum.map_or(bits::HOLE, Val::raw_bits)
+}
+
+extern "C" fn element(context: *mut Context, target: u64, key: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let (heap, program) = unsafe { (heap(context), program(context)) };
+    let (target, key) = (Val::from_raw(target), Val::from_raw(key));
+    let pool = program.pool();
+    if let Some(value) = heap.element(target, key).or_else(|| heap.char_fast(pool, target, key)) {
+        return value.raw_bits();
+    }
+    if key.converts() || target.is_nullish() || heap.proxy_id(target).is_some() {
+        return bits::HOLE;
+    }
+    let value = heap.get_index(pool, target, key);
+    // A getter's call: the interpreter finds it again.
+    if value.is_err() {
+        heap.pending = None;
+    }
+    // SAFETY: as in `property`.
+    unsafe { made(context, heap) };
+    value.map_or(bits::HOLE, Val::raw_bits)
+}
+
+extern "C" fn set_element(context: *mut Context, target: u64, key: u64, value: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let heap = unsafe { heap(context) };
+    let set = heap.set_element_fast(Val::from_raw(target), Val::from_raw(key), Val::from_raw(value));
+    // SAFETY: as in `property`.
+    unsafe { made(context, heap) };
+    set.is_some().into()
+}
+
+/// The arguments at the address in the low 48 bits, as many as the rest says.
+///
+/// # Safety
+///
+/// The code put them there, above its frame.
+unsafe fn arguments<'a>(args: u64) -> &'a mut [Val] {
+    // SAFETY: the caller's.
+    unsafe { std::slice::from_raw_parts_mut((args & ((1 << 48) - 1)) as *mut Val, (args >> 48) as usize) }
+}
+
+extern "C" fn construct(context: *mut Context, proto: u64, class: u64, args: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let (heap, program) = unsafe { (heap(context), program(context)) };
+    let (proto, class) = (Val::from_raw(proto), Val::from_raw(class));
+    let mut new = || {
+        let ctor = heap.ctor(program.pool(), class).filter(|ctor| ctor.plain && heap.direct(ctor.func).is_none())?;
+        let info = program.funcs.get(program.is_local_func(ctor.func)? as usize)?.get();
+        if info.rest || info.forwarding || info.entry == FuncInfo::LATER {
+            return None;
+        }
+        let root = heap.instance_root(proto).or_else(|| heap.instance_root(heap.instance_proto(proto)))?;
+        let object = heap.try_new_object_with(root, heap.shapes.widest(root), ctor.func)?;
+        // SAFETY: the code's own arguments, and the sites of the running program, which stay
+        // as they are for it.
+        let (args, sites) = unsafe { (arguments(args), std::slice::from_raw_parts((*context).sites.cast::<Site>(), (*context).site_count as usize)) };
+        let done = crate::load::stores(program, heap, sites, info.entry, object, |at| Some(args.get(at).copied().unwrap_or(Val::UNDEFINED)));
+        if done.is_none() {
+            heap.constructing = Some((object, class));
+        }
+        Some((object, if done.is_some() { Val::UNDEFINED } else { ctor.function }))
+    };
+    let new = new();
+    // SAFETY: as in `property`.
+    unsafe {
+        made(context, heap);
+        (*context).constructor = new.map_or(Val::UNDEFINED, |(_, ctor)| ctor).raw_bits();
+    }
+    new.map_or(bits::HOLE, |(object, _)| object.raw_bits())
+}
+
+extern "C" fn getter(context: *mut Context, target: u64, site: u64, _: u64) -> u64 {
+    // SAFETY: as in `property`.
+    let (heap, site) = unsafe { (heap(context), &mut *(site as *mut Site)) };
+    let target = Val::from_raw(target);
+    let mut getter = heap.getter_cached(target, site.ic);
+    if getter.is_none() && heap.value_cached(target, site.ic).is_none() && heap.proxy_id(target).is_none() {
+        // Another structure than last time.
+        // SAFETY: as in `unit_at`.
+        let pool = unsafe { program(context) }.pool();
+        if let Some(ic) = heap.site_ic(pool, target, site.atom) {
+            site.ic = ic;
+            getter = heap.getter_cached(target, ic);
+        }
+        // SAFETY: the context is the running code's own.
+        unsafe { made(context, heap) };
+    }
+    let Some(getter) = getter.filter(|getter| getter.is_function()) else { return bits::HOLE };
+    // One with properties of its own may be the host's.
+    match getter.unpack() {
+        V::Closure(index) if heap.closure(index).is_none_or(|rec| rec.props != crate::heap::NO_OBJECT) => bits::HOLE,
+        _ => getter.raw_bits(),
+    }
+}
+
+extern "C" fn construct_super(context: *mut Context, class: u64, this: u64, args: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let (heap, program) = unsafe { (heap(context), program(context)) };
+    let (class, this) = (Val::from_raw(class), Val::from_raw(this));
+    let mut call = || {
+        // The object that `new` made is `this`: nothing else is to be armed.
+        heap.constructing.filter(|&(object, _)| object == this && !heap.construct_call)?;
+        let ctor = heap.ctor(program.pool(), class).filter(|ctor| class.as_object().is_some() && ctor.plain && heap.direct(ctor.func).is_none())?;
+        let info = program.funcs.get(program.is_local_func(ctor.func)? as usize)?.get();
+        if info.rest || info.forwarding || info.entry == FuncInfo::LATER {
+            return None;
+        }
+        // SAFETY: as in `construct`.
+        let (args, sites) = unsafe { (arguments(args), std::slice::from_raw_parts((*context).sites.cast::<Site>(), (*context).site_count as usize)) };
+        let done = crate::load::stores(program, heap, sites, info.entry, this, |at| Some(args.get(at).copied().unwrap_or(Val::UNDEFINED)));
+        Some(if done.is_some() { Val::UNDEFINED } else { ctor.function })
+    };
+    let call = call();
+    // SAFETY: as in `property`.
+    unsafe { made(context, heap) };
+    call.map_or(bits::HOLE, Val::raw_bits)
+}
+
+extern "C" fn constructed(context: *mut Context, value: u64, object: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let heap = unsafe { heap(context) };
+    heap.constructing = None;
+    heap.construct_call = false;
+    if Val::from_raw(value).converts() { value } else { object }
+}
+
+extern "C" fn super_property(context: *mut Context, home: u64, key: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let heap = unsafe { heap(context) };
+    heap.quick_super_get(Val::from_raw(home), Val::from_raw(key)).map_or(bits::HOLE, Val::raw_bits)
+}
+
+extern "C" fn plain_array(context: *mut Context, value: u64, strings: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let heap = unsafe { heap(context) };
+    let value = Val::from_raw(value);
+    if heap.surely_spreads_plainly(value) {
+        return bits::TRUE;
+    }
+    match value.is_array() || strings != 0 && matches!(value.unpack(), V::Str(_)) {
+        true => bits::HOLE,
+        false => bits::FALSE,
+    }
+}
+
+extern "C" fn look_up(context: *mut Context, callee: u64, _: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let (heap, program) = unsafe { (heap(context), program(context)) };
+    let callee = Val::from_raw(callee);
+    let known = || {
+        let (func, captures) = match callee.unpack() {
+            V::Fn(func) => (func, None),
+            V::Closure(index) => heap.closure(index).map(|rec| (rec.func, Some(rec)))?,
+            _ => return None,
+        };
+        if heap.direct(func).is_some() || captures.is_some_and(|rec| rec.realm != Val::UNDEFINED) {
+            return None;
+        }
+        let info = program.funcs.get(program.is_local_func(func)? as usize)?.get();
+        Known::new(callee, info, captures, &program.code)
+    };
+    let Some(known) = known() else { return bits::UNINIT };
+    heap.targets.remember(known);
+    helpers::FOUND
+}
+
+/// What may have moved since is where the code finds it, and whether a collection is due.
+///
+/// # Safety
+///
+/// As [heap].
+unsafe fn made(context: *mut Context, heap: &mut Heap) {
+    // SAFETY: the context is the running code's own.
+    let context = unsafe { &mut *context };
+    context.values = heap.slots.data.as_mut_ptr().cast();
+    context.captured = heap.captured.data.as_ptr();
+    context.chains = heap.chain_counts();
+    context.due = heap.due().into();
+}
+
+extern "C" fn call_other(context: *mut Context, callee: u64, this: u64, args: u64) -> u64 {
+    if look_up(context, callee, this, args) == helpers::FOUND {
+        return helpers::FOUND;
+    }
+    // SAFETY: as in `unit_at`.
+    let (heap, program) = unsafe { (heap(context), program(context)) };
+    let (callee, this) = (Val::from_raw(callee), Val::from_raw(this));
+    // SAFETY: the code's own.
+    let args = unsafe { arguments(args) };
+    let func = match callee.unpack() {
+        V::Fn(func) => Some(func),
+        V::Closure(index) => heap.closure(index).map(|rec| rec.func),
+        _ => None,
+    };
+    let direct = func.and_then(|func| heap.direct(func));
+    if direct.is_some_and(|entry| entry.direct == Direct::Call) && this.is_function() {
+        let (receiver, count) = args.split_first_mut().map_or((Val::UNDEFINED, 0), |(first, rest)| (*first, rest.len()));
+        if count != 0 {
+            args.copy_within(1.., 0);
+        }
+        // SAFETY: the context is the running code's own.
+        unsafe { (*context).again = [this.raw_bits(), receiver.raw_bits(), count as u64] };
+        return helpers::AGAIN;
+    }
+    let value = if let [item] = args
+        && heap.is_push(callee)
+        && let Some(len) = heap.push_fast(this, *item)
+    {
+        Val::num(f64::from(len))
+    } else {
+        let Some(leaf) = direct.and_then(|entry| entry.leaf) else { return bits::UNINIT };
+        leaf(heap, program.pool(), this, args)
+    };
+    // SAFETY: as above.
+    unsafe {
+        made(context, heap);
+        // The call's.
+        (*context).steps -= u64::from(value != Val::UNINIT || heap.failed.is_some());
+    }
+    if value == Val::UNINIT && heap.failed.is_some() { bits::HOLE } else { value.raw_bits() }
+}
+
+extern "C" fn make(context: *mut Context, what: u64, from: u64, count: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let heap = unsafe { heap(context) };
+    // SAFETY: as in `built_in`.
+    let values = unsafe { std::slice::from_raw_parts(from as *const Val, count as usize) };
+    let new = match what as u32 {
+        0 => heap.try_new_object(),
+        1 => heap.try_new_array(values.len()).map(|(array, start)| {
+            heap.slots.data[start..start + values.len()].copy_from_slice(values);
+            array
+        }),
+        2 => heap.try_new_cell(),
+        _ => heap.try_new_closure((what >> 32) as u32, values),
+    };
+    // SAFETY: as in `built_in`.
+    unsafe { made(context, heap) };
+    new.map_or(bits::HOLE, Val::raw_bits)
+}
+
+/// The step of `insn`, one that only whole functions have code for.
+pub(super) fn op(program: &Program, insn: Insn, pc: usize, start: usize, names: &mut Names) -> Option<Op> {
+    let operand = |at: u32| program.operands.get(at as usize).copied();
+    let slot = |at: u32| u16::try_from(operand(at)?).ok();
+    let mut list = |at: u32| {
+        let count = operand(at)?;
+        let slots = program.operands.get(at as usize + 1..)?.get(..count as usize)?;
+        let first = names.lists.len() as u32;
+        if slots.len() >= ABOVE {
+            return None;
+        }
+        for &slot in slots {
+            names.lists.push(u16::try_from(slot).ok()?);
+        }
+        Some((first, u16::try_from(count).ok()?))
+    };
+    Some(match insn {
+        Insn::This { dst, .. } => Op::This { dst },
+        Insn::Callee { dst } => Op::Callee { dst },
+        Insn::UnitAt { point, dst, text, at } => Op::UnitAt { point, dst, text, at },
+        Insn::ShortStr { units, dst } => Op::Const { dst, bits: Val::short(crate::value::Short::from_padded(units)).raw_bits() },
+        Insn::Str { dst, value } => Op::Const { dst, bits: program.string_constant(value)?.raw_bits() },
+        Insn::Fn { dst, func } => Op::Const { dst, bits: Val::function(func).raw_bits() },
+        // The same as a call, to all but its handler: told apart as it is.
+        Insn::Native { dst, args } if operand(args)? == crate::native::id::SUPER_GET_NAMED => {
+            Op::SuperProperty { dst, home: slot(args + 2)?, key: slot(args + 3)? }
+        }
+        Insn::Native { dst, .. } => {
+            let Insn::ArrayIs { args, .. } = program.insn(pc)? else { return None };
+            Op::PlainArray { dst, src: slot(args + 2)?, strings: operand(args)? == crate::native::id::READS_BY_INDEX }
+        }
+        Insn::NewObjectProto { fused: true, dst, proto, callee } => {
+            let (Insn::CallThis { dst: result, args }, Insn::ConstructResult { dst: made, .. }) = (program.insn(pc + 1)?, program.insn(pc + 2)?) else { return None };
+            let (args, count) = list(args + 2)?;
+            Op::New { dst, proto, callee, result, made, args, count }
+        }
+        Insn::ArmSuper {} => {
+            let Insn::CallThis { dst, args } = program.insn(pc + 1)? else { return None };
+            let callee = Callee::Super { class: slot(args)?, this: slot(args + 1)? };
+            let (args, count) = list(args + 2)?;
+            Op::Call { dst, callee, args, count }
+        }
+        Insn::ConstructResult { dst, value, obj } => Op::Constructed { dst, value, object: obj },
+        Insn::NewObject { dst } => Op::Make { dst, what: Make::Object, args: 0, count: 0 },
+        Insn::NewCell { slot } => Op::Make { dst: slot, what: Make::Cell, args: 0, count: 0 },
+        Insn::NewArray { dst, items } => {
+            let (args, count) = list(items)?;
+            Op::Make { dst, what: Make::Array, args, count }
+        }
+        Insn::Closure { dst, caps } => {
+            let (args, count) = list(caps + 1)?;
+            Op::Make { dst, what: Make::Closure(operand(caps)?), args, count }
+        }
+        Insn::Return { src } => Op::Return { src },
+        Insn::ReturnIs { value } => Op::ReturnIs { bits: value.val().raw_bits() },
+        Insn::Call { dst, args } => {
+            let callee = Callee::Known(Val::function(operand(args)?).raw_bits());
+            let (args, count) = list(args + 1)?;
+            Op::Call { dst, callee, args, count }
+        }
+        Insn::CallValue { dst, args } => {
+            let callee = Callee::Slot(slot(args)?);
+            let (args, count) = list(args + 1)?;
+            Op::Call { dst, callee, args, count }
+        }
+        Insn::CallThis { dst, args } => {
+            let callee = Callee::On { callee: slot(args)?, this: slot(args + 1)? };
+            let (args, count) = list(args + 2)?;
+            Op::Call { dst, callee, args, count }
+        }
+        Insn::CallMethod { dst, args } => {
+            let (first, count) = list(args + 1)?;
+            let (object, _, site) = names.site(operand(args)?)?;
+            Op::Call { dst, callee: Callee::Method { object, site }, args: first, count }
+        }
+        Insn::Switch { src, table } => {
+            let words = program.operands.get(table as usize..)?;
+            // Of strings: the interpreter's.
+            if words[0] != 0 {
+                return None;
+            }
+            let to = |offset: u32| place(target(pc, offset as i32), start);
+            let mut cases = Vec::new();
+            for at in switch::number_slots(words) {
+                let number = f64::from_bits(u64::from(words[at + 1]) << 32 | u64::from(words[at]));
+                let whole = number as i32;
+                if f64::from(whole) != number {
+                    return None;
+                }
+                cases.push((whole, to(words[at + switch::OFFSET])));
+            }
+            names.switches.push(Cases { cases, default: to(words[switch::DEFAULT]) });
+            Op::Switch { src, table: names.switches.len() as u32 - 1 }
+        }
+        _ => return None,
+    })
+}
+
+/// The read of a property at `pc` as the call of a getter, when its site found one last.
+fn read_by_getter(program: &Program, sites: &[Site], pc: usize, from: i32, names: &mut Names) -> Option<Vec<Step>> {
+    let Insn::GetProp { dst, site } = program.insn(pc)?.plain() else { return None };
+    if !sites.get(site as usize)?.ic.gets() {
+        return None;
+    }
+    let (object, _, site) = names.site(site)?;
+    Some(vec![Step { from, leave: from, op: Op::Call { dst, callee: Callee::Getter { object, site }, args: 0, count: 0 } }])
+}
+
+/// Where the interpreter may go on after the instruction at `pc`, which is left to it: `None` for
+/// one that no code can be around.
+fn after_left(program: &Program, pc: usize) -> Option<Vec<usize>> {
+    let to = |offset: i16| target(pc, offset.into());
+    Some(match program.insn(pc)? {
+        // They run on a stack that comes and goes.
+        Insn::Suspend { .. } | Insn::Yield { .. } | Insn::ResumeMode { .. } | Insn::AsyncStep { .. } | Insn::Undecoded {} => return None,
+        Insn::Throw { .. } | Insn::EachNext { .. } | Insn::PromiseDone { .. } => vec![],
+        Insn::TryEnter { target, .. } => vec![pc + 1, target as usize],
+        Insn::GuardOne { on_match, on_other, .. } => vec![to(on_match), to(on_other)],
+        // It does the two after it as well.
+        Insn::NewObjectProto { fused: true, .. } => vec![pc + 3],
+        Insn::ArrayNext { .. } => vec![pc + 1, pc + 2, pc + 3],
+        // The next is a call of its kind.
+        Insn::ArmSuper {} if matches!(program.insn(pc + 1), Some(Insn::CallThis { .. })) => vec![pc + 2],
+        Insn::Switch { table, .. } => {
+            let words = program.operands.get(table as usize..)?;
+            let slots = switch::string_slots(words).chain(switch::number_slots(words));
+            slots.map(|at| words[at + switch::OFFSET]).chain([words[switch::DEFAULT]]).map(|offset| target(pc, offset as i32)).collect()
+        }
+        Insn::Branch { on_true, on_false, .. } => vec![to(on_true), to(on_false)],
+        Insn::Jump { target } => vec![target as usize],
+        Insn::JumpIfNotLess { target, .. }
+        | Insn::JumpIfNotGreater { target, .. }
+        | Insn::JumpIfNotLessNum { target, .. }
+        | Insn::JumpIfNotStrictEq { target, .. }
+        | Insn::JumpIfStrictEq { target, .. }
+        | Insn::JumpIfNotIs { target, .. }
+        | Insn::JumpIfIs { target, .. }
+        | Insn::JumpIfOrder { target, .. } => vec![pc + 1, to(target)],
+        Insn::AddLoop { body, .. } | Insn::IncLoop { body, .. } => vec![pc + 1, pc + 2, to(body)],
+        Insn::Return { .. } | Insn::ReturnIs { .. } => vec![],
+        _ => vec![pc + 1],
+    })
+}
+
+impl Region {
+    /// All of function `info`, but for what is `declined`: that is left to the interpreter.
+    pub(super) fn of_function(program: &Program, sites: &[Site], info: FuncInfo, declined: impl Fn(usize) -> bool) -> Option<Self> {
+        if info.rest && !info.counting || info.forwarding || info.entry == FuncInfo::LATER || info.frame > 1 << 12 {
+            return None;
+        }
+        let start = info.entry as usize;
+        // A constructor that only stores is run without a frame, by looking at its code.
+        if matches!(program.insn(start)?, Insn::This { stores, .. } if stores != crate::load::NO_INIT) {
+            return None;
+        }
+        let mut names = Names::whole(sites);
+        let mut found: BTreeMap<usize, Vec<Step>> = BTreeMap::new();
+        let mut entries = BTreeSet::new();
+        let mut next = vec![start];
+        while let Some(pc) = next.pop() {
+            if found.contains_key(&pc) {
+                continue;
+            }
+            let from = place(pc, start);
+            // A property that is an accessor, as far as is known, is a call.
+            let gets = read_by_getter(program, sites, pc, from, &mut names);
+            let made = if gets.is_some() { gets } else if declined(pc) { None } else { steps(program, pc, start, &mut names) };
+            let steps = match made {
+                Some(steps) => {
+                    match steps.last()?.op {
+                        Op::Call { callee, .. } => {
+                            let back = pc + callee.takes() as usize;
+                            entries.insert(back);
+                            next.push(back);
+                        }
+                        // Where the constructor returns to, and where all of it is done.
+                        Op::New { .. } => {
+                            entries.extend([pc + 2, pc + 3]);
+                            next.extend([pc + 2, pc + 3]);
+                        }
+                        Op::Switch { table, .. } => {
+                            let Cases { cases, default } = &names.switches[table as usize];
+                            let all = cases.iter().map(|&(_, to)| to).chain([*default]);
+                            next.extend(all.map(|to| start.wrapping_add_signed(to as isize)));
+                        }
+                        _ => next.extend(after(&steps, pc, start)),
+                    }
+                    steps
+                }
+                None => {
+                    let after = after_left(program, pc)?;
+                    entries.extend(&after);
+                    next.extend(after);
+                    vec![Step { from, leave: from, op: Op::Leave }]
+                }
+            };
+            // The interpreter is at a loop's start when that had no steps left.
+            for to in steps.iter().flat_map(|step| step.op.targets()).filter(|&to| to <= from) {
+                entries.insert(start.wrapping_add_signed(to as isize));
+            }
+            found.insert(pc, steps);
+            if found.len() > MOST {
+                return None;
+            }
+        }
+        let mut all: Vec<Step> = Vec::new();
+        let mut places = BTreeMap::new();
+        for (pc, steps) in found {
+            places.insert(place(pc, start), all.len() as u32);
+            all.extend(steps);
+        }
+        let entries: Vec<i32> = entries.into_iter().map(|pc| place(pc, start)).collect();
+        let mut labels: BTreeSet<i32> = all.iter().flat_map(|step| step.op.targets()).collect();
+        labels.extend(names.switches.iter().flat_map(|table| table.cases.iter().map(|&(_, to)| to).chain([table.default])));
+        labels.extend(&entries);
+        labels.insert(0);
+        let labels = labels.into_iter().filter_map(|to| Some((to, *places.get(&to)?))).collect();
+        // Every slot is in the frame the code is entered with.
+        let used = all.iter().flat_map(|step| step.op.sources().chain(step.op.dst())).max().map_or(0, |slot| u32::from(slot) + 1);
+        if used > info.frame || names.lists.len() > MOST || names.lists.iter().any(|&slot| u32::from(slot) >= info.frame) || entries.len() >= usize::from(u16::MAX) - 2 {
+            return None;
+        }
+        let function = Frame { params: info.params, captures: info.captures, cleared: info.cleared, slots: info.frame, counting: info.counting };
+        Some(Self {
+            steps: all,
+            labels,
+            slots: info.frame,
+            globals: names.globals,
+            sites: names.used,
+            function: Some(function),
+            entries,
+            lists: names.lists,
+            switches: names.switches,
+        })
+    }
+
+    /// Whether going into the code at `place` is worth the way: a few instructions, or a call.
+    fn worth(&self, place: i32) -> bool {
+        let Ok(at) = self.labels.binary_search_by_key(&place, |&(place, _)| place) else { return false };
+        let from = self.labels[at].1 as usize;
+        for (count, step) in self.steps[from..].iter().enumerate() {
+            match step.op {
+                Op::Leave | Op::Return { .. } | Op::ReturnIs { .. } => return count >= 3,
+                op if op.ends() => return true,
+                _ if count >= 3 => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+}
+
+/// A function with code.
+struct Made {
+    /// What it was made from is kept as long as the program: another may be on its way out of it.
+    _native: Native,
+    constants: Box<[u64]>,
+    /// The instructions its entries took the place of.
+    patched: Vec<(u32, Insn)>,
+    /// Where [Functions::ways] has it.
+    ways: Vec<u32>,
+}
+
+#[derive(Default)]
+struct State {
+    /// How often each function was seen, by its entry; and how often it was asked for.
+    heat: FastMap<u32, (u32, u32)>,
+    made: FastMap<u32, Made>,
+    /// The code and constants of functions that were made again.
+    gone: Vec<Made>,
+    /// The instructions left to the interpreter, though there is code for their kind.
+    declined: FastMap<u32, ()>,
+}
+
+/// The functions of a program that have code.
+pub(crate) struct Functions {
+    /// Tells it from every other program.
+    id: OnceCell<u64>,
+    /// By instruction, as long as the program's code.
+    ways: OnceCell<Option<Box<[Cell<Way>]>>>,
+    /// What they share.
+    stubs: Cell<*const *const u8>,
+    originals: OnceCell<Option<Table<Insn>>>,
+    /// The instructions left at lately, and how often: those the code could not do, and calls.
+    refused: Lately,
+    calls: Lately,
+    state: RefCell<State>,
+}
+
+/// How often each of a few instructions was met, of those met lately.
+struct Lately([Cell<(u32, u32, u64)>; 128]);
+
+impl Default for Lately {
+    fn default() -> Self {
+        Self([const { Cell::new((0, 0, 0)) }; 128])
+    }
+}
+
+impl Lately {
+    /// Counts `pc`, with `left` steps left: when it was met `many` times, over how many steps.
+    #[inline]
+    fn count(&self, pc: usize, left: u64, many: u32) -> Option<u64> {
+        let slot = &self.0[pc % self.0.len()];
+        let (known, count, first) = slot.get();
+        let (count, first) = if known == pc as u32 && count != 0 { (count + 1, first) } else { (1, left) };
+        let enough = count == many;
+        slot.set((pc as u32, if enough { 0 } else { count }, first));
+        enough.then(|| first.saturating_sub(left))
+    }
+}
+
+impl Default for Functions {
+    fn default() -> Self {
+        Self {
+            id: OnceCell::new(),
+            ways: OnceCell::new(),
+            stubs: Cell::new(std::ptr::null()),
+            originals: OnceCell::new(),
+            refused: Lately::default(),
+            calls: Lately::default(),
+            state: RefCell::default(),
+        }
+    }
+}
+
+const NOWHERE: Way = Way { code: 0, constants: std::ptr::null() };
+
+/// `len` times [NOWHERE], which takes no memory until it is written.
+fn no_ways(len: usize) -> Option<Box<[Cell<Way>]>> {
+    let layout = std::alloc::Layout::array::<Cell<Way>>(len).ok().filter(|layout| layout.size() != 0)?;
+    // SAFETY: the layout is not empty, zero bytes are `NOWHERE`, and a `Box` of the slice frees
+    // it with the same layout.
+    unsafe {
+        let start = std::alloc::alloc_zeroed(layout).cast::<Cell<Way>>();
+        (!start.is_null()).then(|| Box::from_raw(std::ptr::slice_from_raw_parts_mut(start, len)))
+    }
+}
+
+/// What a function's code is made for, on its way there and back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Asked {
+    program: u64,
+    entry: u32,
+}
+
+/// How a function's code left, or that of one it called.
+pub(crate) enum Out {
+    /// Goes on at the instruction.
+    At(usize),
+    /// Goes on by the interpreter alone, or nothing would change.
+    Here,
+    /// The same, after a collection.
+    Due(usize),
+    /// The instruction failed: `Heap::failed`.
+    Failed(usize),
+    /// The last frame of the stack returned this.
+    Last(Val),
+    NoSteps { from: usize, to: usize },
+}
+
+impl Functions {
+    fn id(&self) -> u64 {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        *self.id.get_or_init(|| NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+
+    pub(super) fn original(&self, at: u32) -> Option<Insn> {
+        self.originals.get()?.as_ref()?.get(at as usize).copied()
+    }
+
+    /// How many functions have code.
+    pub(super) fn len(&self) -> usize {
+        self.state.borrow().made.len()
+    }
+
+    /// Gives the function at `asked` its code.
+    fn install(&self, code: &[Cell<Insn>], asked: Asked, region: &Region, native: Native) {
+        let Some(ways) = self.ways.get_or_init(|| no_ways(code.len())) else { return };
+        let Some(originals) = self.originals.get_or_init(|| Table::with_room(ENTRIES)) else { return };
+        let (Some(frame), Some((stubs, body))) = (region.function, native.function()) else { return };
+        if body as u64 >> ways::SHIFT != 0 {
+            return;
+        }
+        self.remove(code, asked.entry);
+        self.stubs.set(stubs);
+        let start = asked.entry as usize;
+        let sites = region.sites.iter().map(|&site| site as u64 * layout::SITE as u64);
+        let constants: Box<[u64]> = [u64::from(frame.slots)].into_iter().chain(sites).chain(region.globals.iter().map(|&cell| cell.into())).collect();
+        let mut made = Made { _native: native, constants, patched: Vec::new(), ways: Vec::new() };
+        let all = region.entries.iter().enumerate().map(|(at, &to)| (to, ways::ENTRIES + at as u64));
+        // Its start last: that one is a call's, also when a jump goes there.
+        for (to, way) in all.chain([(0, ways::CALL)]) {
+            let pc = start.wrapping_add_signed(to as isize);
+            let (Some(cell), Some(slot)) = (code.get(pc), ways.get(pc)) else { continue };
+            slot.set(Way { code: body as u64 | way << ways::SHIFT, constants: made.constants.as_ptr() });
+            made.ways.push(pc as u32);
+            let insn = cell.get();
+            if matches!(insn, Insn::Loop { .. }) || !region.worth(to) || originals.room() == 0 {
+                continue;
+            }
+            made.patched.push((pc as u32, insn));
+            cell.set(Insn::Loop { at: ENTRY | originals.len() as u32 });
+            originals.push_all(vec![insn]);
+        }
+        self.state.borrow_mut().made.insert(asked.entry, made);
+    }
+
+    fn remove(&self, code: &[Cell<Insn>], entry: u32) {
+        let mut state = self.state.borrow_mut();
+        let Some(made) = state.made.remove(&entry) else { return };
+        for &(pc, original) in &made.patched {
+            // Not where a loop's own code took its place since.
+            if matches!(code[pc as usize].get(), Insn::Loop { at } if at & ENTRY != 0) {
+                code[pc as usize].set(original);
+            }
+        }
+        if let Some(Some(ways)) = self.ways.get() {
+            made.ways.iter().for_each(|&pc| ways[pc as usize].set(NOWHERE));
+        }
+        state.gone.push(made);
+    }
+}
+
+impl Program {
+    /// The functions of the program's code that can be compiled, for doing so ahead of time.
+    pub(super) fn function_regions(&self) -> Vec<Region> {
+        self.funcs.iter().filter_map(|info| Region::of_function(self, &self.sites, info.get(), |_| false)).collect()
+    }
+
+    /// How many of its functions have been given machine code.
+    pub fn native_functions(&self) -> usize {
+        self.natives.functions.len()
+    }
+}
+
+impl Vm {
+    /// A run at `pc` has just taken more steps: what was compiled since is put in place, and
+    /// the functions it is in are counted.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn warm_functions(&mut self, program: &Program, pc: usize, steps: u64) {
+        let Some(tier) = &mut self.tier else { return };
+        let functions = &program.natives.functions;
+        let id = functions.id();
+        while let Some(done) = tier.compiler.finished() {
+            tier.ready.push(done);
+        }
+        for (asked, region, native) in tier.ready.extract_if(.., |(asked, ..)| asked.program == id) {
+            if let Some(native) = native {
+                functions.install(&program.code, asked, &region, native);
+            }
+        }
+        // A run takes its first steps before any time went into it.
+        let left = self.heap.steps.saturating_add(steps);
+        let spent = tier.sampled.saturating_sub(left);
+        if spent < SPENT && tier.when != When::Always {
+            tier.sampled = tier.sampled.max(left);
+            return;
+        }
+        tier.sampled = left;
+        let callers = self.frames.iter().rev().take(CALLERS).map(|frame| frame.ret_pc as usize);
+        let warm = if tier.when == When::Always { 1 } else { WARM };
+        for pc in [pc].into_iter().chain(callers) {
+            let Some(info) = program.func_at(pc).and_then(|func| program.funcs.get(func as usize)) else { continue };
+            let entry = info.get().entry;
+            {
+                let mut state = functions.state.borrow_mut();
+                let (seen, _) = state.heat.entry(entry).or_default();
+                *seen += 1;
+                if *seen != warm {
+                    continue;
+                }
+            }
+            ask(tier, program, &self.sites, info.get());
+        }
+    }
+
+    /// The function that the instruction at `pc` calls, if it is a call, is one that compiled code
+    /// calls often: it is compiled too.
+    #[cold]
+    #[inline(never)]
+    fn warm_callee(&mut self, program: &Program, pc: usize, base: usize) {
+        let operand = |at: u32| program.operands.get(at as usize).copied();
+        let slot = |slot: u32| self.regs.get(base + slot as usize).copied();
+        let callee = match program.insn(pc) {
+            Some(Insn::Call { args, .. }) => operand(args).map(Val::function),
+            Some(Insn::CallValue { args, .. } | Insn::CallThis { args, .. }) => operand(args).and_then(slot),
+            Some(Insn::CallMethod { args, .. }) => operand(args).and_then(|site| {
+                let site = self.sites.get(site as usize)?;
+                self.heap.value_cached(slot(site.obj.into())?, site.ic)
+            }),
+            Some(Insn::ArmSuper {}) => match program.insn(pc + 1) {
+                Some(Insn::CallThis { args, .. }) => operand(args).and_then(slot).and_then(|class| self.heap.constructor(class)),
+                _ => None,
+            },
+            Some(Insn::NewObjectProto { callee, .. }) => slot(callee.into()).map(|class| self.heap.constructor(class).unwrap_or(class)),
+            Some(insn) => match insn.plain() {
+                Insn::GetProp { site, .. } => self.sites.get(site as usize).and_then(|site| self.heap.getter_cached(slot(site.obj.into())?, site.ic)),
+                _ => None,
+            },
+            None => None,
+        };
+        let Some((func, _)) = callee.and_then(|callee| self.function(callee)) else { return };
+        let Some(info) = program.is_local_func(func).and_then(|local| program.funcs.get(local as usize)) else { return };
+        let Some(tier) = &mut self.tier else { return };
+        let info = info.get();
+        {
+            let mut state = program.natives.functions.state.borrow_mut();
+            let (seen, _) = state.heat.entry(info.entry).or_default();
+            // Asked for already.
+            if *seen >= WARM {
+                return;
+            }
+            *seen = WARM;
+        }
+        ask(tier, program, &self.sites, info);
+    }
+
+    /// Has the function around `pc` made again, without code for the instruction there.
+    #[cold]
+    #[inline(never)]
+    fn decline(&mut self, program: &Program, pc: usize) {
+        let functions = &program.natives.functions;
+        let Some(tier) = &mut self.tier else { return };
+        let Some(info) = program.func_at(pc).and_then(|func| program.funcs.get(func as usize)) else { return };
+        {
+            let mut state = functions.state.borrow_mut();
+            state.declined.insert(pc as u32, ());
+            let (_, made) = state.heat.entry(info.get().entry).or_default();
+            *made += 1;
+            if *made > REMADE {
+                return;
+            }
+        }
+        ask(tier, program, &self.sites, info.get());
+    }
+
+    /// Runs the code there is at `pc` for the frame `base..top`, and moves both to the frame it
+    /// left in. `None`: there is none, or not for this.
+    #[inline]
+    pub(crate) fn run_native(&mut self, program: &Program, limits: &Limits, pc: usize, base: &mut usize, top: &mut usize, steps: &mut u64) -> Option<Out> {
+        let functions = &program.natives.functions;
+        let way = functions.ways.get()?.as_ref()?.get(pc)?.get();
+        // Calls and returns between realms are the interpreter's.
+        if way.code == 0 || self.realms || self.current_realm != Val::UNDEFINED {
+            return None;
+        }
+        // SAFETY: the constants of code that is there start with the slots of its frame.
+        let slots = unsafe { *way.constants } as usize;
+        if *top - *base != slots {
+            return None;
+        }
+        self.reserve(*top + ABOVE);
+        let depth = self.frames.len();
+        // As many as there is memory for: more may be made on the way.
+        let (cells, cell_count) = (self.heap.cells.start_mut().cast(), self.heap.cells.room() as u64);
+        let regs: *mut u64 = self.regs.as_mut_ptr().cast();
+        // SAFETY: the frame is inside the registers.
+        let frame = unsafe { regs.add(*base) };
+        let mut context = Context {
+            frame,
+            steps: *steps,
+            cells,
+            cell_count,
+            arrays: self.heap.arrays.start_mut().cast(),
+            objects: self.heap.objects.start_mut().cast(),
+            values: self.heap.slots.data.as_mut_ptr().cast(),
+            sites: self.sites.as_mut_ptr().cast(),
+            inherited: self.heap.proto_indices.into(),
+            regs,
+            // SAFETY: there are as many above this frame.
+            last_top: unsafe { regs.add(self.regs.len() - ABOVE) },
+            frames: self.frames.as_mut_ptr().cast(),
+            depth: depth as u64,
+            deepest: self.frames.capacity().min(limits.call_depth).min(depth + NESTED) as u64,
+            this: (&raw mut self.this_arg).cast(),
+            callee: (&raw mut self.callee).cast(),
+            targets: self.heap.targets.start().cast(),
+            ways: functions.ways.get()?.as_ref()?.as_ptr().cast(),
+            captured: self.heap.captured.data.as_ptr(),
+            chains: self.heap.chain_counts().cast(),
+            constructing: self.heap.construct_call.into(),
+            stubs: functions.stubs.get(),
+            slots: slots as u64,
+            due: 0,
+            site_count: self.sites.len() as u64,
+            constructor: 0,
+            heap: (&raw mut self.heap).cast(),
+            program: (&raw const *program).cast(),
+            helpers: &HELPERS,
+            ..Context::NONE
+        };
+        // SAFETY: `Native::of_function`'s contract, as in what follows: where there is code there
+        // are stubs.
+        let shim = unsafe { std::mem::transmute::<*const u8, Shim>(*context.stubs) };
+        let (mut way, mut at) = (way, pc);
+        let gives = loop {
+            let which = (way.code >> ways::SHIFT).max(ways::START);
+            let code = (way.code & ((1 << ways::SHIFT) - 1)) as *const u8;
+            // SAFETY: the frame is one of the function's, as its size says and the interpreter being
+            // at this instruction of it; what the code calls has frames in the registers up to
+            // their end, and records in `frames` up to its capacity. The heap is borrowed for
+            // the call, and does not move in it.
+            let gave = unsafe { shim(&mut context, context.frame, at as u64, way.constants, which, 0, 0, code) };
+            // SAFETY: the code wrote those records it added, each a whole `crate::Frame`.
+            unsafe { self.frames.set_len(context.depth as usize) };
+            if gave.how != left::RETURNED {
+                break gave.how;
+            }
+            // It returned to who called it, whose code is not on the stack any more, or never was.
+            let value = Val::from_raw(gave.value);
+            let Some(caller) = self.frames.pop() else {
+                *steps = context.steps;
+                // SAFETY: the code returns with the frame it was entered with.
+                *base = unsafe { context.frame.offset_from(regs) } as usize;
+                *top = *base + context.slots as usize;
+                return Some(Out::Last(value));
+            };
+            context.depth = self.frames.len() as u64;
+            (context.frame, context.slots) = (regs.wrapping_add(caller.base as usize), u64::from(caller.top - caller.base));
+            // SAFETY: the frame of a call under way is in the registers, and has the call's slot.
+            unsafe { *context.frame.add(caller.dst as usize) = gave.value };
+            at = caller.ret_pc as usize;
+            way = functions.ways.get()?.as_ref()?.get(at).map_or(NOWHERE, Cell::get);
+            // SAFETY: as above, of the constants.
+            // An instruction that runs again, with what it called JavaScript for, is the interpreter's.
+            if way.code == 0 || self.runs_again(caller.base as usize, at) || unsafe { *way.constants } != context.slots {
+                break left::PLANNED << 32 | at as u64;
+            }
+        };
+        let stands = context.steps == *steps && context.depth == depth as u64;
+        *steps = context.steps;
+        // SAFETY: the code leaves with a frame in the registers.
+        let left_in = unsafe { context.frame.offset_from(regs) } as usize;
+        let same = left_in == *base;
+        (*base, *top) = (left_in, left_in + context.slots as usize);
+        let (to, how) = (gives as u32 as usize, gives >> 32);
+        if how >= left::NO_STEPS {
+            return Some(Out::NoSteps { from: (how - left::NO_STEPS) as usize, to });
+        }
+        let all = self.heap.steps + *steps;
+        match how {
+            left::REFUSED if functions.refused.count(to, all, REFUSED).is_some_and(|steps| steps < u64::from(REFUSED) * OFTEN) => self.decline(program, to),
+            left::PLANNED if functions.calls.count(to, all, CALLED).is_some() => self.warm_callee(program, to, *base),
+            left::DUE => return Some(Out::Due(to)),
+            left::FAILED => return Some(Out::Failed(to)),
+            _ => {}
+        }
+        Some(if to == pc && same && stands { Out::Here } else { Out::At(to) })
+    }
+}
+
+/// Asks for the code of function `info`.
+fn ask(tier: &mut Tier, program: &Program, sites: &[Site], info: FuncInfo) {
+    let functions = &program.natives.functions;
+    let declined = |pc: usize| functions.state.borrow().declined.contains_key(&(pc as u32));
+    let Some(region) = Region::of_function(program, sites, info, declined) else { return };
+    tier.compiler.ask(Asked { program: functions.id(), entry: info.entry }, region, tier.when == When::Always);
+}
+
+/// Where the fields are of what a call reads and writes (see [super::layout]).
+pub mod layout_of_calls {
+    use super::Known;
+    use crate::Frame;
+    use crate::heap::{COUNT, COUNTED};
+    use std::mem::offset_of;
+
+    /// The functions called lately: how many places there are, and what each has.
+    pub const TARGETS: usize = crate::heap::targets::SLOTS;
+    pub const TARGET: usize = size_of::<Known>();
+    pub const TARGET_CALLEE: usize = offset_of!(Known, callee);
+    pub const TARGET_IDENTITY: usize = offset_of!(Known, identity);
+    pub const TARGET_ENTRY: usize = offset_of!(Known, entry);
+    pub const TARGET_CAPTURES: usize = offset_of!(Known, caps_start);
+    pub const TARGET_FRAME: usize = offset_of!(Known, frame);
+    pub const FRAME: usize = size_of::<Frame>();
+    pub const FRAME_CLOSURE: usize = offset_of!(Frame, closure);
+    pub const FRAME_RETURN: usize = offset_of!(Frame, ret_pc);
+    pub const FRAME_BASE: usize = offset_of!(Frame, base);
+    pub const FRAME_TOP: usize = offset_of!(Frame, top);
+    pub const FRAME_DST: usize = offset_of!(Frame, dst);
+    pub const FRAME_REALM: usize = offset_of!(Frame, realm);
+    /// The count of each prototype chain's changes.
+    pub const CHAIN: usize = COUNT;
+    pub const CHAIN_COUNT: usize = COUNTED;
+    pub const ALL: [usize; 16] = [
+        TARGETS, TARGET, TARGET_CALLEE, TARGET_IDENTITY, TARGET_ENTRY, TARGET_CAPTURES, TARGET_FRAME, FRAME, FRAME_CLOSURE, FRAME_RETURN, FRAME_BASE,
+        FRAME_TOP, FRAME_DST, FRAME_REALM, CHAIN, CHAIN_COUNT,
+    ];
+}

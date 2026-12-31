@@ -15,7 +15,8 @@ use cranelift_codegen::isa::TargetIsa;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable as Var};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::mem::offset_of;
-use vela_vm::tier::orders::{EQUAL, GREATER, LESS};
+use crate::functions::Whole;
+use vela_vm::tier::orders::{EQUAL, GREATER, LESS, STRICT};
 use vela_vm::tier::{Arith, Bitwise, Context, Kind, Op, Operand, Variable, bits, layout, leaves, refuels};
 
 /// From here on ToInt32 of a number is not a conversion to `i64`, cut.
@@ -37,17 +38,18 @@ pub(crate) fn lower(webs: &Webs, kinds: &Kinds, isa: &dyn TargetIsa, func: &mut 
     let read = |b: &mut FunctionBuilder, ty, at: usize| b.ins().load(ty, MemFlagsData::trusted(), given, at as i32);
     let frame = read(&mut b, pointer, offset_of!(Context, frame));
     let left = read(&mut b, I64, offset_of!(Context, steps));
-    let cells = read(&mut b, pointer, offset_of!(Context, cells));
-    let cell_count = read(&mut b, I64, offset_of!(Context, cell_count));
     let globals_at = read(&mut b, pointer, offset_of!(Context, globals));
     let sites = read(&mut b, pointer, offset_of!(Context, sites));
     let sites_at = read(&mut b, pointer, offset_of!(Context, site_numbers));
-    let heap = Heap {
-        arrays: read(&mut b, pointer, offset_of!(Context, arrays)),
-        objects: read(&mut b, pointer, offset_of!(Context, objects)),
-        values: read(&mut b, pointer, offset_of!(Context, values)),
-        inherited: read(&mut b, I64, offset_of!(Context, inherited)),
-    };
+    let fields = [
+        offset_of!(Context, cells),
+        offset_of!(Context, cell_count),
+        offset_of!(Context, arrays),
+        offset_of!(Context, objects),
+        offset_of!(Context, values),
+        offset_of!(Context, inherited),
+    ];
+    let fields = fields.into_iter().map(|at| (at, read(&mut b, I64, at))).collect();
     let steps = b.declare_var(I64);
     b.def_var(steps, left);
 
@@ -65,12 +67,11 @@ pub(crate) fn lower(webs: &Webs, kinds: &Kinds, isa: &dyn TargetIsa, func: &mut 
         kinds,
         given,
         frame,
-        cells,
-        cell_count,
+        fields,
         slots,
         written,
         steps,
-        heap,
+        whole: None,
         globals: Vec::new(),
         sites: Vec::new(),
         blocks,
@@ -112,7 +113,7 @@ pub(crate) fn lower(webs: &Webs, kinds: &Kinds, isa: &dyn TargetIsa, func: &mut 
     lower.finish(isa);
 }
 
-fn offset(slot: u16) -> i32 {
+pub(crate) fn offset(slot: u16) -> i32 {
     i32::from(slot) * 8
 }
 
@@ -128,7 +129,7 @@ fn held(kind: Kind) -> Type {
 
 /// A value, as what it is known to be.
 #[derive(Clone, Copy)]
-enum Side {
+pub(crate) enum Side {
     Int(Value),
     Float(Value),
     /// A whole number that a float has exactly, in 64 bits (see [Kinds::is_wide]).
@@ -139,49 +140,78 @@ enum Side {
     Boxed(Value),
 }
 
-/// Where the heap's records and values are.
-#[derive(Clone, Copy)]
-struct Heap {
-    arrays: Value,
-    objects: Value,
-    values: Value,
-    inherited: Value,
+pub(crate) struct Lower<'a> {
+    pub(crate) b: FunctionBuilder<'a>,
+    pub(crate) webs: &'a Webs,
+    pub(crate) kinds: &'a Kinds,
+    /// The [Context].
+    pub(crate) given: Value,
+    pub(crate) frame: Value,
+    /// What a loop reads of the context at its start, by where it is there.
+    pub(crate) fields: BTreeMap<usize, Value>,
+    pub(crate) slots: BTreeMap<u16, Var>,
+    /// The slots to store where it leaves.
+    pub(crate) written: BTreeSet<u16>,
+    pub(crate) steps: Var,
+    /// For a function, whose values are in the frame at all times.
+    pub(crate) whole: Option<Whole<'a>>,
+    /// Where each of the region's globals and property sites is.
+    pub(crate) globals: Vec<Value>,
+    pub(crate) sites: Vec<Value>,
+    pub(crate) blocks: HashMap<i32, Block>,
+    /// Where the function returns, by what it returns.
+    pub(crate) exits: BTreeMap<u64, Block>,
+    /// The jumps, by where they are and go to, that spend a step.
+    pub(crate) backward: BTreeMap<(i32, i32), Block>,
 }
 
-struct Lower<'a> {
-    b: FunctionBuilder<'a>,
-    webs: &'a Webs,
-    kinds: &'a Kinds,
-    /// The [Context].
-    given: Value,
-    frame: Value,
-    cells: Value,
-    cell_count: Value,
-    slots: BTreeMap<u16, Var>,
-    /// The slots to store where it leaves.
-    written: BTreeSet<u16>,
-    steps: Var,
-    heap: Heap,
-    /// Where each of the region's globals and property sites is.
-    globals: Vec<Value>,
-    sites: Vec<Value>,
-    blocks: HashMap<i32, Block>,
-    /// Where the function returns, by what it returns.
-    exits: BTreeMap<u64, Block>,
-    /// The jumps, by where they are and go to, that spend a step.
-    backward: BTreeMap<(i32, i32), Block>,
+impl<'a> Lower<'a> {
+    /// For code that keeps its values in the frame.
+    pub(crate) fn whole_function(mut b: FunctionBuilder<'a>, webs: &'a Webs, kinds: &'a Kinds, given: Value, frame: Value, whole: Whole<'a>, blocks: HashMap<i32, Block>) -> Self {
+        let steps = b.declare_var(I64);
+        Self {
+            b,
+            webs,
+            kinds,
+            given,
+            frame,
+            fields: BTreeMap::new(),
+            slots: BTreeMap::new(),
+            written: BTreeSet::new(),
+            steps,
+            whole: Some(whole),
+            globals: Vec::new(),
+            sites: Vec::new(),
+            blocks,
+            exits: BTreeMap::new(),
+            backward: BTreeMap::new(),
+        }
+    }
 }
 
 impl Lower<'_> {
+    /// A field of the context that does not change while the code runs.
+    pub(crate) fn field_of_context(&mut self, at: usize) -> Value {
+        let Some(&value) = self.fields.get(&at) else {
+            // The values may move, in what the code calls.
+            let flags = match at == offset_of!(Context, values) || at == offset_of!(Context, chains) {
+                true => MemFlagsData::trusted(),
+                false => MemFlagsData::trusted().with_readonly(true).with_can_move(true),
+            };
+            return self.b.ins().load(I64, flags, self.given, at as i32);
+        };
+        value
+    }
+
     /// Reads slot `slot` from the frame; goes on elsewhere when it is not what it is held as.
-    fn take(&mut self, slot: u16, refused: Block) {
+    pub(crate) fn take(&mut self, slot: u16, refused: Block) {
         let value = self.b.ins().load(I64, MemFlagsData::trusted(), self.frame, offset(slot));
         let (Side::Int(value) | Side::Float(value) | Side::Wide(value) | Side::Bool(value) | Side::Boxed(value)) = self.open(value, self.kinds.get(slot), refused);
         self.b.def_var(self.slots[&slot], value);
     }
 
     /// The value with these bits as one of kind `kind`; goes on elsewhere when it is not.
-    fn open(&mut self, value: Value, kind: Kind, other: Block) -> Side {
+    pub(crate) fn open(&mut self, value: Value, kind: Kind, other: Block) -> Side {
         match kind {
             Kind::Int => Side::Int(self.int(Side::Boxed(value), other)),
             Kind::Float => Side::Float(self.float(Side::Boxed(value), other)),
@@ -197,19 +227,24 @@ impl Lower<'_> {
     }
 
     /// A `u32` of a record or a site.
-    fn field(&mut self, record: Value, at: usize) -> Value {
+    pub(crate) fn field(&mut self, record: Value, at: usize) -> Value {
         self.b.ins().uload32(MemFlagsData::trusted(), record, at as i32)
     }
 
     /// The record of what `slot` holds: an array's, or with `object` an object's. Leaves when it
     /// is something else.
-    fn record(&mut self, slot: u16, object: bool, leave: Block) -> Value {
-        let (top, records, size) = match object {
-            false => (bits::ARRAY_TOP, self.heap.arrays, layout::ARRAY),
-            true => (bits::OBJECT_TOP, self.heap.objects, layout::OBJECT),
-        };
+    pub(crate) fn record(&mut self, slot: u16, object: bool, leave: Block) -> Value {
         let value = self.get(slot);
         let value = self.boxed(value);
+        self.record_of(value, object, leave)
+    }
+
+    pub(crate) fn record_of(&mut self, value: Value, object: bool, leave: Block) -> Value {
+        let (top, records, size) = match object {
+            false => (bits::ARRAY_TOP, offset_of!(Context, arrays), layout::ARRAY),
+            true => (bits::OBJECT_TOP, offset_of!(Context, objects), layout::OBJECT),
+        };
+        let records = self.field_of_context(records);
         let has = self.b.ins().ushr_imm_u(value, bits::OBJECT_SHIFT);
         let is_one = self.b.ins().icmp_imm_u(IntCC::Equal, has, top as i64);
         self.go_on_if(is_one, leave);
@@ -220,21 +255,22 @@ impl Lower<'_> {
     }
 
     /// Where value `at` of a record that starts at `start` is.
-    fn value_at(&mut self, start: Value, at: Value) -> Value {
+    pub(crate) fn value_at(&mut self, start: Value, at: Value) -> Value {
         let place = self.b.ins().iadd(start, at);
         let offset = self.b.ins().ishl_imm_u(place, 3);
-        self.b.ins().iadd(self.heap.values, offset)
+        let values = self.field_of_context(offset_of!(Context, values));
+        self.b.ins().iadd(values, offset)
     }
 
     /// An array index, in 64 bits: a negative number is one no array has.
-    fn index(&mut self, key: u16, leave: Block) -> Value {
+    pub(crate) fn index(&mut self, key: u16, leave: Block) -> Value {
         let key = self.numeric(Operand::Slot(key));
         let index = self.whole(key, leave);
         self.b.ins().uextend(I64, index)
     }
 
     /// Writes to `dst` what is at `place`; leaves when it is not of the slot's kind, or `never`.
-    fn read(&mut self, dst: u16, place: Value, never: u64, leave: Block) {
+    pub(crate) fn read(&mut self, dst: u16, place: Value, never: u64, leave: Block) {
         let value = self.b.ins().load(I64, MemFlagsData::trusted(), place, 0);
         let kind = self.kinds.get(dst);
         // No other kind has it.
@@ -248,7 +284,7 @@ impl Lower<'_> {
         self.set(dst, value);
     }
 
-    fn set_element(&mut self, array: u16, key: u16, src: u16, leave: Block) {
+    pub(crate) fn set_element(&mut self, array: u16, key: u16, src: u16, leave: Block) {
         let record = self.record(array, false, leave);
         let index = self.index(key, leave);
         let flags = self.b.ins().uload16(I64, MemFlagsData::trusted(), record, layout::ARRAY_FLAGS as i32);
@@ -264,7 +300,8 @@ impl Lower<'_> {
         let capacity = self.field(record, layout::ARRAY_CAPACITY);
         let room = self.b.ins().icmp(IntCC::UnsignedLessThan, index, capacity);
         self.go_on_if(room, leave);
-        let own = self.b.ins().icmp_imm_u(IntCC::Equal, self.heap.inherited, 0);
+        let inherited = self.field_of_context(offset_of!(Context, inherited));
+        let own = self.b.ins().icmp_imm_u(IntCC::Equal, inherited, 0);
         self.go_on_if(own, leave);
         let len = self.b.ins().iadd_imm_s(len, 1);
         self.b.ins().istore32(MemFlagsData::trusted(), len, record, layout::ARRAY_LEN as i32);
@@ -276,7 +313,7 @@ impl Lower<'_> {
     }
 
     /// What to store for `side`: a number as it is, not by way of another register.
-    fn stored(&mut self, side: Side) -> Value {
+    pub(crate) fn stored(&mut self, side: Side) -> Value {
         match side {
             Side::Float(number) => number,
             Side::Wide(whole) => self.b.ins().fcvt_from_sint(F64, whole),
@@ -284,7 +321,7 @@ impl Lower<'_> {
         }
     }
 
-    fn write(&mut self, place: Value, src: u16) {
+    pub(crate) fn write(&mut self, place: Value, src: u16) {
         let value = self.get(src);
         let value = self.stored(value);
         self.b.ins().store(MemFlagsData::trusted(), value, place, 0);
@@ -292,8 +329,8 @@ impl Lower<'_> {
 
     /// Where the object in `slot` has the property that `site` found last, when it has the same
     /// structure as that one; leaves otherwise. To write it, when it stays with that.
-    fn property(&mut self, slot: u16, site: u32, write: bool, leave: Block) -> Value {
-        let site = self.sites[site as usize];
+    pub(crate) fn property(&mut self, slot: u16, site: u32, write: bool, leave: Block) -> Value {
+        let site = self.site(site);
         let record = self.record(slot, true, leave);
         let shape = self.field(record, layout::OBJECT_SHAPE);
         let known = self.field(site, layout::SITE_SHAPE);
@@ -316,7 +353,10 @@ impl Lower<'_> {
         self.value_at(start, at)
     }
 
-    fn get(&mut self, slot: u16) -> Side {
+    pub(crate) fn get(&mut self, slot: u16) -> Side {
+        if self.whole.is_some() {
+            return self.known(slot);
+        }
         let value = self.b.use_var(self.slots[&slot]);
         match self.kinds.get(slot) {
             _ if self.kinds.is_wide(slot) => Side::Wide(value),
@@ -328,7 +368,10 @@ impl Lower<'_> {
     }
 
     /// Writes `side`, of a kind that the slot's covers.
-    fn set(&mut self, slot: u16, side: Side) {
+    pub(crate) fn set(&mut self, slot: u16, side: Side) {
+        if self.whole.is_some() {
+            return self.keep(slot, side);
+        }
         let value = match (self.kinds.get(slot), side) {
             (_, Side::Wide(value)) => value,
             (Kind::Int, Side::Int(value)) | (Kind::Float, Side::Float(value)) | (Kind::Bool, Side::Bool(value)) => value,
@@ -343,7 +386,7 @@ impl Lower<'_> {
         }
     }
 
-    fn side(&mut self, operand: Operand) -> Side {
+    pub(crate) fn side(&mut self, operand: Operand) -> Side {
         match operand {
             Operand::Slot(slot) => self.get(slot),
             Operand::Int(int) => Side::Int(self.b.ins().iconst(I32, i64::from(int))),
@@ -351,14 +394,14 @@ impl Lower<'_> {
     }
 
     /// An operand of arithmetic, where a boolean is as good as any other value.
-    fn numeric(&mut self, operand: Operand) -> Side {
+    pub(crate) fn numeric(&mut self, operand: Operand) -> Side {
         match self.side(operand) {
             side @ Side::Bool(_) => Side::Boxed(self.boxed(side)),
             side => side,
         }
     }
 
-    fn boxed(&mut self, side: Side) -> Value {
+    pub(crate) fn boxed(&mut self, side: Side) -> Value {
         match side {
             Side::Int(int) => {
                 let low = self.b.ins().uextend(I64, int);
@@ -380,7 +423,7 @@ impl Lower<'_> {
     }
 
     /// A number for the interpreter, which is faster with the integer form.
-    fn compact(&mut self, number: Value) -> Value {
+    pub(crate) fn compact(&mut self, number: Value) -> Value {
         let float = self.boxed(Side::Float(number));
         let whole = self.b.ins().fcvt_to_sint_sat(I32, number);
         let back = self.b.ins().fcvt_from_sint(F64, whole);
@@ -391,36 +434,50 @@ impl Lower<'_> {
         self.b.ins().select(same, int, float)
     }
 
-    fn bits(&mut self, bits: u64) -> Value {
+    pub(crate) fn bits(&mut self, bits: u64) -> Value {
         self.b.ins().iconst(I64, bits as i64)
     }
 
-    fn is(&mut self, value: Value, bits: u64) -> Value {
+    pub(crate) fn is(&mut self, value: Value, bits: u64) -> Value {
         let bits = self.bits(bits);
         self.b.ins().icmp(IntCC::Equal, value, bits)
     }
 
     /// A new block, which code goes on in when `condition` holds; else at `other`.
-    fn go_on_if(&mut self, condition: Value, other: Block) {
+    pub(crate) fn go_on_if(&mut self, condition: Value, other: Block) {
         let next = self.b.create_block();
         self.b.ins().brif(condition, next, &[], other, &[]);
         self.b.switch_to_block(next);
     }
 
     /// Where cell number `cell` is; goes on elsewhere when there is none.
-    fn cell(&mut self, cell: Value, other: Block) -> Value {
-        let is_one = self.b.ins().icmp(IntCC::UnsignedLessThan, cell, self.cell_count);
+    pub(crate) fn cell(&mut self, cell: Value, other: Block) -> Value {
+        let count = self.field_of_context(offset_of!(Context, cell_count));
+        let is_one = self.b.ins().icmp(IntCC::UnsignedLessThan, cell, count);
         self.go_on_if(is_one, other);
         let offset = self.b.ins().ishl_imm_u(cell, 3);
-        self.b.ins().iadd(self.cells, offset)
+        let cells = self.field_of_context(offset_of!(Context, cells));
+        self.b.ins().iadd(cells, offset)
     }
 
-    fn variable(&mut self, variable: Variable, leave: Block) -> Value {
+    pub(crate) fn variable(&mut self, variable: Variable, leave: Block) -> Value {
         match variable {
-            Variable::Global(at) => self.globals[at as usize],
+            Variable::Global(at) => match self.whole {
+                None => self.globals[at as usize],
+                Some(_) => {
+                    let cell = self.constant(1 + self.webs.region.sites.len() + at as usize);
+                    self.cell(cell, leave)
+                }
+            },
             Variable::Captured(slot) => {
                 let value = self.get(slot);
                 let value = self.boxed(value);
+                if self.is_capture(slot) {
+                    let low = self.b.ins().ireduce(I32, value);
+                    let cell = self.b.ins().uextend(I64, low);
+                    let cells = self.field_of_context(offset_of!(Context, cells));
+                    return self.item(cells, cell, 8);
+                }
                 let top = self.b.ins().ushr_imm_u(value, bits::CELL_SHIFT);
                 let is_cell = self.b.ins().icmp_imm_u(IntCC::Equal, top, bits::CELL_TOP as i64);
                 self.go_on_if(is_cell, leave);
@@ -432,7 +489,7 @@ impl Lower<'_> {
     }
 
     /// Goes on when a variable whose value is `side` has one, or with `not` when it has none yet.
-    fn initialized(&mut self, side: Side, not: bool, leave: Block) {
+    pub(crate) fn initialized(&mut self, side: Side, not: bool, leave: Block) {
         // All others are values.
         if let (Side::Boxed(_), _) | (_, true) = (side, not) {
             let value = self.boxed(side);
@@ -444,7 +501,7 @@ impl Lower<'_> {
         }
     }
 
-    fn exit(&mut self, gives: u64) -> Block {
+    pub(crate) fn exit(&mut self, gives: u64) -> Block {
         let b = &mut self.b;
         *self.exits.entry(gives).or_insert_with(|| {
             let block = b.create_block();
@@ -454,7 +511,7 @@ impl Lower<'_> {
     }
 
     /// Where a jump at `from` to `to` goes.
-    fn target(&mut self, from: i32, to: i32) -> Block {
+    pub(crate) fn target(&mut self, from: i32, to: i32) -> Block {
         if to <= from {
             let b = &mut self.b;
             return *self.backward.entry((from, to)).or_insert_with(|| b.create_block());
@@ -465,18 +522,18 @@ impl Lower<'_> {
         }
     }
 
-    fn is_int(&mut self, value: Value) -> Value {
+    pub(crate) fn is_int(&mut self, value: Value) -> Value {
         let top = self.b.ins().ushr_imm_u(value, bits::INT_SHIFT);
         self.b.ins().icmp_imm_u(IntCC::Equal, top, bits::INT_TOP as i64)
     }
 
-    fn is_float(&mut self, value: Value) -> Value {
+    pub(crate) fn is_float(&mut self, value: Value) -> Value {
         let most = self.bits(bits::NUM_MAX);
         self.b.ins().icmp(IntCC::UnsignedLessThanOrEqual, value, most)
     }
 
     /// The `i32` of an operand; goes on elsewhere when it is not in that form.
-    fn int(&mut self, side: Side, other: Block) -> Value {
+    pub(crate) fn int(&mut self, side: Side, other: Block) -> Value {
         match side {
             Side::Int(int) => int,
             side => {
@@ -490,7 +547,7 @@ impl Lower<'_> {
 
     /// What `int` gives of the `i32` that `side` is, or `float` of any other number; leaves when
     /// it is none.
-    fn number(&mut self, side: Side, gives: Type, leave: Block, int: impl FnOnce(&mut Self, Value) -> Value, float: impl FnOnce(&mut Self, Value) -> Value) -> Value {
+    pub(crate) fn number(&mut self, side: Side, gives: Type, leave: Block, int: impl FnOnce(&mut Self, Value) -> Value, float: impl FnOnce(&mut Self, Value) -> Value) -> Value {
         let value = match side {
             Side::Int(low) => return int(self, low),
             Side::Float(number) => return float(self, number),
@@ -515,12 +572,12 @@ impl Lower<'_> {
     }
 
     /// The operand as an `f64`; leaves when it is no number.
-    fn float(&mut self, side: Side, leave: Block) -> Value {
+    pub(crate) fn float(&mut self, side: Side, leave: Block) -> Value {
         self.number(side, F64, leave, |this, low| this.b.ins().fcvt_from_sint(F64, low), |_, number| number)
     }
 
     /// ToInt32 of the operand; leaves when it is no number, or one too large to be just cut.
-    fn to_int32(&mut self, side: Side, leave: Block) -> Value {
+    pub(crate) fn to_int32(&mut self, side: Side, leave: Block) -> Value {
         if let Side::Wide(whole) = side {
             return self.b.ins().ireduce(I32, whole);
         }
@@ -536,7 +593,7 @@ impl Lower<'_> {
     }
 
     /// The `i32` that an operand is, in whichever form; leaves for all others, `-0` too.
-    fn whole(&mut self, side: Side, leave: Block) -> Value {
+    pub(crate) fn whole(&mut self, side: Side, leave: Block) -> Value {
         self.number(side, I32, leave, |_, low| low, |this, number| {
             let whole = this.b.ins().fcvt_to_sint_sat(I32, number);
             let back = this.b.ins().fcvt_from_sint(F64, whole);
@@ -548,7 +605,7 @@ impl Lower<'_> {
     }
 
     /// `a op c`, for a slot of kind `wanted`.
-    fn arith(&mut self, op: Arith, a: Operand, c: Operand, wanted: Kind, leave: Block) -> Side {
+    pub(crate) fn arith(&mut self, op: Arith, a: Operand, c: Operand, wanted: Kind, leave: Block) -> Side {
         let (a, c) = (self.numeric(a), self.numeric(c));
         if op == Arith::Rem {
             let (x, y) = (self.whole(a, leave), self.whole(c, leave));
@@ -578,19 +635,19 @@ impl Lower<'_> {
     }
 
     /// The sum or difference of whole numbers, exactly.
-    fn sum(&mut self, op: Arith, a: Operand, c: Operand) -> Side {
+    pub(crate) fn sum(&mut self, op: Arith, a: Operand, c: Operand) -> Side {
         let [x, y] = [a, c].map(|operand| match self.side(operand) {
             Side::Wide(whole) => whole,
             Side::Int(int) => self.b.ins().sextend(I64, int),
             _ => unreachable!("`Kinds` makes a sum wide when both sides are whole numbers"),
         });
-        Side::Wide(if op == Arith::Add { self.b.ins().iadd(x, y) } else { self.b.ins().isub(x, y) })
+        Side::Wide(if op == Arith::Sub { self.b.ins().isub(x, y) } else { self.b.ins().iadd(x, y) })
     }
 
-    fn float_arith(&mut self, op: Arith, a: Side, c: Side, leave: Block) -> Value {
+    pub(crate) fn float_arith(&mut self, op: Arith, a: Side, c: Side, leave: Block) -> Value {
         let (x, y) = (self.float(a, leave), self.float(c, leave));
         match op {
-            Arith::Add => self.b.ins().fadd(x, y),
+            Arith::Add | Arith::Step => self.b.ins().fadd(x, y),
             Arith::Sub => self.b.ins().fsub(x, y),
             Arith::Mul => self.b.ins().fmul(x, y),
             Arith::Div => self.b.ins().fdiv(x, y),
@@ -599,7 +656,7 @@ impl Lower<'_> {
     }
 
     /// `x % y` for `y` from 1 up, as most are; leaves for others, and when it is `-0`.
-    fn rest(&mut self, x: Value, y: Value, leave: Block) -> Value {
+    pub(crate) fn rest(&mut self, x: Value, y: Value, leave: Block) -> Value {
         let divides = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThan, y, 0);
         self.go_on_if(divides, leave);
         let rest = self.b.ins().srem(x, y);
@@ -611,11 +668,11 @@ impl Lower<'_> {
     }
 
     /// `x op y` when that is an `i32`: goes on at `other` on overflow and for `-0`.
-    fn int_arith(&mut self, op: Arith, x: Value, y: Value, other: Block) -> Value {
+    pub(crate) fn int_arith(&mut self, op: Arith, x: Value, y: Value, other: Block) -> Value {
         // Exact in 64 bits.
         let (wide_x, wide_y) = (self.b.ins().sextend(I64, x), self.b.ins().sextend(I64, y));
         let wide = match op {
-            Arith::Add => self.b.ins().iadd(wide_x, wide_y),
+            Arith::Add | Arith::Step => self.b.ins().iadd(wide_x, wide_y),
             Arith::Sub => self.b.ins().isub(wide_x, wide_y),
             _ => self.b.ins().imul(wide_x, wide_y),
         };
@@ -633,9 +690,13 @@ impl Lower<'_> {
         low
     }
 
-    fn bitwise(&mut self, op: Bitwise, a: Operand, c: Operand, wanted: Kind, leave: Block) -> Side {
+    pub(crate) fn bitwise(&mut self, op: Bitwise, a: Operand, c: Operand, wanted: Kind, leave: Block) -> Side {
         let (a, c) = (self.numeric(a), self.numeric(c));
         let (x, y) = (self.to_int32(a, leave), self.to_int32(c, leave));
+        self.bits_of(op, x, y, wanted, leave)
+    }
+
+    pub(crate) fn bits_of(&mut self, op: Bitwise, x: Value, y: Value, wanted: Kind, leave: Block) -> Side {
         // A shift by more than 31 is one by its low five bits, here as in JavaScript.
         let value = match op {
             Bitwise::And => self.b.ins().band(x, y),
@@ -663,8 +724,13 @@ impl Lower<'_> {
     }
 
     /// Goes to `yes` when `a` and `c` are in one of `orders`, else to `no`.
-    fn order(&mut self, orders: u8, a: Operand, c: Operand, leave: Block, yes: Block, no: Block) {
+    pub(crate) fn order(&mut self, orders: u8, a: Operand, c: Operand, leave: Block, yes: Block, no: Block) {
+        let strict = orders & STRICT != 0;
+        let orders = orders & !STRICT;
         let (a, c) = (self.numeric(a), self.numeric(c));
+        if self.whole.is_some() {
+            return self.order_of_values(orders, strict, a, c, leave, yes, no);
+        }
         let (ints, reals) = conditions(orders);
         if !matches!((a, c), (Side::Float(_), _) | (_, Side::Float(_))) {
             let others = self.b.create_block();
@@ -679,7 +745,10 @@ impl Lower<'_> {
     }
 
     /// Goes to `yes` when `side` is true, else to `no`.
-    fn truthy(&mut self, side: Side, leave: Block, yes: Block, no: Block) {
+    pub(crate) fn truthy(&mut self, side: Side, leave: Block, yes: Block, no: Block) {
+        if let (Side::Boxed(value), Some(_)) = (side, &self.whole) {
+            return self.truthy_value(value, yes, no);
+        }
         if let Side::Boxed(value) = side {
             let is_true = self.is(value, bits::TRUE);
             let next = self.b.create_block();
@@ -704,7 +773,7 @@ impl Lower<'_> {
     }
 
     /// A boolean in `dst` for a test that goes one of two ways.
-    fn decide(&mut self, dst: u16, not: bool, test: impl FnOnce(&mut Self, Block, Block)) {
+    pub(crate) fn decide(&mut self, dst: u16, not: bool, test: impl FnOnce(&mut Self, Block, Block)) {
         let (yes, no, done) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
         let result = self.b.append_block_param(done, I8);
         test(self, yes, no);
@@ -717,8 +786,8 @@ impl Lower<'_> {
         self.set(dst, Side::Bool(result));
     }
 
-    fn step(&mut self, from: i32, leave: i32, op: Op) {
-        let leave = self.exit(leaves(leave));
+    pub(crate) fn step(&mut self, from: i32, at: i32, op: Op) {
+        let leave = self.exit(leaves(at));
         match op {
             Op::Const { dst, bits } => {
                 let side = match Kind::of(bits) {
@@ -748,6 +817,7 @@ impl Lower<'_> {
                 let at = self.variable(from, leave);
                 self.read(dst, at, bits::UNINIT, leave);
             }
+            Op::Element { dst, array, key } if self.whole.is_some() => self.element(dst, array, key, leave),
             Op::Element { dst, array, key } => {
                 let record = self.record(array, false, leave);
                 let index = self.index(key, leave);
@@ -758,6 +828,7 @@ impl Lower<'_> {
                 let place = self.value_at(start, index);
                 self.read(dst, place, bits::HOLE, leave);
             }
+            Op::SetElement { array, key, src } if self.whole.is_some() => self.put_element(array, key, src, leave),
             Op::SetElement { array, key, src } => self.set_element(array, key, src, leave),
             Op::Within { array, key, end } => {
                 let end = self.target(from, end);
@@ -778,6 +849,7 @@ impl Lower<'_> {
                 self.b.ins().brif(place, end, &[], leave, &[]);
                 self.b.switch_to_block(on);
             }
+            Op::ArrayLength { dst, array } if self.whole.is_some() => self.length(dst, array, leave),
             Op::ArrayLength { dst, array } => {
                 let record = self.record(array, false, leave);
                 let len = self.field(record, layout::ARRAY_LEN);
@@ -788,6 +860,13 @@ impl Lower<'_> {
                 let len = self.b.ins().ireduce(I32, len);
                 self.set(dst, Side::Int(len));
             }
+            Op::Property { dst, object, site } if self.whole.is_some() => {
+                let object = self.get(object);
+                let object = self.boxed(object);
+                let value = self.find(object, site, crate::stubs::Stub::Property, leave);
+                self.set(dst, Side::Boxed(value));
+            }
+            Op::SetProperty { object, site, src } if self.whole.is_some() => self.put(object, site, src, leave),
             Op::Property { dst, object, site } => {
                 let place = self.property(object, site, false, leave);
                 self.read(dst, place, bits::HOLE, leave);
@@ -804,6 +883,8 @@ impl Lower<'_> {
                 let value = self.boxed(value);
                 self.b.ins().store(MemFlagsData::trusted(), value, at, 0);
             }
+            Op::Arith { op, dst, a, b } if self.whole.is_some() => self.arith_of_values(from, dst, op, a, b, leave),
+            Op::Bitwise { op, dst, a, b } if self.whole.is_some() => self.bitwise_of_values(dst, op, a, b, leave),
             Op::Arith { op, dst, a, b } => {
                 let value = match self.kinds.is_wide(dst) {
                     true => self.sum(op, a, b),
@@ -875,10 +956,24 @@ impl Lower<'_> {
                     }
                 };
             }
+            Op::JumpTest { .. }
+            | Op::Switch { .. }
+            | Op::UnitAt { .. }
+            | Op::This { .. }
+            | Op::Callee { .. }
+            | Op::Call { .. }
+            | Op::Return { .. }
+            | Op::ReturnIs { .. }
+            | Op::Make { .. }
+            | Op::New { .. }
+            | Op::Constructed { .. }
+            | Op::SuperProperty { .. }
+            | Op::PlainArray { .. }
+            | Op::Leave => self.step_of_function(from, op),
         }
     }
 
-    fn finish(mut self, isa: &dyn TargetIsa) {
+    pub(crate) fn finish(mut self, isa: &dyn TargetIsa) {
         for ((from, to), block) in std::mem::take(&mut self.backward) {
             self.b.switch_to_block(block);
             let left = self.b.use_var(self.steps);
@@ -912,7 +1007,7 @@ impl Lower<'_> {
 }
 
 /// The conditions that hold in `orders`, for integers and for floats, where none does with NaN.
-fn conditions(orders: u8) -> (IntCC, FloatCC) {
+pub(crate) fn conditions(orders: u8) -> (IntCC, FloatCC) {
     const UP_TO: u8 = LESS | EQUAL;
     const FROM: u8 = GREATER | EQUAL;
     match orders {
