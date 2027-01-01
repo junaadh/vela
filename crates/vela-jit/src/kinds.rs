@@ -150,6 +150,8 @@ impl Kinds {
             | Op::Cross { .. }
             | Op::StepInto { .. }
             | Op::Yield { .. }
+            | Op::Runtime { .. }
+            | Op::Throw
             | Op::Leave => unreachable!("only whole functions have it"),
         }
     }

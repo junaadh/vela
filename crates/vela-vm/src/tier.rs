@@ -245,6 +245,11 @@ pub enum Op {
     StepInto { iterator: u16, next: u16, value: u16, item: i32, done: i32 },
     /// `yield src`, which gives `dst` when the generator goes on.
     Yield { dst: u16, src: u16 },
+    /// What the runtime does with the `Vm` itself, by the operands at the place in the program that
+    /// [Region::values] has at `args`.
+    Runtime { what: Runtime, dst: u16, args: u32 },
+    /// Goes to who catches it, which is the runtime's to find.
+    Throw,
     /// Leaves the instruction to the interpreter.
     Leave,
 }
@@ -277,6 +282,8 @@ pub enum Ask {
     /// The object of generator function `a`.
     NewGenerator,
     /// Nothing, when `a` is an object: what `next()` gives has to be one.
+    /// `a + b`, which is a string.
+    Join,
     StepResult,
     PrivateSet,
     PrivateAdd,
@@ -288,6 +295,18 @@ impl Ask {
     pub fn writes(self) -> bool {
         matches!(self, Self::StepResult | Self::PrivateSet | Self::PrivateAdd)
     }
+}
+
+/// What [Op::Runtime] does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum Runtime {
+    /// Something of the prelude's that is in Rust. It runs no JavaScript.
+    Native,
+    /// A function of the host's, which may run anything.
+    Host,
+    /// Object spread, and the rest of a pattern.
+    CopyProperties,
 }
 
 /// What [Op::Make] makes.
@@ -358,6 +377,7 @@ impl Op {
                 | Op::Cross { .. }
                 | Op::StepInto { .. }
                 | Op::Yield { .. }
+                | Op::Throw
                 | Op::Leave
         )
     }
@@ -404,6 +424,7 @@ impl Op {
             | Op::Constructed { dst, .. }
             | Op::SuperProperty { dst, .. }
             | Op::Mode { dst }
+            | Op::Runtime { dst, .. }
             | Op::PlainArray { dst, .. } => Some(dst),
             Op::Ask { what, dst, .. } => (!what.writes()).then_some(dst),
             Op::DefineProperty { .. } | Op::SwitchText { .. } | Op::TryEnter { .. } | Op::TryExit { .. } => None,
@@ -417,6 +438,7 @@ impl Op {
             | Op::Return { .. }
             | Op::ReturnIs { .. }
             | Op::Cross { .. }
+            | Op::Throw
             | Op::Leave
             | Op::Store { .. }
             | Op::SetElement { .. }
@@ -453,6 +475,8 @@ impl Op {
             | Op::Free { .. }
             | Op::Mode { .. }
             | Op::Cross { .. }
+            | Op::Runtime { .. }
+            | Op::Throw
             | Op::Leave => (None, None),
             Op::Length { object, .. } => (Some(object), None),
             Op::Yield { dst, src } => (Some(src), Some(dst)),
@@ -536,6 +560,8 @@ impl Op {
             | Op::Cross { .. }
             | Op::StepInto { .. }
             | Op::Yield { .. }
+            | Op::Runtime { .. }
+            | Op::Throw
             | Op::Leave => unreachable!("only whole functions have it"),
             Op::Move { src, .. }
             | Op::Read { src, .. }
@@ -639,6 +665,8 @@ impl Op {
             Op::Cross { enters } => [51, enters.into(), 0, 0, 0, 0],
             Op::StepInto { iterator, next, value, item, done } => [52, iterator.into(), next.into(), value.into(), place(item), place(done)],
             Op::Yield { dst, src } => [53, dst.into(), src.into(), 0, 0, 0],
+            Op::Runtime { what, dst, args } => [54, what as u64, dst.into(), args.into(), 0, 0],
+            Op::Throw => [55, 0, 0, 0, 0, 0],
             Op::Length { dst, object, site } => [48, dst.into(), object.into(), site.into(), 0, 0],
             Op::Free { dst, site } => [49, dst.into(), site.into(), 0, 0, 0],
             Op::Given { dst, at } => [47, dst.into(), at.into(), 0, 0, 0],
@@ -1099,6 +1127,11 @@ pub struct Context {
     /// [bits::UNDEFINED].
     pub constructor: u64,
     pub heap: *mut u8,
+    pub vm: *mut u8,
+    pub limits: *const u8,
+    /// Where the registers were, when they moved while the code ran: [Context::frame] is among
+    /// those.
+    pub moved: *mut u64,
     pub program: *const u8,
     pub helpers: *const Helpers,
 }

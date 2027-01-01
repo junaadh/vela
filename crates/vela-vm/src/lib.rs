@@ -6245,6 +6245,40 @@ impl Vm {
         self.heap.async_step(vela_ir::AsyncOp::ALL[*step as usize].0, values)
     }
 
+    /// `native` with operands `[native, len, slots...]` at `args`, of the frame whose slots `slot`
+    /// reads.
+    #[inline(always)]
+    pub(crate) fn native_step(&mut self, program: &Program, args: u32, slot: impl Fn(&Self, u32) -> Val) -> Result<Val, RunError> {
+        let [which, len, slots @ ..] = &program.operands[args as usize..] else {
+            return Err(RunError::Fault(Fault::SiteRange));
+        };
+        let slots = &slots[..*len as usize];
+        match *which {
+            // The next thing `for...of` asks; a generator has none.
+            native::id::WALKED_STORE if self.heap.task_of(slot(self, slots[0])) != heap::NO_TASK => return Ok(Val::UNDEFINED),
+            native::id::SUPER_GET_NAMED => {
+                if let Some(value) = self.heap.quick_super_get(slot(self, slots[0]), slot(self, slots[1])) {
+                    return Ok(value);
+                }
+            }
+            native::id::DELETIONS => return Ok(Val::num(self.heap.deletions as f64)),
+            native::id::FOR_IN_KEYS => {
+                if let [first, ..] = slots
+                    && let Some(keys) = self.heap.for_in_keys_cached(slot(self, *first))
+                {
+                    return Ok(keys);
+                }
+            }
+            _ => {}
+        }
+        let mut values = std::mem::take(&mut self.native_args);
+        values.clear();
+        values.extend(slots.iter().map(|&at| slot(self, at)));
+        let value = native::call(self, program, *which, &values);
+        self.native_args = values;
+        value
+    }
+
     /// Enters the prelude's function for the `async.step` at `args`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn enter_async_step(

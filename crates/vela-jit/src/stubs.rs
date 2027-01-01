@@ -66,6 +66,9 @@ pub(crate) enum Stub {
     StepOver,
     StepBack,
     StepLeft,
+    Native,
+    Host,
+    CopyProperties,
 }
 
 /// Those that are written here, in order.
@@ -108,6 +111,9 @@ impl Stub {
             Self::StepOver => offset_of!(Helpers, step_over),
             Self::StepBack => offset_of!(Helpers, step_back),
             Self::StepLeft => offset_of!(Helpers, step_left),
+            Self::Native => offset_of!(Helpers, native),
+            Self::Host => offset_of!(Helpers, host),
+            Self::CopyProperties => offset_of!(Helpers, copy_properties),
         })
     }
 }

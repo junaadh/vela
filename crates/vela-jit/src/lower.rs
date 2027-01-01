@@ -981,6 +981,8 @@ impl Lower<'_> {
             | Op::Cross { .. }
             | Op::StepInto { .. }
             | Op::Yield { .. }
+            | Op::Runtime { .. }
+            | Op::Throw
             | Op::Leave => self.step_of_function(from, op),
         }
     }

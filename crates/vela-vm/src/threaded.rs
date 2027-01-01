@@ -249,17 +249,17 @@ fn enter_with(
 /// How to enter `callee`, looked up and remembered when it was not called lately. The caller
 /// has checked that the main realm runs.
 #[inline(always)]
-fn target_of(cx: &mut Cx<'_>, callee: Val) -> Option<Target> {
-    if let Some(known) = cx.vm.heap.targets.find(callee) {
+fn target_of(vm: &mut Vm, program: &Program, callee: Val) -> Option<Target> {
+    if let Some(known) = vm.heap.targets.find(callee) {
         return Some(known);
     }
-    let (func, captures) = cx.vm.function(callee)?;
-    if cx.vm.heap.direct(func).is_some() || !cx.vm.main_realm(captures) {
+    let (func, captures) = vm.function(callee)?;
+    if vm.heap.direct(func).is_some() || !vm.main_realm(captures) {
         return None;
     }
-    let local = cx.program.is_local_func(func)?;
-    let target = Target::new(callee, cx.program.funcs.get(local as usize)?.get(), captures, &cx.program.code)?;
-    cx.vm.heap.targets.remember(target);
+    let local = program.is_local_func(func)?;
+    let target = Target::new(callee, program.funcs.get(local as usize)?.get(), captures, &program.code)?;
+    vm.heap.targets.remember(target);
     Some(target)
 }
 
@@ -408,13 +408,12 @@ fn take_each_given(
 /// with nothing changed, for anything else, which [Vm::each_next] does. `BACK` is
 /// `each.backwards()`, and `KIND` fixes `each` at compile time when `< Each::ALL.len()`.
 #[inline(always)]
-fn each_fast<const BACK: bool, const KIND: usize, const TYPED: bool>(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<EachFast> {
+fn each_fast<const BACK: bool, const KIND: usize, const TYPED: bool>(vm: &mut Vm, program: &Program, limits: &Limits, frame: &mut (usize, usize), each: Each, ret_pc: usize) -> Option<EachFast> {
     use crate::each_reg::*;
     let each = if KIND < Each::ALL.len() { Each::ALL[KIND] } else { each.base() };
     let finds = if BACK { each.finds() } else { matches!(each, Each::Find | Each::FindIndex) };
     let reduces = each == if BACK { Each::ReduceRight } else { Each::Reduce };
-    let vm = &mut *cx.vm;
-    let (at, top) = (cx.base, cx.top);
+    let (at, top) = *frame;
     if top != at + FRAME {
         return None;
     }
@@ -456,8 +455,7 @@ fn each_fast<const BACK: bool, const KIND: usize, const TYPED: bool>(cx: &mut Cx
             vm.heap.unpin_store(target);
         }
         let caller = vm.frames.pop()?;
-        cx.base = caller.base as usize;
-        cx.top = caller.top as usize;
+        *frame = (caller.base as usize, caller.top as usize);
         vm.restore_realm();
         return Some(EachFast::Done {
             dst: caller.dst,
@@ -465,7 +463,7 @@ fn each_fast<const BACK: bool, const KIND: usize, const TYPED: bool>(cx: &mut Cx
             value: found.unwrap_or(if reduces { given } else { result }),
         });
     }
-    if vm.frames.len() >= cx.limits.call_depth || vm.frames.len() == vm.frames.capacity() {
+    if vm.frames.len() >= limits.call_depth || vm.frames.len() == vm.frames.capacity() {
         return None;
     }
     let (index, at_next, next) = (index as u32, Val::int(next), next as u32);
@@ -512,8 +510,7 @@ fn each_fast<const BACK: bool, const KIND: usize, const TYPED: bool>(cx: &mut Cx
     if vm.current_realm != Val::UNDEFINED {
         return None;
     }
-    let callback = target_of(cx, callee)?;
-    let vm = &mut *cx.vm;
+    let callback = target_of(vm, program, callee)?;
     let (params, locals) = (usize::from(callback.params), usize::from(callback.cleared));
     let new_top = top + usize::from(callback.frame);
     let caps = usize::from(callback.caps_len);
@@ -525,11 +522,11 @@ fn each_fast<const BACK: bool, const KIND: usize, const TYPED: bool>(cx: &mut Cx
     let acc = if reduces { given } else { result };
     let caps = vm.heap.captures_at(callback.caps_start, caps)?;
     // In range, checked above. Not `[]`: a panic is a call.
-    let (held, frame) = vm.regs.get_mut(at..new_top)?.split_first_chunk_mut::<FRAME>()?;
+    let (held, slots) = vm.regs.get_mut(at..new_top)?.split_first_chunk_mut::<FRAME>()?;
     held[RESULT] = acc;
     held[ITEM] = kept.unwrap_or(next_item);
     held[INDEX] = at_next;
-    let (callee_params, rest) = frame.split_at_mut_checked(params)?;
+    let (callee_params, rest) = slots.split_at_mut_checked(params)?;
     if replaces {
         let (matches, start, stride) = replace_slice;
         let elems = vm.heap.elements(matches).get(start..start + stride)?;
@@ -578,9 +575,41 @@ fn each_fast<const BACK: bool, const KIND: usize, const TYPED: bool>(cx: &mut Cx
         .ok()?;
     vm.callee = callee;
     vm.this_arg = this;
-    cx.base = top;
-    cx.top = new_top;
+    *frame = (top, new_top);
     Some(EachFast::Enter(callback.entry as usize))
+}
+
+/// [each_fast] for the [Insn::EachNext] `kind` at `pc`, in the loop's `frame`, for a callback whose
+/// machine code returned: where to go on, and in which frame.
+pub(crate) fn each_again(vm: &mut Vm, program: &Program, limits: &Limits, frame: &mut (usize, usize), kind: u16, pc: usize) -> Option<usize> {
+    const ANY: usize = usize::MAX;
+    if kind >= u16::MAX - 1 || vm.heap.due() {
+        return None;
+    }
+    let each = Each::ALL[kind as usize % Each::ALL.len()];
+    // With its own copy for the usual ones, as `each_handlers!` has.
+    macro_rules! step {
+        ($($kind:ident)*) => {
+            match each {
+                $(Each::$kind => each_fast::<false, { Each::$kind as usize }, false>(vm, program, limits, frame, each, pc),)*
+                _ if each.is_iter() => None,
+                _ => match (each.is_typed(), each.backwards()) {
+                    (false, false) => each_fast::<false, ANY, false>(vm, program, limits, frame, each, pc),
+                    (false, true) => each_fast::<true, ANY, false>(vm, program, limits, frame, each, pc),
+                    (true, false) => each_fast::<false, ANY, true>(vm, program, limits, frame, each, pc),
+                    (true, true) => each_fast::<true, ANY, true>(vm, program, limits, frame, each, pc),
+                },
+            }
+        };
+    }
+    let step = step!(Map Visit Filter Some Every Find FindIndex Reduce);
+    Some(match step? {
+        EachFast::Enter(entry) => entry,
+        EachFast::Done { dst, ret_pc, value } => {
+            vm.regs[frame.0 + dst as usize] = value;
+            ret_pc
+        }
+    })
 }
 
 /// Defines a handler. The body names the code, the pc and the context
@@ -1266,7 +1295,7 @@ handler! {
                 refresh!();
                 // It took new ones, as `op_refuel` does.
                 if cx.steps > steps {
-                    cx.vm.warm_functions(cx.program, pc, cx.steps);
+                    cx.vm.warm_functions(cx.program, pc, cx.base, cx.steps);
                 }
                 next!(pc)
             }
@@ -1791,7 +1820,7 @@ handler! {
             && let Some(lead) = lead.get(..count as usize)
             && let Some((array, false)) = cx.vm.heap.apply_array(r!(array))
             && let callee = r!(callee)
-            && let Some(target) = target_of(cx, callee)
+            && let Some(target) = target_of(cx.vm, cx.program, callee)
         {
             let this = r!(this);
             spend_here!();
@@ -1941,7 +1970,7 @@ handler! {
             && let &[target, receiver, _, _, ref first @ ..] = cx.vm.heap.elements(parts)
         {
             let count = first.len();
-            if let Some(target) = target_of(cx, target)
+            if let Some(target) = target_of(cx.vm, cx.program, target)
                 && let Some(argv) = arguments(cx.program, call.args)
                 && let Some(entry) = enter_target(cx, target, argv, pc + 1, call.dst.into())
             {
@@ -1972,7 +2001,7 @@ handler! {
     fn op_call_call(code, pc, cx) {
         let call = cx.call;
         if cx.vm.current_realm == Val::UNDEFINED
-            && let Some(target) = target_of(cx, call.this)
+            && let Some(target) = target_of(cx.vm, cx.program, call.this)
             && let Some(argv) = arguments(cx.program, call.args)
         {
             let (receiver, argv) = match argv {
@@ -1996,7 +2025,7 @@ handler! {
     fn op_call_apply(code, pc, cx) {
         let call = cx.call;
         if cx.vm.current_realm == Val::UNDEFINED
-            && let Some(target) = target_of(cx, call.this)
+            && let Some(target) = target_of(cx.vm, cx.program, call.this)
             && let Some(&[receiver, list, ..]) = arguments(cx.program, call.args)
         {
             let (receiver, list) = (r!(receiver), r!(list));
@@ -2143,7 +2172,7 @@ handler! {
             }
             refresh!();
         }
-        cx.vm.warm_functions(cx.program, pc, cx.steps);
+        cx.vm.warm_functions(cx.program, pc, cx.base, cx.steps);
         next!(pc)
     }
 }
@@ -2247,7 +2276,7 @@ handler! {
             refresh!();
         }
         cx.vm.warm(cx.program, pc, cx.base..cx.top, cx.steps);
-        cx.vm.warm_functions(cx.program, pc, cx.steps);
+        cx.vm.warm_functions(cx.program, pc, cx.base, cx.steps);
         next!(pc)
     }
 }
@@ -2305,9 +2334,11 @@ macro_rules! each_handlers {
             fn $name(code, pc, cx) {
                 decode!(Insn::EachNext { kind });
                 let each = Each::ALL[kind as usize % Each::ALL.len()];
+                let mut frame = (cx.base, cx.top);
                 if !cx.vm.heap.due()
-                    && let Some(step) = each_fast::<$back, { $kind }, $typed>(cx, each, pc)
+                    && let Some(step) = each_fast::<$back, { $kind }, $typed>(cx.vm, cx.program, &cx.limits, &mut frame, each, pc)
                 {
+                    (cx.base, cx.top) = frame;
                     match step {
                         EachFast::Enter(entry) => {
                             refresh!();
@@ -2499,7 +2530,7 @@ handler! {
         // needs no frame.
         if let Some(ctor) = class
             && cx.vm.current_realm == Val::UNDEFINED
-            && let Some(known) = target_of(cx, ctor)
+            && let Some(known) = target_of(cx.vm, cx.program, ctor)
             && let Some(argv) = arguments(cx.program, args + 2)
         {
             spend!();
@@ -3375,7 +3406,7 @@ handler! {
         // often one called lately: entered without the long way.
         // `target_of` remembers one not yet called, which a site like this may never
         // reach otherwise.
-        if !is_class_call && cx.vm.current_realm == Val::UNDEFINED && target_of(cx, callee).is_some() {
+        if !is_class_call && cx.vm.current_realm == Val::UNDEFINED && target_of(cx.vm, cx.program, callee).is_some() {
             // A getter that gave the method has run: starting over would run it again.
             call_known!(callee, target, args, dst, spend_here);
         }
@@ -4932,37 +4963,8 @@ handlers! {
 
     Native { dst, args } => fn op_native(code, pc, cx) {
         check!(dst);
-        let ops = &cx.program.operands[..];
-        let at = args as usize;
-        let len = ops[at + 1] as usize;
-        // The next thing `for...of` asks; a generator has none.
-        if ops[at] == crate::native::id::WALKED_STORE && cx.vm.heap.task_of(r!(ops[at + 2])) != crate::heap::NO_TASK {
-            w!(dst, Val::UNDEFINED);
-            next!(pc + 1)
-        }
-        if ops[at] == crate::native::id::SUPER_GET_NAMED
-            && let Some(value) = cx.vm.heap.quick_super_get(r!(ops[at + 2]), r!(ops[at + 3]))
-        {
-            w!(dst, value);
-            next!(pc + 1)
-        }
-        if ops[at] == crate::native::id::DELETIONS {
-            w!(dst, Val::num(cx.vm.heap.deletions as f64));
-            next!(pc + 1)
-        }
-        if ops[at] == crate::native::id::FOR_IN_KEYS && len >= 1
-            && let Some(keys) = cx.vm.heap.for_in_keys_cached(r!(ops[at + 2]))
-        {
-            w!(dst, keys);
-            next!(pc + 1)
-        }
-        let mut values = core::mem::take(&mut cx.vm.native_args);
-        values.clear();
-        for &slot in &ops[at + 2..at + 2 + len] {
-            values.push(r!(slot));
-        }
-        let value = crate::native::call(cx.vm, cx.program, ops[at], &values);
-        cx.vm.native_args = values;
+        let base = cx.base;
+        let value = cx.vm.native_step(cx.program, args, |vm, slot| vm.regs[base + slot as usize]);
         let value = match value {
             Ok(value) => value,
             Err(RunError::Fault(crate::Fault::StillWaits)) => slow!(op_still_waits),

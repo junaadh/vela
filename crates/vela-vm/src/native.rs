@@ -455,6 +455,14 @@ pub(crate) fn change_case(heap: &mut Heap, pool: Pool<'_>, text: Val, upper: boo
 }
 
 /// Calls native `id` with `args`.
+/// Whether native `id` asks for more of the `Vm` than its heap: the calls under way, or the realm.
+pub(crate) fn of_stack(id: u32) -> bool {
+    matches!(
+        id,
+        id::CAPTURE_FRAMES | id::ERROR_INIT | id::ITERATED | id::OBJECT_TEXT | id::DEBUG_PRINT | id::CURRENT_REALM | id::SET_REALM | id::UNCAUGHT_REPORT | id::SET_PROTOTYPE
+    )
+}
+
 pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: &[Val]) -> Result<Val, RunError> {
     let pool = program.pool();
     let heap = &mut vm.heap;

@@ -19,7 +19,7 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch, Variab
 use std::collections::{BTreeMap, HashMap};
 use std::mem::offset_of;
 use vela_vm::tier::orders::{EQUAL, LOOSE, STRICT};
-use vela_vm::tier::{Arith, Ask, Bitwise, Callee, Cases, Context, Frame, Helpers, Kind, Make, Op, Operand, Region, bits, helpers, layout, leaves, left, ways};
+use vela_vm::tier::{Arith, Ask, Bitwise, Callee, Cases, Context, Frame, Helpers, Kind, Make, Op, Operand, Region, Runtime, bits, helpers, layout, leaves, left, ways};
 
 /// How many arguments a call has: known, or found when it runs, as with a spread.
 #[derive(Clone, Copy)]
@@ -811,7 +811,31 @@ impl<'a> Lower<'a> {
                 let leave = self.planned(from);
                 self.b.ins().jump(leave, &[]);
             }
-            Op::Cross { .. } => {
+            Op::Runtime { what, dst, args } => {
+                let args = self.given_value(args);
+                let at = self.instruction(from);
+                let at = self.b.ins().bor_imm_u(at, i64::from(dst) << 32);
+                let stub = match what {
+                    Runtime::Native => Stub::Native,
+                    Runtime::Host => Stub::Host,
+                    Runtime::CopyProperties => Stub::CopyProperties,
+                };
+                let odd = self.ask(stub, args, at, self.frame);
+                let (next, other, rest) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+                self.b.set_cold_block(other);
+                self.b.set_cold_block(rest);
+                self.b.ins().brif(odd, other, &[], next, &[]);
+                self.b.switch_to_block(other);
+                let (due, failed, leave) = (self.leaves_as(from + 1, left::DUE), self.leaves_as(from, left::FAILED), self.planned(from));
+                let is_it = self.b.ins().icmp_imm_u(IntCC::Equal, odd, helpers::DUE as i64);
+                self.b.ins().brif(is_it, due, &[], rest, &[]);
+                self.b.switch_to_block(rest);
+                let is_it = self.b.ins().icmp_imm_u(IntCC::Equal, odd, helpers::FAILED as i64);
+                self.b.ins().brif(is_it, failed, &[], leave, &[]);
+                self.b.switch_to_block(next);
+                self.own().known.remove(&dst);
+            }
+            Op::Cross { .. } | Op::Throw => {
                 let leave = self.leaves_as(from, left::CROSSES);
                 self.b.ins().jump(leave, &[]);
             }
@@ -961,7 +985,7 @@ impl<'a> Lower<'a> {
                 if !what.writes() {
                     self.set(dst, Side::Boxed(answer));
                 }
-                if matches!(what, Ask::ArrayPush | Ask::ArrayExtend | Ask::PrivateAdd | Ask::AsyncStart | Ask::AsyncAwait | Ask::AsyncResolve | Ask::LastResult | Ask::NewGenerator) {
+                if matches!(what, Ask::ArrayPush | Ask::ArrayExtend | Ask::PrivateAdd | Ask::AsyncStart | Ask::AsyncAwait | Ask::AsyncResolve | Ask::LastResult | Ask::NewGenerator | Ask::Join) {
                     self.collects(from + 1);
                 }
             }

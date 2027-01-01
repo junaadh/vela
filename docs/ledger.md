@@ -438,7 +438,21 @@ React `renderToString` of 150 rows went from 2.79 to 2.75 ms. A LOS login went f
    | `await` of a number, 100,000 | 2.4 | 2.4 | 2.4 | 1.6 |
    | `await` of an `async` call, 50,000 | 2.9 | 3.9 | 2.5 | 1.0 |
 
-   - *What it does not have:* `forEach` and its kin, `call`, `apply` and bound functions. No function is put into another, which is most of what Node still has over this.
+   - *The runtime between two pieces of code:* what code has no way for goes to `Vm::cross`, and on into code from there: a call that takes more than a look, the next element of `forEach` and its kin, a `throw` that something catches. Built-ins, the prelude's natives and the host are called from code, and so are `call`, `apply`, bound functions, and functions with a rest parameter. That is for `native: 'only'` and for Node's library more than for speed: programs leave their code rarely.
+
+   ms, fastest of 20 (2027-01-01, one sitting). *Before* is the code of the step before:
+
+   | | Interpreter | Before | With code | Node |
+   |---|---|---|---|---|
+   | 60,000 calls, every third throws | 0.9 | 0.7 | 0.6 | 4.1 |
+   | 100,000 calls of a bound function | 1.9 | 9.8 | 1.8 | 0.1 |
+   | `f.call(o, k)`, 100,000 | 1.7 | 4.6 | 1.9 | 0.3 |
+   | `f.apply(null, [k, 1])`, 100,000 | 2.1 | 4.0 | 2.2 | 0.3 |
+   | `performance.now()`, 50,000 | 7.7 | 11.5 | 8.8 | 0.9 |
+   | `Buffer.from(s).toString('hex')`, 20,000 | 9.5 | 11.1 | 11.4 | 1.4 |
+   | `map` of 1,000 elements, 200 times, `x => x * 2` | 1.6 | 1.6 | 1.7 | 0.9 |
+
+   - *What it does not have:* No function is put into another, which is most of what Node still has over this. Of the time of real programs, objects made by `new` take a large part (half of the ray tracer's), and comparing strings another (a fifth of Prettier's).
 5. **All of a program ahead of time. Begun 2027-01-01:**
    - Functions of the archive are in place from the first run of each, also those of files that `require` loads. What differs each time a program is loaded (strings, numbers of functions, tables) is not in the code: it gets them when it runs.
    - An archive finds a function by 16 bytes of hash. TypeScript is 14,459 functions and loops in 72 MB, 5 KB each. It starts no sooner than one without, by more than the noise; its first parse is 6 to 28% shorter, later ones are about the same.
