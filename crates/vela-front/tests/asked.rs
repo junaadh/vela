@@ -257,3 +257,156 @@ fn preloaded_modules() {
     let asked = run_with("preload", &[("main.js", "")], &loader);
     assert_eq!(modules(&asked), ["node:dns"]);
 }
+
+/// Each of these loads `os` when it runs.
+#[test]
+fn indirect_ways_still_name_the_module_or_an_unknown() {
+    let cases = [
+        "var require; require('os')",
+        "new require('os')",
+        "let a = module; a = require; a('os')",
+        "let r = Math.random() > 2 ? module : require; r('os')",
+        "let a = module || require; a('os')",
+        "r = require; require('./other')",
+        "Object.getPrototypeOf(module).require.call(module, 'os')",
+        "module.__proto__.require.call(module, 'os')",
+        "Object.getOwnPropertyDescriptor(module.__proto__, 'require').value.call(module, 'os')",
+        "const AF = Object.getPrototypeOf(async function () {}).constructor; AF('return process.getBuiltinModule(\"os\")')()",
+        "const G = (function* () {}).constructor; G('return process.getBuiltinModule(\"os\")')().next()",
+        "(() => {})['construct' + 'or']('return process.getBuiltinModule(\"os\")')()",
+        "const { constructor: F } = function () {}; F('return process.getBuiltinModule(\"os\")')()",
+        "const f = function () {}; const F = f.constructor; F('return process.getBuiltinModule(\"os\")')()",
+        "function F() { return new.target.constructor } new F()('return process.getBuiltinModule(\"os\")')()",
+        "[].map.constructor('return process.getBuiltinModule(\"os\")')()",
+        "require.constructor('return process.getBuiltinModule(\"os\")')()",
+        "Function.prototype.constructor('return process.getBuiltinModule(\"os\")')()",
+        "const id = (x) => x; id(globalThis).eval('process.getBuiltinModule(\"os\")')",
+        "const k = ['ev', 'al'].join(''); globalThis[k]('process.getBuiltinModule(\"os\")')",
+        "const f = (q) => q.mainModule.constructor._load('os'); f(process)",
+        "with (process) { getBuiltinModule('os') }",
+        "require('child_process').execFileSync(process.execPath, ['child.js'])",
+        "require('child_process').spawnSync(process.execPath, ['-e', 'require(\"os\")'])",
+        "require('child_process').execSync(process.execPath + ' child.js')",
+        "const cmd = `\"${process.execPath}\" child.js`; require('child_process').execSync(cmd)",
+        "const run = (bin, args) => require('child_process').spawnSync(bin, args); const a = ['child.js']; run(process.execPath, a)",
+        "const cb = (m) => m.createRequire(__filename)('os'); import('module').then(cb)",
+        "const f = async (p) => (await p).createRequire(__filename)('os'); f(import('module'))",
+        "import('module')?.then((m) => m.createRequire(__filename)(process.argv[2]))",
+        "(function (a) { arguments[0]('os') })(require)",
+        "(function (f) { f = (r) => r('os'); f(require) })(() => {})",
+        "var k; k = Symbol(); k = 'pro' + 'cess'; require('os'); globalThis[k].mainModule.require(process.argv[2])",
+        "var n = 'path'; n = 'os'; require(n)",
+        "var n = 'os'; if (0) { var n = 'path' } require(n)",
+        "var n = 'path'; for (n of ['os']); require(n)",
+        "var n = 'path'; [n] = ['os']; require(n)",
+        "let n = 'path'; function set() { n = 'os' } set(); require(n)",
+    ];
+    for (at, code) in cases.into_iter().enumerate() {
+        let asked = script(&format!("indirect{at}"), code);
+        assert!(asked.modules.contains("node:os") || asked.any_module(), "{code}: {:?} {:?}", asked.modules, asked.unknown);
+    }
+}
+
+#[test]
+fn modules_that_are_still_told_exactly() {
+    let cases = [
+        "(function (factory) { factory(require) })(function (load) { load('os') })",
+        "(function (factory) { factory.call(this, require, exports) })(function (require) { require('os') })",
+        "(function (factory) { if (typeof define === 'function') define(['require'], factory); else factory(require) })(function (require) { require('os') })",
+        "import('module').then(({ createRequire }) => createRequire(__filename)('os'))",
+        "var name = 'os'; require(name)",
+        "const define = Object.defineProperty; define(globalThis, 'x', { value: 1 }); require('os')",
+        "const key = '__' + process.pid; globalThis[key] = 1; global[`app.${key}`]; require('os')",
+        "const gl = Object.assign(globalThis, {}); gl.process.version; require('os')",
+        "module.require('os'); path.join(process.execPath, x); console.log(process.execPath)",
+        "require('child_process').spawnSync('git', ['status']); require('os')",
+        "const define = Object.defineProperty.bind(Object); define(globalThis, 'x', {}); require('os')",
+        "var key; if (typeof Symbol === 'function') key = Symbol.for('q'); else key = '___a.queue'; global[key] = []; require('os')",
+        "messages.push('node at ' + process.execPath, more); require('os')",
+    ];
+    for (at, code) in cases.into_iter().enumerate() {
+        let asked = script(&format!("exact{at}"), code);
+        assert!(asked.modules.contains("node:os"), "{code}: {:?}", asked.modules);
+        assert!(!asked.any_module(), "{code}: {:?}", asked.unknown);
+    }
+}
+
+#[test]
+fn globals_reached_through_this_and_the_global_object() {
+    let cases = [
+        "(function () { return this })().structuredClone",
+        "function f() { return this.structuredClone } f()",
+        "function f() { const { structuredClone: s } = this; return s } f()",
+        "function g() { return this } g().structuredClone",
+        "Object.defineProperty(globalThis, 'x', {}).structuredClone",
+        "globalThis.valueOf().structuredClone",
+        "Object(globalThis).structuredClone",
+        "Reflect.get(globalThis, 'structuredClone')",
+        "declare const structuredClone: any; structuredClone",
+    ];
+    for (at, code) in cases.into_iter().enumerate() {
+        let name = if code.starts_with("declare") { "main.cts" } else { "main.js" };
+        let asked = run(&format!("this{at}"), &[(name, code)]);
+        assert!(asked.globals.contains("structuredClone") || asked.any_global(), "{code}: {:?}", asked.globals);
+    }
+}
+
+#[test]
+fn a_declared_require_is_the_wrappers() {
+    let asked = run("declared", &[("main.cts", "declare const require: any; require('os')")]);
+    assert!(asked.modules.contains("node:os"), "{:?}", asked.modules);
+}
+
+#[test]
+fn a_file_of_another_extension_that_require_runs() {
+    let asked = run("extension", &[("main.js", "require('./tool.txt')"), ("tool.txt", "require('os')")]);
+    assert!(asked.modules.contains("node:os"), "{:?}", asked.modules);
+}
+
+#[test]
+fn what_loader_modules_pass_on_by_name() {
+    for (at, code) in [
+        "export { getBuiltinModule } from 'node:process';",
+        "export { fork as start } from 'node:child_process';",
+        "export * from 'node:process';",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let asked = run(&format!("again{at}"), &[("main.mjs", code)]);
+        assert!(asked.any_module(), "{code}");
+    }
+}
+
+#[test]
+fn jsx_factories_and_runtimes() {
+    let config = r#"{ "compilerOptions": { "jsx": "react", "jsxFactory": "structuredClone" } }"#;
+    let asked = run("factory", &[("main.tsx", "export const view = <div />;"), ("tsconfig.json", config)]);
+    assert!(asked.globals.contains("structuredClone"), "{:?}", asked.globals);
+    let pragma = "/** @jsxRuntime classic */\n/** @jsx structuredClone */\nexport const view = <div />;";
+    let asked = run("pragma", &[("main.jsx", pragma)]);
+    assert!(asked.globals.contains("structuredClone"), "{:?}", asked.globals);
+    let asked = run(
+        "runtime",
+        &[
+            ("main.cjs", "require('./view.tsx')"),
+            ("view.tsx", "export const view = <div />;"),
+            ("tsconfig.json", r#"{ "compilerOptions": { "jsxImportSource": "lib" } }"#),
+            ("node_modules/lib/package.json", r#"{ "exports": { "./jsx-runtime": "./run.js" } }"#),
+            ("node_modules/lib/run.js", "require('os'); exports.jsx = () => 1;"),
+        ],
+    );
+    assert!(asked.modules.contains("node:os"), "{:?} {:?}", asked.modules, asked.unknown);
+}
+
+#[test]
+fn preloads_are_found_from_the_working_directory() {
+    let folder = std::env::current_dir().unwrap().join(format!(".asked-preload-{}", std::process::id()));
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("preload.js"), "require('dns')").unwrap();
+    let name = folder.file_name().unwrap().to_str().unwrap();
+    let loader = LoaderConfig { require: vec![format!("./{name}/preload.js")], ..Default::default() };
+    let asked = run_with("cwd", &[("main.js", "")], &loader);
+    let _ = fs::remove_dir_all(&folder);
+    assert!(asked.modules.contains("node:dns"), "{:?}", asked.modules);
+}

@@ -4,7 +4,7 @@
 
 use crate::graph::Graph;
 use crate::packages::Files;
-use crate::{LoaderConfig, files, javascript, modules, resolve_import, resolve_require, sources, typescript};
+use crate::{LoaderConfig, files, javascript, lint, modules, resolve_import, resolve_require, sources, typescript};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::collections::BTreeSet;
 use std::fmt;
@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use swc_common::{BytePos, FileName, GLOBALS, Mark, SourceMap, Span, Spanned, SyntaxContext};
 use swc_ecma_ast as ast;
 use swc_ecma_parser::Syntax;
-use swc_ecma_visit::{Visit, VisitMutWith, VisitWith};
+use swc_ecma_visit::{Visit, VisitMut, VisitMutWith, VisitWith};
 
 /// What a program asks for.
 #[derive(Debug, Default)]
@@ -128,21 +128,27 @@ pub fn asked(graph: &Graph, loader: &LoaderConfig) -> Asked {
         files: Files::of(loader),
         known: HashSet::default(),
         left: Vec::new(),
+        maybe: Vec::new(),
         asked: Asked::default(),
     };
     for (path, _) in &graph.modules {
         walk.add(path.clone());
     }
-    if let Some((first, _)) = graph.modules.first() {
-        let from = first.clone();
-        for specifier in loader.require.iter().chain(&loader.import) {
-            if walk.specifier(&from, specifier, false) == Loaded::Addon {
-                walk.asked.unknown.push(Unknown { file: from.clone(), line: 1, column: 1, reason: Reason::Addon });
-            }
+    // Preloads are found from the working directory, as the runtime finds them.
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let preloads = loader.require.iter().map(|specifier| (specifier, false)).chain(loader.import.iter().map(|specifier| (specifier, true)));
+    for (specifier, import) in preloads {
+        let from = cwd.join(if import { "[preload].mjs" } else { "[preload].cjs" });
+        if walk.specifier(&from, specifier, import) == Loaded::Addon {
+            walk.asked.unknown.push(Unknown { file: from, line: 1, column: 1, reason: Reason::Addon });
         }
     }
     while let Some(path) = walk.left.pop() {
         walk.module(&path);
+    }
+    // A global object that is passed on can be called for its `eval` under any name.
+    if walk.asked.unknown.iter().any(|unknown| matches!(unknown.reason, Reason::GlobalValue | Reason::ComputedGlobal)) {
+        walk.asked.unknown.append(&mut walk.maybe);
     }
     walk.asked.unknown.sort_by(|a, b| (&a.file, a.line, a.column).cmp(&(&b.file, b.line, b.column)));
     walk.asked
@@ -153,6 +159,8 @@ struct Walk<'a> {
     files: Files,
     known: HashSet<PathBuf>,
     left: Vec<PathBuf>,
+    /// Places that matter only if the global object gets to them.
+    maybe: Vec<Unknown>,
     asked: Asked,
 }
 
@@ -210,15 +218,22 @@ impl Walk<'_> {
         if path.extension().is_some_and(|extension| extension == "node") {
             return Loaded::Addon;
         }
-        self.add(path);
+        // `require` runs a file of any other extension as JavaScript.
+        if !import && path.extension().is_some_and(|extension| extension != "json") && files::is_file(&path) && self.known.insert(path.clone()) {
+            self.left.push(path);
+        } else {
+            self.add(path);
+        }
         Loaded::Code
     }
 
     fn module(&mut self, path: &Path) {
         let unread = |asked: &mut Asked| asked.unknown.push(Unknown { file: path.to_owned(), line: 1, column: 1, reason: Reason::Unread });
         let Ok(text) = files::read_to_string(path) else { return unread(&mut self.asked) };
-        let map = SourceMap::default();
-        let file = map.new_source_file(FileName::Real(path.to_owned()).into(), sources::unmarked(text.into()).to_string());
+        // For the `tsconfig.json` that says how JSX compiles.
+        let mut project = sources::Sources::default();
+        let file = project.add(path, sources::unmarked(text.into()), true);
+        let map = project.map.clone();
         let extension = path.extension().and_then(|extension| extension.to_str());
         let typescript = matches!(extension, Some("ts" | "mts" | "cts" | "tsx"));
         let syntax = if typescript {
@@ -226,9 +241,13 @@ impl Walk<'_> {
         } else {
             Syntax::Es(swc_ecma_parser::EsSyntax { jsx: extension == Some("jsx"), ..javascript() })
         };
-        let as_module = || swc_ecma_parser::parse_file_as_module(&file, syntax, ast::EsVersion::latest(), None, &mut Vec::new());
+        let jsx = matches!(extension, Some("jsx" | "tsx"));
+        // A file's `@jsx` comments say what its elements call.
+        let comments = swc_common::comments::SingleThreadedComments::default();
+        let noted = jsx.then_some(&comments as &dyn swc_common::comments::Comments);
+        let as_module = || swc_ecma_parser::parse_file_as_module(&file, syntax, ast::EsVersion::latest(), noted, &mut Vec::new());
         let as_commonjs = || {
-            swc_ecma_parser::parse_file_as_commonjs(&file, syntax, ast::EsVersion::latest(), None, &mut Vec::new()).map(|script| ast::Module {
+            swc_ecma_parser::parse_file_as_commonjs(&file, syntax, ast::EsVersion::latest(), noted, &mut Vec::new()).map(|script| ast::Module {
                 span: script.span,
                 body: script.body.into_iter().map(ast::ModuleItem::Stmt).collect(),
                 shebang: script.shebang,
@@ -246,6 +265,25 @@ impl Walk<'_> {
         GLOBALS.set(&Default::default(), || {
             let (unresolved, top) = (Mark::new(), Mark::new());
             let mut module = module;
+            // The factory a classic element calls and the import of the automatic runtime
+            // are part of the program.
+            if jsx {
+                use swc_ecma_ast::Pass;
+                let config = project.config(crate::FileId { start: file.start_pos });
+                let mut program = ast::Program::Module(module);
+                // The factory is taken for a global, whether or not the file declares it.
+                swc_ecma_transforms_react::jsx(map.clone(), Some(&comments), lint::jsx_options(config), unresolved, unresolved)
+                    .process(&mut program);
+                let ast::Program::Module(lowered) = program else { unreachable!("a module stays a module") };
+                module = lowered;
+                if commonjs {
+                    modules::jsx_requires(&mut module.body);
+                }
+            }
+            // What is only declared is still the global of that name.
+            if typescript {
+                module.visit_mut_with(&mut Ambient);
+            }
             module.visit_mut_with(&mut swc_ecma_transforms_base::resolver(unresolved, top, typescript));
             if typescript {
                 module = typescript::lower(module, (unresolved, top));
@@ -258,14 +296,55 @@ impl Walk<'_> {
                 path,
                 commonjs,
                 unresolved: SyntaxContext::empty().apply_mark(unresolved),
+                top: SyntaxContext::empty().apply_mark(top),
                 values: HashMap::default(),
                 texts: HashMap::default(),
                 symbols: HashSet::default(),
+                assigned: HashSet::default(),
+                declared: HashMap::default(),
+                function_names: HashSet::default(),
+                returns_this: HashSet::default(),
+                parameters: HashMap::default(),
+                strict: !commonjs || module.body.iter().map_while(ast::ModuleItem::as_stmt).any(|statement| statement.can_precede_directive() && statement.is_use_strict()),
                 functions: 0,
                 at: None,
             };
             reader.read(&module, &map);
         });
+    }
+}
+
+/// Takes out the declarations that make no variable (`declare const require: any`).
+struct Ambient;
+
+impl Ambient {
+    fn declares(statement: &ast::Stmt) -> bool {
+        matches!(statement, ast::Stmt::Decl(decl) if ambient(decl))
+    }
+}
+
+fn ambient(decl: &ast::Decl) -> bool {
+    match decl {
+        ast::Decl::Var(declaration) => declaration.declare,
+        ast::Decl::Fn(function) => function.declare,
+        ast::Decl::Class(class) => class.declare,
+        _ => false,
+    }
+}
+
+impl VisitMut for Ambient {
+    fn visit_mut_module_items(&mut self, items: &mut Vec<ast::ModuleItem>) {
+        items.retain(|item| match item {
+            ast::ModuleItem::Stmt(statement) => !Self::declares(statement),
+            ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportDecl(export)) => !ambient(&export.decl),
+            _ => true,
+        });
+        items.visit_mut_children_with(self);
+    }
+
+    fn visit_mut_stmts(&mut self, statements: &mut Vec<ast::Stmt>) {
+        statements.retain(|statement| !Self::declares(statement));
+        statements.visit_mut_children_with(self);
     }
 }
 
@@ -292,6 +371,16 @@ enum Value {
     Extensions,
     /// `process.binding`.
     ProcessBinding,
+    /// `spawn`, `execFile` and their `Sync` forms.
+    Spawn,
+    /// `exec` and `execSync`, which take a command line.
+    Exec,
+    /// `process.execPath`, which runs the program's own executable.
+    ExecPath,
+    /// `process.argv`.
+    Argv,
+    /// The `Object` methods that put properties on their first argument and return it.
+    Puts,
 }
 
 impl Value {
@@ -308,6 +397,8 @@ impl Value {
             Value::ProcessBinding => Some(Reason::Binding),
             // What is read from them is found by its name (`x.require`, `x.binding`).
             Value::Module | Value::Process | Value::Threads | Value::Children => None,
+            // They matter where they are called.
+            Value::Spawn | Value::Exec | Value::ExecPath | Value::Argv | Value::Puts => None,
         }
     }
 
@@ -344,6 +435,11 @@ impl Value {
             (Value::Process, "default") => Some(Value::Process),
             (Value::Threads, "Worker") => Some(Value::Worker),
             (Value::Children, "fork") => Some(Value::Fork),
+            (Value::Children, "spawn" | "spawnSync" | "execFile" | "execFileSync") => Some(Value::Spawn),
+            (Value::Children, "exec" | "execSync") => Some(Value::Exec),
+            (Value::Process, "execPath") => Some(Value::ExecPath),
+            (Value::Process, "argv") => Some(Value::Argv),
+            (Value::Argv, "0") => Some(Value::ExecPath),
             (Value::Threads | Value::Children, "default") => Some(self),
             _ => None,
         }
@@ -371,12 +467,26 @@ struct Reader<'a, 'w> {
     path: &'a Path,
     commonjs: bool,
     unresolved: SyntaxContext,
+    /// The context of the file's own top-level names.
+    top: SyntaxContext,
     /// The variables that hold a [Value].
     values: HashMap<ast::Id, Value>,
     /// The `const`s that are a string.
     texts: HashMap<ast::Id, String>,
     /// The `const`s that are a symbol.
     symbols: HashSet<ast::Id>,
+    /// The variables that something writes after their declaration.
+    assigned: HashSet<ast::Id>,
+    /// How often each variable is declared.
+    declared: HashMap<ast::Id, u32>,
+    /// The variables that are a function or a class.
+    function_names: HashSet<ast::Id>,
+    /// The sloppy functions that only return `this`.
+    returns_this: HashSet<ast::Id>,
+    /// The parameters of the function a variable is, where a call gives them values.
+    parameters: HashMap<ast::Id, Vec<Option<ast::Id>>>,
+    /// Whether the code is strict.
+    strict: bool,
     /// How many functions that have their own `arguments` are around.
     functions: u32,
     /// Where all of the code is said to be: that of a string that `eval` is given.
@@ -399,6 +509,140 @@ fn unwrapped(mut expr: &ast::Expr) -> &ast::Expr {
     expr
 }
 
+/// The member expression `expr` is, optional or not.
+fn as_member(expr: &ast::Expr) -> Option<&ast::MemberExpr> {
+    match unwrapped(expr) {
+        ast::Expr::Member(member) => Some(member),
+        ast::Expr::OptChain(chain) => match &*chain.base {
+            ast::OptChainBase::Member(member) => Some(member),
+            ast::OptChainBase::Call(_) => None,
+        },
+        _ => None,
+    }
+}
+
+/// The call that a `new` of the same makes.
+fn constructed(new: &ast::NewExpr) -> ast::CallExpr {
+    ast::CallExpr {
+        span: new.span,
+        ctxt: new.ctxt,
+        callee: ast::Callee::Expr(new.callee.clone()),
+        args: new.args.clone().unwrap_or_default(),
+        type_args: None,
+    }
+}
+
+/// Whether the statements start with `"use strict"`.
+fn is_strict(statements: &[ast::Stmt]) -> bool {
+    statements.iter().take_while(|statement| statement.can_precede_directive()).any(|statement| statement.is_use_strict())
+}
+
+/// Whether the function is sloppy by itself and only returns `this`.
+fn returns_this(function: &ast::Function) -> bool {
+    let Some(body) = &function.body else { return false };
+    let [ast::Stmt::Return(ast::ReturnStmt { arg: Some(result), .. })] = &body.stmts[..] else { return false };
+    matches!(unwrapped(result), ast::Expr::This(_))
+}
+
+fn mentions_arguments(function: &ast::Function) -> bool {
+    struct Find(bool);
+    impl Visit for Find {
+        fn visit_ident(&mut self, name: &ast::Ident) {
+            self.0 |= name.sym == "arguments";
+        }
+    }
+    let mut find = Find(false);
+    function.body.visit_with(&mut find);
+    find.0
+}
+
+/// Counts the declarations of each variable, and finds those written later and those that
+/// only hold keys of no built-in.
+struct Writes<'r, 'a, 'w> {
+    reader: &'r mut Reader<'a, 'w>,
+    /// Those given a symbol or a name that nothing built in has.
+    keys: HashSet<ast::Id>,
+    /// Those given anything else.
+    others: HashSet<ast::Id>,
+}
+
+impl Writes<'_, '_, '_> {
+    fn given(&mut self, name: &ast::Ident, value: &ast::Expr) {
+        let odd = |text: String| text.starts_with("__") || self.reader.is_odd(&text);
+        let key = self.reader.is_symbol(value) || self.reader.is_unnameable(value) || self.reader.text(value).is_some_and(odd);
+        if key { &mut self.keys } else { &mut self.others }.insert(name.to_id());
+    }
+
+    fn written(&mut self, name: &ast::Ident) {
+        self.reader.assigned.insert(name.to_id());
+        self.others.insert(name.to_id());
+    }
+}
+
+/// The names in a pattern that is written to.
+struct Targets<'r, 's, 'a, 'w>(&'s mut Writes<'r, 'a, 'w>);
+
+impl Visit for Targets<'_, '_, '_, '_> {
+    fn visit_binding_ident(&mut self, name: &ast::BindingIdent) {
+        self.0.written(&name.id);
+    }
+}
+
+impl Visit for Writes<'_, '_, '_> {
+    fn visit_binding_ident(&mut self, name: &ast::BindingIdent) {
+        *self.reader.declared.entry(name.to_id()).or_default() += 1;
+    }
+
+    fn visit_param(&mut self, param: &ast::Param) {
+        if let ast::Pat::Ident(name) = &param.pat {
+            self.others.insert(name.to_id());
+        }
+        param.visit_children_with(self);
+    }
+
+    fn visit_var_declarator(&mut self, declarator: &ast::VarDeclarator) {
+        if let (ast::Pat::Ident(name), Some(init)) = (&declarator.name, &declarator.init) {
+            self.given(name, init);
+        }
+        declarator.visit_children_with(self);
+    }
+
+    fn visit_assign_expr(&mut self, assign: &ast::AssignExpr) {
+        match &assign.left {
+            ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(name)) => {
+                self.reader.assigned.insert(name.to_id());
+                if assign.op == ast::AssignOp::Assign {
+                    self.given(name, &assign.right);
+                } else {
+                    self.others.insert(name.to_id());
+                }
+            }
+            ast::AssignTarget::Pat(pattern) => pattern.visit_with(&mut Targets(self)),
+            ast::AssignTarget::Simple(other) => other.visit_with(self),
+        }
+        // The target's names are no declarations.
+        assign.right.visit_with(self);
+    }
+
+    fn visit_for_head(&mut self, head: &ast::ForHead) {
+        // `for (x of list)` writes a variable that is declared elsewhere.
+        match head {
+            ast::ForHead::Pat(pattern) => match &**pattern {
+                ast::Pat::Ident(name) => self.written(name),
+                other => other.visit_with(self),
+            },
+            other => other.visit_children_with(self),
+        }
+    }
+
+    fn visit_update_expr(&mut self, update: &ast::UpdateExpr) {
+        if let ast::Expr::Ident(name) = unwrapped(&update.arg) {
+            self.written(name);
+        }
+        update.visit_children_with(self);
+    }
+}
+
 /// `import.meta.name`.
 fn is_meta(expr: &ast::Expr, name: &str) -> bool {
     let ast::Expr::Member(member) = unwrapped(expr) else { return false };
@@ -408,18 +652,26 @@ fn is_meta(expr: &ast::Expr, name: &str) -> bool {
 
 impl Reader<'_, '_> {
     fn read(&mut self, module: &ast::Module, map: &SourceMap) {
+        let mut writes = Writes { reader: self, keys: HashSet::default(), others: HashSet::default() };
+        module.visit_with(&mut writes);
+        // A variable that only ever holds symbols and names nothing built in has.
+        let Writes { keys, others, .. } = writes;
+        self.symbols.extend(keys.difference(&others).filter(|id| self.declared.get(id) == Some(&1)).cloned());
         // A variable can be given another one's value that is found after it.
         loop {
-            let before = (self.values.len(), self.texts.len(), self.symbols.len());
+            let found = |reader: &Self| {
+                (reader.values.len(), reader.texts.len(), reader.symbols.len(), reader.function_names.len(), reader.returns_this.len(), reader.parameters.len())
+            };
+            let before = found(self);
             module.visit_with(&mut Bindings(self));
-            if before == (self.values.len(), self.texts.len(), self.symbols.len()) {
+            if before == found(self) {
                 break;
             }
         }
-        let first = self.walk.asked.unknown.len();
+        let (first, maybe) = (self.walk.asked.unknown.len(), self.walk.maybe.len());
         module.visit_with(self);
         // Positions were kept as offsets until the file's lines are at hand.
-        for unknown in &mut self.walk.asked.unknown[first..] {
+        for unknown in self.walk.asked.unknown[first..].iter_mut().chain(&mut self.walk.maybe[maybe..]) {
             if unknown.line == 0 {
                 let place = map.lookup_char_pos(BytePos(unknown.column as u32));
                 unknown.line = place.line;
@@ -429,12 +681,145 @@ impl Reader<'_, '_> {
     }
 
     fn report(&mut self, span: Span, reason: Reason) {
+        let unknown = self.unknown(span, reason);
+        self.walk.asked.unknown.push(unknown);
+    }
+
+    fn unknown(&self, span: Span, reason: Reason) -> Unknown {
         let (line, column) = self.at.unwrap_or((0, span.lo.0.max(1) as usize));
-        self.walk.asked.unknown.push(Unknown { file: self.path.to_owned(), line, column, reason });
+        Unknown { file: self.path.to_owned(), line, column, reason }
     }
 
     fn is_free(&self, ident: &ast::Ident) -> bool {
-        ident.ctxt == self.unresolved
+        // What a transform adds has no context.
+        ident.ctxt == self.unresolved || ident.ctxt == SyntaxContext::empty()
+    }
+
+    /// Whether the variable `name` can be followed when it is given what `expr` is. One that
+    /// already holds something else, or that other files see, cannot.
+    fn holds(&self, name: &ast::Ident, expr: &ast::Expr) -> bool {
+        self.value(expr).is_none_or(|value| !self.is_free(name) && self.values.get(&name.to_id()) == Some(&value))
+    }
+
+    /// How an arm of `?:`, `||` or `??` is used, whose whole is taken for `whole`.
+    fn arm(&self, whole: Option<Value>, arm: &ast::Expr, how: Use) -> Use {
+        let kind = |value: Value| std::mem::discriminant(&value);
+        match self.value(arm) {
+            Some(value) if whole.map(kind) != Some(kind(value)) => Use::Passed,
+            _ => how,
+        }
+    }
+
+    /// Whether `expr` is surely a function, so that its `constructor` is `Function`.
+    fn is_function(&self, expr: &ast::Expr) -> bool {
+        match unwrapped(expr) {
+            ast::Expr::Fn(_) | ast::Expr::Arrow(_) | ast::Expr::Class(_) => true,
+            ast::Expr::MetaProp(meta) => meta.kind == ast::MetaPropKind::NewTarget,
+            ast::Expr::Ident(name) if self.is_free(name) => {
+                let global = [
+                    "require", "eval", "parseInt", "parseFloat", "isNaN", "isFinite", "setTimeout", "setInterval", "setImmediate",
+                    "queueMicrotask", "fetch", "structuredClone", "encodeURI", "encodeURIComponent", "decodeURI", "decodeURIComponent",
+                ];
+                let namespaces = ["Math", "JSON", "Reflect", "Atomics", "Intl"];
+                global.contains(&&*name.sym) || name.sym.starts_with(|first: char| first.is_ascii_uppercase()) && !namespaces.contains(&&*name.sym)
+            }
+            ast::Expr::Ident(name) => self.function_names.contains(&name.to_id()) || self.values.get(&name.to_id()) == Some(&Value::Function),
+            ast::Expr::Member(member) => {
+                let property = self.property(&member.prop);
+                match property.as_deref() {
+                    Some("constructor" | "__proto__") => self.is_function(&member.obj),
+                    // A class's prototype is no function, but `Function`'s is.
+                    Some("prototype") => self.value(&member.obj) == Some(Value::Function),
+                    _ => {
+                        // A method of a literal or of something built in.
+                        let base = match unwrapped(&member.obj) {
+                            ast::Expr::Member(inner) if self.property(&inner.prop).as_deref() == Some("prototype") => unwrapped(&inner.obj),
+                            base => base,
+                        };
+                        property.is_some_and(|name| name != "length" && name.starts_with(|first: char| first.is_ascii_lowercase()))
+                            && match base {
+                                ast::Expr::Array(_) | ast::Expr::Lit(ast::Lit::Str(_) | ast::Lit::Num(_) | ast::Lit::Regex(_)) => true,
+                                ast::Expr::Ident(name) => {
+                                    self.is_free(name) && matches!(&*name.sym, "Math" | "JSON" | "Reflect" | "Object" | "Array" | "String" | "Number" | "Function" | "Promise")
+                                }
+                                _ => false,
+                            }
+                    }
+                }
+            }
+            ast::Expr::Call(call) => {
+                let ast::Callee::Expr(callee) = &call.callee else { return false };
+                self.is_object_method(callee, "getPrototypeOf") && call.args.first().is_some_and(|argument| self.is_function(&argument.expr))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `callee` is `Object.name` or `Reflect.name`.
+    fn is_object_method(&self, callee: &ast::Expr, name: &str) -> bool {
+        let ast::Expr::Member(member) = unwrapped(callee) else { return false };
+        matches!(unwrapped(&member.obj), ast::Expr::Ident(object) if self.is_free(object) && matches!(&*object.sym, "Object" | "Reflect"))
+            && self.property(&member.prop).as_deref() == Some(name)
+    }
+
+    /// The parameters of the function `expr` is, when it reads them by their names only.
+    fn parameters_of(&self, expr: &ast::Expr) -> Option<Vec<Option<ast::Id>>> {
+        let id = |pattern: &ast::Pat| match pattern {
+            ast::Pat::Ident(name) if !self.assigned.contains(&name.to_id()) => Some(name.to_id()),
+            _ => None,
+        };
+        match unwrapped(expr) {
+            ast::Expr::Ident(name) => self.parameters.get(&name.to_id()).cloned(),
+            ast::Expr::Fn(function) if !mentions_arguments(&function.function) => {
+                Some(function.function.params.iter().map(|parameter| id(&parameter.pat)).collect())
+            }
+            ast::Expr::Arrow(arrow) => Some(arrow.params.iter().map(id).collect()),
+            _ => None,
+        }
+    }
+
+    /// The parameters a call gives its arguments to, and how many arguments come before.
+    fn given(&self, callee: &ast::Expr) -> Option<(Vec<Option<ast::Id>>, usize)> {
+        if let Some(parameters) = self.parameters_of(callee) {
+            return Some((parameters, 0));
+        }
+        let ast::Expr::Member(member) = unwrapped(callee) else { return None };
+        (self.property(&member.prop).as_deref() == Some("call")).then(|| Some((self.parameters_of(&member.obj)?, 1)))?
+    }
+
+    /// Whether `expr` is a sloppy function whose call gives the global object.
+    fn gives_this(&self, expr: &ast::Expr) -> bool {
+        match unwrapped(expr) {
+            ast::Expr::Fn(function) => !self.strict && returns_this(&function.function),
+            ast::Expr::Ident(name) => self.returns_this.contains(&name.to_id()),
+            _ => false,
+        }
+    }
+
+    /// Whether no built-in has `text` in its name.
+    fn is_odd(&self, text: &str) -> bool {
+        text.contains(['.', '@', '-', '/', ':', ' ', '#'])
+    }
+
+    /// Whether no built-in module or global has the name `expr` is, whatever its value.
+    fn is_unnameable(&self, expr: &ast::Expr) -> bool {
+        let odd = |text: &str| self.is_odd(text);
+        match unwrapped(expr) {
+            ast::Expr::Tpl(template) => {
+                template.quasis.iter().any(|part| odd(&part.raw)) || template.quasis.first().is_some_and(|first| first.raw.starts_with("__"))
+            }
+            ast::Expr::Bin(sum) if sum.op == ast::BinaryOp::Add => {
+                let mut first = &sum.left;
+                while let ast::Expr::Bin(inner) = unwrapped(first) {
+                    first = &inner.left;
+                }
+                self.text(first).is_some_and(|text| text.starts_with("__"))
+                    || self.text(&sum.right).is_some_and(|text| odd(&text))
+                    || self.text(&sum.left).is_some_and(|text| odd(&text))
+                    || self.is_unnameable(&sum.left)
+            }
+            _ => false,
+        }
     }
 
     /// The property a member expression reads, when it is constant.
@@ -445,7 +830,7 @@ impl Reader<'_, '_> {
             ast::MemberProp::Computed(computed) if self.is_symbol(&computed.expr) => Some(String::new()),
             ast::MemberProp::Computed(computed) => self.text(&computed.expr).or_else(|| match unwrapped(&computed.expr) {
                 ast::Expr::Lit(ast::Lit::Num(number)) => Some(number.value.to_string()),
-                _ => None,
+                other => self.is_unnameable(other).then(String::new),
             }),
             ast::MemberProp::PrivateName(_) => Some(String::new()),
         }
@@ -506,18 +891,34 @@ impl Reader<'_, '_> {
                 "eval" => Some(Value::Eval),
                 "Function" => Some(Value::Function),
                 "Worker" => Some(Value::Worker),
-                _ => None,
+                // One the program itself made a global.
+                _ => self.values.get(&name.to_id()).copied(),
             },
-            ast::Expr::Ident(name) => self.values.get(&name.to_id()).copied(),
-            ast::Expr::Member(member) => self.value(&member.obj)?.member(&self.property(&member.prop)?),
+            // `var require` of a CommonJS file is the wrapper's parameter still.
+            ast::Expr::Ident(name) => self.values.get(&name.to_id()).copied().or_else(|| {
+                let id = name.to_id();
+                let wrapper = self.commonjs && name.ctxt == self.top && !self.function_names.contains(&id) && !self.assigned.contains(&id);
+                (wrapper && name.sym == "require").then_some(Value::Require { own: true })
+            }),
+            ast::Expr::Member(member) => self.member_value(member),
             ast::Expr::OptChain(chain) => match &*chain.base {
-                ast::OptChainBase::Member(member) => self.value(&member.obj)?.member(&self.property(&member.prop)?),
-                ast::OptChainBase::Call(_) => None,
+                ast::OptChainBase::Member(member) => self.member_value(member),
+                ast::OptChainBase::Call(call) => self.result(&ast::CallExpr {
+                    span: call.span,
+                    ctxt: call.ctxt,
+                    callee: ast::Callee::Expr(call.callee.clone()),
+                    args: call.args.clone(),
+                    type_args: None,
+                }),
             },
             ast::Expr::Call(call) => self.result(call),
+            ast::Expr::New(new) => self.result(&constructed(new)),
+            ast::Expr::Tpl(template) => template.exprs.iter().any(|part| self.value(part) == Some(Value::ExecPath)).then_some(Value::ExecPath),
             ast::Expr::Bin(bin) => match bin.op {
                 ast::BinaryOp::LogicalOr | ast::BinaryOp::NullishCoalescing => self.value(&bin.left).or_else(|| self.value(&bin.right)),
                 ast::BinaryOp::LogicalAnd => self.value(&bin.right),
+                // A command line that starts the program's own executable.
+                ast::BinaryOp::Add => [&bin.left, &bin.right].iter().any(|side| self.value(side) == Some(Value::ExecPath)).then_some(Value::ExecPath),
                 _ => None,
             },
             ast::Expr::Cond(cond) => self.value(&cond.cons).or_else(|| self.value(&cond.alt)),
@@ -525,6 +926,26 @@ impl Reader<'_, '_> {
             ast::Expr::Seq(seq) => self.value(seq.exprs.last()?),
             ast::Expr::Await(wait) => self.value(&wait.arg),
             _ => None,
+        }
+    }
+
+    fn member_value(&self, member: &ast::MemberExpr) -> Option<Value> {
+        let property = self.property(&member.prop)?;
+        if property == "constructor" && self.is_function(&member.obj) {
+            return Some(Value::Function);
+        }
+        let puts = matches!(&*property, "defineProperty" | "defineProperties" | "assign" | "setPrototypeOf");
+        if puts && matches!(unwrapped(&member.obj), ast::Expr::Ident(name) if self.is_free(name) && name.sym == "Object") {
+            return Some(Value::Puts);
+        }
+        match self.value(&member.obj) {
+            Some(object) => object.member(&property),
+            // Names that only a `process` has, whatever it was passed as.
+            None => match &*property {
+                "mainModule" => Some(Value::Module),
+                "getBuiltinModule" => Some(Value::GetBuiltin),
+                _ => None,
+            },
         }
     }
 
@@ -536,6 +957,33 @@ impl Reader<'_, '_> {
             ast::Callee::Import(_) => return Value::of_module(&self.text(argument?)?),
             ast::Callee::Super(_) => return None,
         };
+        if self.gives_this(callee) {
+            return Some(Value::Global);
+        }
+        if let ast::Expr::Member(member) = unwrapped(callee) {
+            let method = self.property(&member.prop);
+            // `Object.defineProperty.bind(Object)`.
+            if method.as_deref() == Some("bind") && self.value(&member.obj) == Some(Value::Puts) {
+                return Some(Value::Puts);
+            }
+            if method.as_deref() == Some("call") && self.gives_this(&member.obj) {
+                return Some(Value::Global);
+            }
+            if method.as_deref() == Some("valueOf") && self.value(&member.obj) == Some(Value::Global) {
+                return Some(Value::Global);
+            }
+        }
+        if self.is_object_method(callee, "get") {
+            let name = call.args.get(1).and_then(|name| self.text(&name.expr))?;
+            return self.value(argument?)?.member(&name);
+        }
+        match unwrapped(callee) {
+            ast::Expr::Ident(name) if self.is_free(name) && name.sym == "Object" => return self.value(argument?),
+            ast::Expr::Ident(name) if name.sym == "promisify" => {
+                return self.value(argument?).filter(|value| matches!(value, Value::Spawn | Value::Exec));
+            }
+            _ => {}
+        }
         // `Function("return this")()`.
         if let ast::Expr::Call(made) = unwrapped(callee)
             && let ast::Callee::Expr(maker) = &made.callee
@@ -546,6 +994,7 @@ impl Reader<'_, '_> {
             return Some(Value::Global);
         }
         match self.value(callee)? {
+            Value::Puts => self.value(argument?),
             Value::Require { .. } | Value::GetBuiltin => Value::of_module(&self.text(argument?)?),
             Value::CreateRequire => {
                 let own = argument.is_some_and(|base| {
@@ -694,6 +1143,22 @@ impl Reader<'_, '_> {
         }
     }
 
+    /// `spawn` or `execFile`: when it runs the program's own executable, the script matters.
+    fn spawned(&mut self, call: &ast::CallExpr) {
+        let Some(command) = call.args.first() else { return };
+        // Another program's code is not this one's.
+        if self.value(&command.expr) != Some(Value::ExecPath) {
+            return;
+        }
+        let script = match call.args.get(1).map(|arguments| unwrapped(&arguments.expr)) {
+            Some(ast::Expr::Array(array)) => array.elems.first().and_then(Option::as_ref).filter(|first| {
+                first.spread.is_none() && !self.text(&first.expr).is_some_and(|text| text.starts_with('-'))
+            }),
+            _ => None,
+        };
+        self.started(call.span, script.map(|script| &*script.expr));
+    }
+
     /// Code that `eval` or `Function` is given as a string of the program.
     fn code(&mut self, span: Span, text: &str, reason: Reason) {
         let map = SourceMap::default();
@@ -748,6 +1213,8 @@ impl Reader<'_, '_> {
             ast::Expr::New(new) => {
                 let arguments = new.args.as_deref().unwrap_or_default();
                 match self.value(&new.callee) {
+                    // A loader gives the same with `new`.
+                    Some(Value::Require { .. } | Value::GetBuiltin | Value::CreateRequire) => return self.call(&constructed(new), how),
                     Some(Value::Function) => self.made(new.span, arguments),
                     Some(Value::Worker) => {
                         let text = arguments.get(1).is_some_and(|options| {
@@ -772,8 +1239,9 @@ impl Reader<'_, '_> {
             }
             ast::Expr::Cond(cond) => {
                 self.expression(&cond.test, Use::Seen);
-                self.expression(&cond.cons, how);
-                self.expression(&cond.alt, how);
+                let whole = self.value(expr);
+                self.expression(&cond.cons, self.arm(whole, &cond.cons, how));
+                self.expression(&cond.alt, self.arm(whole, &cond.alt, how));
             }
             ast::Expr::Unary(unary) => {
                 let seen = matches!(unary.op, ast::UnaryOp::TypeOf | ast::UnaryOp::Bang | ast::UnaryOp::Void | ast::UnaryOp::Delete);
@@ -786,7 +1254,10 @@ impl Reader<'_, '_> {
             ast::Expr::Bin(bin) => {
                 use ast::BinaryOp as Op;
                 let (left, right) = match bin.op {
-                    Op::LogicalOr | Op::NullishCoalescing => (how, how),
+                    Op::LogicalOr | Op::NullishCoalescing => {
+                        let whole = self.value(expr);
+                        (self.arm(whole, &bin.left, how), self.arm(whole, &bin.right, how))
+                    }
                     Op::LogicalAnd => (Use::Seen, how),
                     Op::EqEq | Op::EqEqEq | Op::NotEq | Op::NotEqEq | Op::InstanceOf | Op::In => (Use::Seen, Use::Seen),
                     _ => (Use::Passed, Use::Passed),
@@ -796,7 +1267,7 @@ impl Reader<'_, '_> {
             }
             ast::Expr::Assign(assign) => {
                 let followed = match &assign.left {
-                    ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(_)) => true,
+                    ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(name)) => self.holds(name, &assign.right),
                     ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(member)) => {
                         self.written(member);
                         false
@@ -829,7 +1300,10 @@ impl Reader<'_, '_> {
 
     /// A member expression; `read` when its property's value is wanted.
     fn member(&mut self, member: &ast::MemberExpr, read: bool) {
-        let object = self.value(&member.obj);
+        let object = self.value(&member.obj).or_else(|| match unwrapped(&member.obj) {
+            ast::Expr::Member(inner) => self.member_value(inner),
+            _ => None,
+        });
         let property = self.property(&member.prop);
         self.expression(&member.obj, Use::Seen);
         if let ast::MemberProp::Computed(computed) = &member.prop {
@@ -837,6 +1311,29 @@ impl Reader<'_, '_> {
         }
         if !read {
             return;
+        }
+        // In sloppy code `this` can be the global object.
+        if !self.strict && matches!(unwrapped(&member.obj), ast::Expr::This(_)) {
+            if let Some(name) = property.as_ref().filter(|name| !name.is_empty()) {
+                self.walk.asked.globals.insert(name.clone());
+            }
+            match property.as_deref() {
+                Some("eval") => self.report(member.span, Reason::Eval),
+                Some("Function") => self.report(member.span, Reason::FunctionText),
+                _ => {}
+            }
+        }
+        // Of something unknown, which may be the global object.
+        if object.is_none() {
+            let reason = match property.as_deref() {
+                Some("eval") => Some(Reason::Eval),
+                Some("Function") => Some(Reason::FunctionText),
+                _ => None,
+            };
+            if let Some(reason) = reason {
+                let unknown = self.unknown(member.span, reason);
+                self.walk.maybe.push(unknown);
+            }
         }
         // `f.constructor.constructor` is `Function`.
         if property.as_deref() == Some("constructor")
@@ -867,7 +1364,7 @@ impl Reader<'_, '_> {
             (Value::ProcessBinding, "apply" | "call" | "bind") => self.report(member.span, Reason::Binding),
             (Value::Process, "dlopen") => self.report(member.span, Reason::Addon),
             (Value::ModuleClass, "register" | "registerHooks") => self.report(member.span, Reason::LoaderHook),
-            (Value::ModuleClass, "_load" | "prototype" | "runMain" | "_preloadModules") | (Value::Module, "_compile" | "load") => {
+            (Value::ModuleClass, "_load" | "prototype" | "runMain" | "_preloadModules") | (Value::Module, "_compile" | "load" | "__proto__") => {
                 self.report(member.span, Reason::LoaderInternal)
             }
             _ => {}
@@ -936,6 +1433,11 @@ impl Reader<'_, '_> {
         let callee = match &call.callee {
             ast::Callee::Expr(callee) => unwrapped(callee),
             ast::Callee::Import(_) => {
+                if how == Use::Passed
+                    && let Some(reason) = self.result(call).and_then(Value::escapes)
+                {
+                    self.report(call.span, reason);
+                }
                 match argument {
                     Some(argument) => self.load(argument, true, true),
                     None => self.report(call.span, Reason::ComputedImport),
@@ -950,18 +1452,37 @@ impl Reader<'_, '_> {
         };
         let value = self.value(callee);
         // By their names, whatever has them: a `module` or `process` passed on.
-        let method = match callee {
-            ast::Expr::Member(member) => self.property(&member.prop),
-            _ => None,
-        };
+        let method = as_member(callee).and_then(|member| self.property(&member.prop));
         // `Function.call(this, text)` is `Function(text)`.
-        if let ast::Expr::Member(member) = callee
+        if let Some(member) = as_member(callee)
             && self.value(&member.obj) == Some(Value::Function)
             && matches!(method.as_deref(), Some("apply" | "call" | "bind"))
         {
             self.report(call.span, Reason::FunctionText);
         }
+        if let Some(member) = as_member(callee) {
+            // `globalThis[name](text)` may be `eval`.
+            if !call.args.is_empty() && self.value(&member.obj) == Some(Value::Global) && method.is_none() {
+                self.report(call.span, Reason::Eval);
+            }
+            // What `then` gives a function that is not here is lost.
+            if method.as_deref() == Some("then")
+                && let Some(reason) = self.value(&member.obj).and_then(Value::escapes)
+                && !matches!(argument.map(unwrapped), Some(ast::Expr::Fn(_) | ast::Expr::Arrow(_)))
+            {
+                self.report(call.span, reason);
+            }
+        }
+        if self.is_object_method(callee, "getPrototypeOf") && argument.is_some_and(|argument| self.value(argument) == Some(Value::Module)) {
+            self.report(call.span, Reason::LoaderInternal);
+        }
         match value {
+            Some(Value::Spawn) => self.spawned(call),
+            Some(Value::Exec) => {
+                if argument.is_none_or(|command| self.value(command) == Some(Value::ExecPath)) {
+                    self.report(call.span, Reason::Worker);
+                }
+            }
             Some(Value::Require { own }) => {
                 if let Some(argument) = argument {
                     self.load(argument, false, own);
@@ -996,6 +1517,13 @@ impl Reader<'_, '_> {
                 if let (Some("require" | "getBuiltinModule"), Some(argument)) = (method.as_deref(), argument) {
                     self.load(argument, false, true);
                 }
+                // A function of another module that starts what it is given.
+                if argument.is_some_and(|command| !matches!(unwrapped(command), ast::Expr::Bin(_) | ast::Expr::Tpl(_)) && self.value(command) == Some(Value::ExecPath))
+                    && call.args.get(1).is_some_and(|arguments| matches!(unwrapped(&arguments.expr), ast::Expr::Array(_) | ast::Expr::Ident(_)))
+                    && !matches!(method.as_deref(), Some("join" | "resolve" | "relative"))
+                {
+                    self.report(call.span, Reason::Worker);
+                }
             }
         }
         // `require.resolve` loads nothing, but what it names is meant to be loaded.
@@ -1018,7 +1546,16 @@ impl Reader<'_, '_> {
             ast::Expr::Member(member) => matches!(&*member.obj, ast::Expr::Ident(name) if self.is_free(name) && matches!(&*name.sym, "Object" | "Reflect")),
             _ => false,
         };
-        let seen = object_method
+        // A descriptor of a loader's property has it.
+        if object_method
+            && method.as_deref() == Some("getOwnPropertyDescriptor")
+            && let (Some(object), Some(name)) = (argument.and_then(|argument| self.value(argument)), call.args.get(1))
+            && let Some(reason) = self.text(&name.expr).and_then(|name| object.member(&name)).and_then(Value::escapes)
+        {
+            self.report(call.span, reason);
+        }
+        let given = self.given(callee);
+        let seen = value == Some(Value::Puts) || object_method
             && match method.as_deref() {
                 Some("defineProperty" | "defineProperties" | "assign" | "setPrototypeOf" | "getPrototypeOf") => true,
                 Some("getOwnPropertyDescriptor" | "get" | "has" | "hasOwn") => {
@@ -1034,7 +1571,12 @@ impl Reader<'_, '_> {
         // A call of `createRequire` takes a base, not a loader.
         for (at, argument) in call.args.iter().enumerate() {
             let listed = object_method && method.as_deref() == Some("keys") && self.value(&argument.expr) == Some(Value::Extensions);
-            let how = if (seen || listed) && at == 0 && argument.spread.is_none() { Use::Seen } else { Use::Passed };
+            // A parameter of a function that is here holds it.
+            let held = given.as_ref().is_some_and(|(parameters, before)| {
+                let parameter = at.checked_sub(*before).and_then(|at| parameters.get(at)).and_then(Option::as_ref);
+                parameter.is_some_and(|id| self.value(&argument.expr).is_none_or(|value| self.values.get(id) == Some(&value)))
+            });
+            let how = if ((seen || listed) && at == 0 || held) && argument.spread.is_none() { Use::Seen } else { Use::Passed };
             self.expression(&argument.expr, how);
         }
     }
@@ -1065,9 +1607,10 @@ impl Visit for Reader<'_, '_> {
     fn visit_var_declarator(&mut self, declarator: &ast::VarDeclarator) {
         let Some(init) = &declarator.init else { return declarator.name.visit_with(self) };
         match &declarator.name {
-            ast::Pat::Ident(_) => self.expression(init, Use::Seen),
+            ast::Pat::Ident(name) => self.expression(init, if self.holds(name, init) { Use::Seen } else { Use::Passed }),
             ast::Pat::Object(pattern) => {
-                self.destructured(&pattern.props, self.value(init));
+                let this = !self.strict && matches!(unwrapped(init), ast::Expr::This(_));
+                self.destructured(&pattern.props, if this { Some(Value::Global) } else { self.value(init) });
                 declarator.name.visit_with(self);
                 self.expression(init, Use::Seen);
             }
@@ -1093,9 +1636,12 @@ impl Visit for Reader<'_, '_> {
     }
 
     fn visit_function(&mut self, function: &ast::Function) {
+        let strict = self.strict;
+        self.strict |= function.body.as_ref().is_some_and(|body| is_strict(&body.stmts));
         self.functions += 1;
         function.visit_children_with(self);
         self.functions -= 1;
+        self.strict = strict;
     }
 
     fn visit_constructor(&mut self, constructor: &ast::Constructor) {
@@ -1117,8 +1663,21 @@ impl Visit for Reader<'_, '_> {
         if let Some(from) = &export.src {
             self.declared(from);
             // What a loader's module exports is passed on.
-            if from.value.as_str().and_then(Value::of_module) == Some(Value::ModuleClass) {
+            let Some(module) = from.value.as_str().and_then(Value::of_module) else { return };
+            if module == Value::ModuleClass {
                 self.report(from.span, Reason::LoaderValue);
+            }
+            for specifier in &export.specifiers {
+                if let ast::ExportSpecifier::Named(named) = specifier
+                    && let Some(reason) = match &named.orig {
+                        ast::ModuleExportName::Ident(name) => Some(&*name.sym),
+                        ast::ModuleExportName::Str(name) => name.value.as_str(),
+                    }
+                    .and_then(|name| module.member(name))
+                    .and_then(Value::escapes)
+                {
+                    self.report(from.span, reason);
+                }
             }
             return;
         }
@@ -1133,9 +1692,25 @@ impl Visit for Reader<'_, '_> {
 
     fn visit_export_all(&mut self, export: &ast::ExportAll) {
         self.declared(&export.src);
-        if export.src.value.as_str().and_then(Value::of_module) == Some(Value::ModuleClass) {
-            self.report(export.src.span, Reason::LoaderValue);
+        match export.src.value.as_str().and_then(Value::of_module) {
+            Some(Value::ModuleClass | Value::Process) => self.report(export.src.span, Reason::LoaderValue),
+            Some(Value::Threads | Value::Children) => self.report(export.src.span, Reason::Worker),
+            _ => {}
         }
+    }
+
+    fn visit_with_stmt(&mut self, statement: &ast::WithStmt) {
+        // Its names are read from the object without naming it.
+        if matches!(self.value(&statement.obj), Some(Value::Module | Value::ModuleClass | Value::Process | Value::Threads | Value::Children)) {
+            self.report(statement.obj.span(), Reason::LoaderValue);
+        }
+        statement.visit_children_with(self);
+    }
+
+    fn visit_class(&mut self, class: &ast::Class) {
+        let strict = std::mem::replace(&mut self.strict, true);
+        class.visit_children_with(self);
+        self.strict = strict;
     }
 
     fn visit_export_decl(&mut self, export: &ast::ExportDecl) {
@@ -1179,6 +1754,25 @@ impl Bindings<'_, '_, '_> {
         }
     }
 
+    /// `import('module').then(({ createRequire }) => ...)`.
+    fn then(&mut self, callee: &ast::Expr, arguments: &[ast::ExprOrSpread]) {
+        let Some(member) = as_member(callee) else { return };
+        if self.0.property(&member.prop).as_deref() != Some("then") {
+            return;
+        }
+        let (Some(value), Some(argument)) = (self.0.value(&member.obj), arguments.first()) else { return };
+        let parameter = match unwrapped(&argument.expr) {
+            ast::Expr::Fn(function) => function.function.params.first().map(|parameter| &parameter.pat),
+            ast::Expr::Arrow(arrow) => arrow.params.first(),
+            _ => None,
+        };
+        match parameter {
+            Some(ast::Pat::Ident(name)) => self.bind(name.to_id(), Some(value)),
+            Some(ast::Pat::Object(pattern)) => self.pattern(pattern, value),
+            _ => {}
+        }
+    }
+
     fn pattern(&mut self, pattern: &ast::ObjectPat, value: Value) {
         for prop in &pattern.props {
             match prop {
@@ -1199,20 +1793,77 @@ impl Bindings<'_, '_, '_> {
 
 impl Visit for Bindings<'_, '_, '_> {
     fn visit_var_decl(&mut self, declaration: &ast::VarDecl) {
-        if declaration.kind == ast::VarDeclKind::Const {
-            for declarator in &declaration.decls {
-                let (ast::Pat::Ident(name), Some(init)) = (&declarator.name, &declarator.init) else { continue };
-                if let Some(text) = self.0.text(init) {
-                    self.0.texts.insert(name.to_id(), text);
-                } else if self.0.is_symbol(init) {
-                    self.0.symbols.insert(name.to_id());
-                }
+        for declarator in &declaration.decls {
+            let (ast::Pat::Ident(name), Some(init)) = (&declarator.name, &declarator.init) else { continue };
+            // A `let` or `var` that nothing else writes is as good as a `const`.
+            let id = name.to_id();
+            let constant = declaration.kind == ast::VarDeclKind::Const || self.0.declared.get(&id) == Some(&1) && !self.0.assigned.contains(&id);
+            if matches!(unwrapped(init), ast::Expr::Fn(_) | ast::Expr::Arrow(_) | ast::Expr::Class(_)) {
+                self.0.function_names.insert(id.clone());
+            }
+            if self.0.gives_this(init) {
+                self.0.returns_this.insert(id.clone());
+            }
+            if !constant {
+                continue;
+            }
+            if let Some(text) = self.0.text(init) {
+                self.0.texts.insert(id, text);
+            } else if self.0.is_symbol(init) {
+                self.0.symbols.insert(id);
             }
         }
         declaration.visit_children_with(self);
     }
 
+    fn visit_fn_decl(&mut self, declaration: &ast::FnDecl) {
+        self.0.function_names.insert(declaration.ident.to_id());
+        if !self.0.strict && returns_this(&declaration.function) {
+            self.0.returns_this.insert(declaration.ident.to_id());
+        }
+        declaration.visit_children_with(self);
+    }
+
+    fn visit_class_decl(&mut self, declaration: &ast::ClassDecl) {
+        self.0.function_names.insert(declaration.ident.to_id());
+        declaration.visit_children_with(self);
+    }
+
+    fn visit_call_expr(&mut self, call: &ast::CallExpr) {
+        if let ast::Callee::Expr(callee) = &call.callee {
+            if let Some((parameters, before)) = self.0.given(callee) {
+                for (id, argument) in parameters.into_iter().zip(call.args.iter().skip(before)) {
+                    let Some(id) = id else { continue };
+                    self.bind(id.clone(), self.0.value(&argument.expr));
+                    if let Some(parameters) = self.0.parameters_of(&argument.expr) {
+                        self.0.parameters.entry(id).or_insert(parameters);
+                    }
+                }
+            }
+            self.then(callee, &call.args);
+        }
+        call.visit_children_with(self);
+    }
+
+    fn visit_opt_call(&mut self, call: &ast::OptCall) {
+        self.then(&call.callee, &call.args);
+        call.visit_children_with(self);
+    }
+
     fn visit_var_declarator(&mut self, declarator: &ast::VarDeclarator) {
+        // `const { constructor: F } = function () {}`.
+        if let (ast::Pat::Object(pattern), Some(init)) = (&declarator.name, &declarator.init)
+            && self.0.is_function(init)
+        {
+            for prop in &pattern.props {
+                if let ast::ObjectPatProp::KeyValue(pair) = prop
+                    && key_name(&pair.key) == Some("constructor")
+                    && let ast::Pat::Ident(name) = &*pair.value
+                {
+                    self.bind(name.to_id(), Some(Value::Function));
+                }
+            }
+        }
         if let Some(value) = declarator.init.as_ref().and_then(|init| self.0.value(init)) {
             match &declarator.name {
                 ast::Pat::Ident(name) => self.bind(name.to_id(), Some(value)),
