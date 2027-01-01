@@ -293,6 +293,7 @@ switches! {
     trace_env, no_trace_env, "trace-env", "Print each access to process.env.", false;
     trace_exit, no_trace_exit, "trace-exit", "Show the stack when the program calls process.exit().", false;
     frozen_intrinsics, no_frozen_intrinsics, "frozen-intrinsics", "Freeze the built-in objects and their prototypes.", false;
+    disallow_code_generation_from_strings, no_disallow_code_generation_from_strings, "disallow-code-generation-from-strings", "Refuse eval and new Function: an EvalError.", false;
     zero_fill_buffers, no_zero_fill_buffers, "zero-fill-buffers", "Every new Buffer is zeroed: nothing to do.", false, idle true;
     async_context_frame, no_async_context_frame, "async-context-frame", "Node's choice of how async context is kept: nothing to do.", true, idle true;
     concurrent_array_buffer_sweeping, no_concurrent_array_buffer_sweeping, "concurrent-array-buffer-sweeping", "A V8 flag about its collector: nothing to do.", true, idle true;
@@ -798,7 +799,7 @@ const OTHER_NAMES: &[(&str, Kind)] = &[
 ];
 
 /// Those of them that limit what a program can do: ignoring one is not left unsaid.
-const UNPROTECTED: &[&str] = &["disallow-code-generation-from-strings", "frozen-intrinsics"];
+const UNPROTECTED: &[&str] = &["frozen-intrinsics"];
 
 /// How many of the tokens after `option`, which the command line does not have, belong to it:
 /// `None` if Node does not take it from `NODE_OPTIONS` either.

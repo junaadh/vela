@@ -1320,7 +1320,8 @@ ObjectDefineProperty(Error, 'prepareStackTrace', {
   value: ErrorPrepareStackTrace,
 });
 
-const { checkStrings } = internalBinding('contextify');
+const { checkStrings, disallowStrings } = internalBinding('contextify');
+if (getOptionValue('--disallow-code-generation-from-strings') === true) disallowStrings();
 
 // Runtime `eval` and `Function` support backed by `vela:eval`.
 ObjectDefineProperty(globalThis, '__velaResolveImport', {
@@ -1368,6 +1369,8 @@ ObjectDefineProperty(globalThis, '__velaEvalFunction', {
 ObjectDefineProperty(globalThis, 'eval', {
   __proto__: null,
   value: { eval(code: unknown): unknown {
+    // V8 refuses where it makes no code from strings, also what is no string.
+    checkStrings();
     if (typeof code !== 'string') return code;
     // `eval` runs in the global scope here, not the caller's. Bundlers write
     // `eval("require")` to get the module's own `require` past their static analysis
@@ -1380,7 +1383,6 @@ ObjectDefineProperty(globalThis, 'eval', {
       };
       return createRequire(process.cwd() + '/');
     }
-    checkStrings();
     // Global code, as a classic script: sloppy unless it says "use strict", its `var`s
     // and functions are the global object's, and the result is its completion value.
     return hostEvalGlobal(code);

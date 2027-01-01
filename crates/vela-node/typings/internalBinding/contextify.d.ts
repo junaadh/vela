@@ -126,6 +126,8 @@ export interface ContextifyBinding {
   importFrom(specifier: string, attributes: object | undefined, parent: string): Promise<unknown>;
   /** Throws an `EvalError` where the running code may not make functions from strings. */
   checkStrings(): void;
+  /** `--disallow-code-generation-from-strings`: the main context makes none from here on. */
+  disallowStrings(): void;
   /** Whether the running code may compile WebAssembly. */
   allowsWasm(): boolean;
 }

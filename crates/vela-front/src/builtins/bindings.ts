@@ -744,6 +744,10 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
         dynamicImportComputed(specifier, attributes === undefined ? undefined : { with: attributes }, parent),
       /** Whether the code running now may make functions from strings: else an `EvalError`. */
       checkStrings: checkStringsCodeGen,
+      /** `--disallow-code-generation-from-strings`: the main context makes none. */
+      disallowStrings: (): void => {
+        mainScope.strings = false;
+      },
       /** Whether it may compile WebAssembly. */
       allowsWasm: (): boolean => currentScope().wasm,
     },

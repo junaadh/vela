@@ -1,0 +1,41 @@
+main indirect eval threw EvalError Code generation from strings disallowed for this context true
+main direct eval threw EvalError Code generation from strings disallowed for this context true
+main eval of a number threw EvalError Code generation from strings disallowed for this context true
+main eval of require threw EvalError Code generation from strings disallowed for this context true
+main new Function threw EvalError Code generation from strings disallowed for this context true
+main Function threw EvalError Code generation from strings disallowed for this context true
+main Reflect.construct threw EvalError Code generation from strings disallowed for this context true
+main async threw EvalError Code generation from strings disallowed for this context true
+main generator threw EvalError Code generation from strings disallowed for this context true
+main async generator threw EvalError Code generation from strings disallowed for this context true
+main require .cjs ran 2
+main require .json ran 1
+main vm.runInThisContext ran 2
+main eval in this context threw EvalError Code generation from strings disallowed for this context true
+main vm.runInNewContext ran 2
+main Function in a new context ran 1
+main vm.Script ran 2
+main vm.compileFunction ran 1
+main a context without strings EvalError Code generation from strings disallowed for this context
+main setTimeout of text threw TypeError The "callback" argument must be of type function. Received type string ('1') false
+worker indirect eval threw EvalError Code generation from strings disallowed for this context true
+worker direct eval threw EvalError Code generation from strings disallowed for this context true
+worker eval of a number threw EvalError Code generation from strings disallowed for this context true
+worker eval of require threw EvalError Code generation from strings disallowed for this context true
+worker new Function threw EvalError Code generation from strings disallowed for this context true
+worker Function threw EvalError Code generation from strings disallowed for this context true
+worker Reflect.construct threw EvalError Code generation from strings disallowed for this context true
+worker async threw EvalError Code generation from strings disallowed for this context true
+worker generator threw EvalError Code generation from strings disallowed for this context true
+worker async generator threw EvalError Code generation from strings disallowed for this context true
+worker require .cjs ran 2
+worker require .json ran 1
+worker vm.runInThisContext ran 2
+worker eval in this context threw EvalError Code generation from strings disallowed for this context true
+worker vm.runInNewContext ran 2
+worker Function in a new context ran 1
+worker vm.Script ran 2
+worker vm.compileFunction ran 1
+worker a context without strings EvalError Code generation from strings disallowed for this context
+worker setTimeout of text threw TypeError The "callback" argument must be of type function. Received type string ('1') false
+worker exit 0
