@@ -16,6 +16,7 @@
 //! code made of it ahead of time is found by the region itself.
 
 mod functions;
+pub(crate) use functions::Visit;
 
 pub(crate) use functions::{ENTRY, FIRST, Out};
 pub use functions::{ABOVE, Asked, Gave, Helpers, LeftOut, Shim, Way, helpers, layout_of_calls, left, ways};
@@ -234,11 +235,21 @@ pub enum Op {
     TryExit { count: u16 },
     /// Whether an array is surely gone through by index.
     PlainArray { dst: u16, src: u16, strings: bool },
+    /// How the generator or async function was resumed.
+    Mode { dst: u16 },
+    /// An `await`, or what of the next two has no code to go on in: the runtime goes to the stack
+    /// that goes on, and into the code there. `enters`: to a generator, and not back from one.
+    Cross { enters: bool },
+    /// A step of `for...of`: the next of `iterator`, by its method `next`, goes to `value`, and the
+    /// loop on at `item`; or at `done` after the last.
+    StepInto { iterator: u16, next: u16, value: u16, item: i32, done: i32 },
+    /// `yield src`, which gives `dst` when the generator goes on.
+    Yield { dst: u16, src: u16 },
     /// Leaves the instruction to the interpreter.
     Leave,
 }
 
-/// What [Op::Ask] asks. The last two write, and give nothing for `dst`.
+/// What [Op::Ask] asks. The last three give nothing for `dst`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum Ask {
@@ -257,6 +268,16 @@ pub enum Ask {
     ArrayPush,
     /// Adds the elements of array `b`.
     ArrayExtend,
+    /// What an async function does, of its promise `a`: makes it, waits for `b`, or ends with it.
+    AsyncStart,
+    AsyncAwait,
+    AsyncResolve,
+    /// What a generator gives at its end, for what it returned.
+    LastResult,
+    /// The object of generator function `a`.
+    NewGenerator,
+    /// Nothing, when `a` is an object: what `next()` gives has to be one.
+    StepResult,
     PrivateSet,
     PrivateAdd,
 }
@@ -265,7 +286,7 @@ impl Ask {
     pub const COUNT: usize = Self::PrivateAdd as usize + 1;
 
     pub fn writes(self) -> bool {
-        matches!(self, Self::PrivateSet | Self::PrivateAdd)
+        matches!(self, Self::StepResult | Self::PrivateSet | Self::PrivateAdd)
     }
 }
 
@@ -334,6 +355,9 @@ impl Op {
                 | Op::New { .. }
                 | Op::Return { .. }
                 | Op::ReturnIs { .. }
+                | Op::Cross { .. }
+                | Op::StepInto { .. }
+                | Op::Yield { .. }
                 | Op::Leave
         )
     }
@@ -342,6 +366,7 @@ impl Op {
     pub fn targets(&self) -> impl Iterator<Item = i32> + use<> {
         let (first, second) = match *self {
             Op::Jump { to } | Op::Within { end: to, .. } => (Some(to), None),
+            Op::StepInto { item, done, .. } => (Some(item), Some(done)),
             Op::JumpOrder { yes, no, .. }
             | Op::JumpTruthy { yes, no, .. }
             | Op::JumpNumber { yes, no, .. }
@@ -378,16 +403,20 @@ impl Op {
             | Op::Free { dst, .. }
             | Op::Constructed { dst, .. }
             | Op::SuperProperty { dst, .. }
+            | Op::Mode { dst }
             | Op::PlainArray { dst, .. } => Some(dst),
             Op::Ask { what, dst, .. } => (!what.writes()).then_some(dst),
             Op::DefineProperty { .. } | Op::SwitchText { .. } | Op::TryEnter { .. } | Op::TryExit { .. } => None,
-            // A call's is written when it returns.
+            // A call's is written when it returns, as the next two's are.
             Op::Call { .. }
+            | Op::StepInto { .. }
+            | Op::Yield { .. }
             | Op::New { .. }
             | Op::JumpTest { .. }
             | Op::Switch { .. }
             | Op::Return { .. }
             | Op::ReturnIs { .. }
+            | Op::Cross { .. }
             | Op::Leave
             | Op::Store { .. }
             | Op::SetElement { .. }
@@ -413,10 +442,24 @@ impl Op {
         };
         let mut third = None;
         let (a, b) = match *self {
-            Op::Const { .. } | Op::Jump { .. } | Op::This { .. } | Op::Callee { .. } | Op::Call { .. } | Op::ReturnIs { .. } | Op::Make { .. } | Op::Given { .. } | Op::Free { .. } | Op::Leave => {
-                (None, None)
-            }
+            Op::Const { .. }
+            | Op::Jump { .. }
+            | Op::This { .. }
+            | Op::Callee { .. }
+            | Op::Call { .. }
+            | Op::ReturnIs { .. }
+            | Op::Make { .. }
+            | Op::Given { .. }
+            | Op::Free { .. }
+            | Op::Mode { .. }
+            | Op::Cross { .. }
+            | Op::Leave => (None, None),
             Op::Length { object, .. } => (Some(object), None),
+            Op::Yield { dst, src } => (Some(src), Some(dst)),
+            Op::StepInto { iterator, next, value, .. } => {
+                third = Some(value);
+                (Some(iterator), Some(next))
+            }
             Op::UnitAt { text, at, .. } => (Some(text), Some(at)),
             Op::JumpTest { src, .. } | Op::Switch { src, .. } | Op::Return { src } | Op::PlainArray { src, .. } => (Some(src), None),
             Op::New { proto, callee, .. } => (Some(proto), Some(callee)),
@@ -489,6 +532,10 @@ impl Op {
             | Op::SwitchText { .. }
             | Op::TryEnter { .. }
             | Op::TryExit { .. }
+            | Op::Mode { .. }
+            | Op::Cross { .. }
+            | Op::StepInto { .. }
+            | Op::Yield { .. }
             | Op::Leave => unreachable!("only whole functions have it"),
             Op::Move { src, .. }
             | Op::Read { src, .. }
@@ -588,6 +635,10 @@ impl Op {
             Op::Return { src } => [32, src.into(), 0, 0, 0, 0],
             Op::ReturnIs { bits } => [33, bits, 0, 0, 0, 0],
             Op::Leave => [34, 0, 0, 0, 0, 0],
+            Op::Mode { dst } => [50, dst.into(), 0, 0, 0, 0],
+            Op::Cross { enters } => [51, enters.into(), 0, 0, 0, 0],
+            Op::StepInto { iterator, next, value, item, done } => [52, iterator.into(), next.into(), value.into(), place(item), place(done)],
+            Op::Yield { dst, src } => [53, dst.into(), src.into(), 0, 0, 0],
             Op::Length { dst, object, site } => [48, dst.into(), object.into(), site.into(), 0, 0],
             Op::Free { dst, site } => [49, dst.into(), site.into(), 0, 0, 0],
             Op::Given { dst, at } => [47, dst.into(), at.into(), 0, 0, 0],
@@ -1011,6 +1062,18 @@ pub struct Context {
     /// What the function being called is called on, and itself.
     pub this: *mut u64,
     pub callee: *mut u64,
+    /// For [Op::Mode].
+    pub mode: *mut u64,
+    /// The generators whose code was called for a `for...of`, and is running: how many, and what
+    /// each interrupted. Their stacks are still their own (see [Visit]).
+    pub visiting: u64,
+    pub visits: *mut u8,
+    /// The code of the one entered last, as a call of it takes them: itself, its frame, where it
+    /// goes on, its constants, and the way in.
+    pub entered: [u64; 5],
+    /// How many calls there can be at most, and how many there are below this stack's.
+    pub most: u64,
+    pub below: u64,
     /// The functions called lately.
     pub targets: *const u8,
     /// By instruction.

@@ -977,6 +977,10 @@ impl Lower<'_> {
             | Op::SwitchText { .. }
             | Op::TryEnter { .. }
             | Op::TryExit { .. }
+            | Op::Mode { .. }
+            | Op::Cross { .. }
+            | Op::StepInto { .. }
+            | Op::Yield { .. }
             | Op::Leave => self.step_of_function(from, op),
         }
     }

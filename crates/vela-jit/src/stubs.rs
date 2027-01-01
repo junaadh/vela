@@ -50,6 +50,7 @@ pub(crate) enum Stub {
     SetProperty,
     Make,
     Add,
+    Rest,
     Element,
     SetElement,
     Construct,
@@ -61,6 +62,10 @@ pub(crate) enum Stub {
     TryExit,
     PlainArray,
     Spread,
+    StepInto,
+    StepOver,
+    StepBack,
+    StepLeft,
 }
 
 /// Those that are written here, in order.
@@ -87,6 +92,7 @@ impl Stub {
             Self::SetProperty => offset_of!(Helpers, set_property),
             Self::Make => offset_of!(Helpers, make),
             Self::Add => offset_of!(Helpers, add),
+            Self::Rest => offset_of!(Helpers, rest),
             Self::Element => offset_of!(Helpers, element),
             Self::SetElement => offset_of!(Helpers, set_element),
             Self::Construct => offset_of!(Helpers, construct),
@@ -98,6 +104,10 @@ impl Stub {
             Self::TryExit => offset_of!(Helpers, try_exit),
             Self::PlainArray => offset_of!(Helpers, plain_array),
             Self::Spread => offset_of!(Helpers, spread),
+            Self::StepInto => offset_of!(Helpers, step_into),
+            Self::StepOver => offset_of!(Helpers, step_over),
+            Self::StepBack => offset_of!(Helpers, step_back),
+            Self::StepLeft => offset_of!(Helpers, step_left),
         })
     }
 }
@@ -141,6 +151,8 @@ pub(crate) mod entered {
     pub const DONE: u64 = 1;
     pub const DUE: u64 = 2;
     pub const FAILED: u64 = 3;
+    /// It was done by code that left: how is where the function's first instruction would be.
+    pub const LEFT: u64 = 4;
 }
 
 /// Of [Stub::Enter]: the context, the frame, the instruction to go on at, the function, what it is
@@ -324,8 +336,8 @@ impl Lower<'_> {
             self.b.ins().jump(asked, &[BlockArg::Value(value)]);
         }
         self.b.switch_to_block(asked);
-        let [found, again, nothing, failed] = [(); 4].map(|()| self.b.create_block());
-        for (bits, to) in [(helpers::FOUND, found), (helpers::AGAIN, again), (bits::UNINIT, nothing), (bits::HOLE, failed)] {
+        let [found, again, left, nothing, failed] = [(); 5].map(|()| self.b.create_block());
+        for (bits, to) in [(helpers::FOUND, found), (helpers::AGAIN, again), (helpers::LEFT, left), (bits::UNINIT, nothing), (bits::HOLE, failed)] {
             let is_it = self.is(value, bits);
             let next = self.b.create_block();
             self.b.ins().brif(is_it, to, &[], next, &[]);
@@ -341,6 +353,15 @@ impl Lower<'_> {
             self.b.switch_to_block(block);
             self.enters_not(why);
         }
+        self.b.switch_to_block(left);
+        // As [vela_vm::tier::Helpers::step_left] has it: the slots, and where the result goes.
+        let dst = self.b.ins().band_imm_u(call, 0xffff);
+        let dst = self.b.ins().ishl_imm_u(dst, 32);
+        let more = self.b.ins().bor(slots, dst);
+        self.ask(Stub::StepLeft, back, frame, more);
+        let how = self.load(given, offset_of!(Context, entered));
+        let (none, why) = (self.bits(0), self.bits(entered::LEFT));
+        self.b.ins().return_(&[none, why, how, none, none]);
         self.b.switch_to_block(found);
         self.goes_to(Stub::Enter, args);
         self.b.switch_to_block(again);

@@ -19,7 +19,7 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch, Variab
 use std::collections::{BTreeMap, HashMap};
 use std::mem::offset_of;
 use vela_vm::tier::orders::{EQUAL, LOOSE, STRICT};
-use vela_vm::tier::{Arith, Ask, Bitwise, Callee, Cases, Context, Frame, Helpers, Kind, Make, Op, Operand, Region, bits, layout, leaves, left, ways};
+use vela_vm::tier::{Arith, Ask, Bitwise, Callee, Cases, Context, Frame, Helpers, Kind, Make, Op, Operand, Region, bits, helpers, layout, leaves, left, ways};
 
 /// How many arguments a call has: known, or found when it runs, as with a spread.
 #[derive(Clone, Copy)]
@@ -546,7 +546,7 @@ impl<'a> Lower<'a> {
         self.b.switch_to_block(others);
         let (x, y) = (self.boxed(a), self.boxed(c));
         let op_number = self.b.ins().iconst(I64, op as i64);
-        let value = self.ask(Stub::Arith, x, y, op_number);
+        let value = self.ask(if op == Arith::Rem { Stub::Rest } else { Stub::Arith }, x, y, op_number);
         let none = self.is(value, bits::HOLE);
         if op != Arith::Add {
             self.b.ins().brif(none, leave, &[], done, &[BlockArg::Value(value)]);
@@ -775,7 +775,16 @@ impl<'a> Lower<'a> {
             self.b.ins().brif(is_it, to, &[], other, &[]);
             self.b.switch_to_block(other);
         }
-        self.b.ins().jump(leave, &[]);
+        // It left, and the frames are the interpreter's.
+        let left = self.b.create_block();
+        self.b.set_cold_block(left);
+        let how_left = self.b.append_block_param(left, I64);
+        if to == from + 1 {
+            let is_it = self.b.ins().icmp_imm_u(IntCC::Equal, constants, entered::LEFT as i64);
+            self.b.ins().brif(is_it, left, &[BlockArg::Value(entry)], leave, &[]);
+        } else {
+            self.b.ins().jump(leave, &[]);
+        }
 
         self.b.switch_to_block(goes);
         let top = self.b.ins().iadd_imm_s(self.frame, i64::from(slots) * 8);
@@ -783,12 +792,10 @@ impl<'a> Lower<'a> {
         let signature = self.own().codes;
         let call = self.b.ins().call_indirect(signature, code, &[given, top, entry, constants, called, callee, this]);
         let &[how, value] = self.b.inst_results(call) else { unreachable!("it gives two") };
-        // It left, and the frames are the interpreter's.
-        let (left, back) = (self.b.create_block(), self.b.create_block());
-        self.b.set_cold_block(left);
-        self.b.ins().brif(how, left, &[], back, &[]);
+        let back = self.b.create_block();
+        self.b.ins().brif(how, left, &[BlockArg::Value(how)], back, &[]);
         self.b.switch_to_block(left);
-        self.b.ins().return_(&[how, how]);
+        self.b.ins().return_(&[how_left, how_left]);
         self.b.switch_to_block(back);
         let depth = self.load(given, offset_of!(Context, depth));
         let depth = self.b.ins().iadd_imm_s(depth, -1);
@@ -804,9 +811,28 @@ impl<'a> Lower<'a> {
                 let leave = self.planned(from);
                 self.b.ins().jump(leave, &[]);
             }
-            Op::This { dst } | Op::Callee { dst } => {
+            Op::Cross { .. } => {
+                let leave = self.leaves_as(from, left::CROSSES);
+                self.b.ins().jump(leave, &[]);
+            }
+            Op::StepInto { iterator, next, value, item, done } => self.step_into(from, iterator, next, value, item, done),
+            Op::Yield { dst, src } => {
+                let value = self.value(src);
+                let visiting = self.field_of_context(offset_of!(Context, visiting));
+                let back = self.b.create_block();
+                let leave = self.leaves_as(from, left::CROSSES);
+                self.b.ins().brif(visiting, back, &[], leave, &[]);
+                self.b.switch_to_block(back);
+                let at = self.instruction(from + 1);
+                let dst = self.b.ins().iconst(I64, i64::from(dst));
+                self.ask(Stub::StepBack, at, dst, dst);
+                let yielded = self.b.ins().iconst(I64, left::YIELDED as i64);
+                self.b.ins().return_(&[yielded, value]);
+            }
+            Op::This { dst } | Op::Callee { dst } | Op::Mode { dst } => {
                 let at = match op {
                     Op::This { .. } => offset_of!(Context, this),
+                    Op::Mode { .. } => offset_of!(Context, mode),
                     _ => offset_of!(Context, callee),
                 };
                 let place = self.field_of_context(at);
@@ -935,7 +961,7 @@ impl<'a> Lower<'a> {
                 if !what.writes() {
                     self.set(dst, Side::Boxed(answer));
                 }
-                if matches!(what, Ask::ArrayPush | Ask::ArrayExtend | Ask::PrivateAdd) {
+                if matches!(what, Ask::ArrayPush | Ask::ArrayExtend | Ask::PrivateAdd | Ask::AsyncStart | Ask::AsyncAwait | Ask::AsyncResolve | Ask::LastResult | Ask::NewGenerator) {
                     self.collects(from + 1);
                 }
             }
@@ -993,6 +1019,59 @@ impl<'a> Lower<'a> {
             }
             _ => unreachable!("`Lower::step` does the others"),
         }
+    }
+
+    /// A step of `for...of`. The code of a generator is called on the generator's own stack, and
+    /// returns where it yields.
+    fn step_into(&mut self, from: i32, iterator: u16, next: u16, value: u16, item: i32, done: i32) {
+        let given = self.given;
+        let (iterator, next) = (self.value(iterator), self.value(next));
+        let place = self.b.ins().iadd_imm_s(self.frame, i64::from(value) * 8);
+        let how = self.ask(Stub::StepInto, iterator, next, place);
+        let (is_item, is_done) = (self.target(from, item), self.target(from, done));
+        let (goes, other, over, back, left) = (self.b.create_block(), self.b.create_block(), self.b.create_block(), self.b.create_block(), self.b.create_block());
+        self.b.set_cold_block(left);
+        let is_step = self.b.ins().icmp_imm_u(IntCC::Equal, how, helpers::STEPS as i64);
+        self.b.ins().brif(is_step, goes, &[], other, &[]);
+
+        self.b.switch_to_block(goes);
+        let [code, frame, at, constants, way] = [0, 1, 2, 3, 4].map(|at| self.load(given, offset_of!(Context, entered) + at * 8));
+        let undefined = self.bits(bits::UNDEFINED);
+        let signature = self.own().codes;
+        let call = self.b.ins().call_indirect(signature, code, &[given, frame, at, constants, way, undefined, undefined]);
+        let &[gave, yielded] = self.b.inst_results(call) else { unreachable!("it gives two") };
+        let is_back = self.b.ins().icmp_imm_u(IntCC::Equal, gave, left::YIELDED as i64);
+        let ended = self.b.create_block();
+        self.b.ins().brif(is_back, back, &[], ended, &[]);
+        self.b.switch_to_block(back);
+        self.store(yielded, self.frame, usize::from(value) * 8);
+        self.b.ins().jump(is_item, &[]);
+        self.b.switch_to_block(ended);
+        self.b.ins().brif(gave, left, &[], over, &[]);
+        self.b.switch_to_block(over);
+        self.ask(Stub::StepOver, given, given, given);
+        self.b.ins().jump(is_done, &[]);
+        self.b.switch_to_block(left);
+        let at = self.instruction(from);
+        let slots = i64::from(self.own().function.slots);
+        let slots = self.b.ins().iconst(I64, slots);
+        self.ask(Stub::StepLeft, at, self.frame, slots);
+        self.b.ins().return_(&[gave, gave]);
+
+        // One of the runtime's, which is done.
+        self.b.switch_to_block(other);
+        let ends = self.b.create_block();
+        let is_it = self.b.ins().icmp_imm_u(IntCC::Equal, how, helpers::ITEM as i64);
+        let has = self.b.create_block();
+        self.b.ins().brif(is_it, has, &[], ends, &[]);
+        self.b.switch_to_block(has);
+        // A pair is a new array.
+        self.collects(item);
+        self.b.ins().jump(is_item, &[]);
+        self.b.switch_to_block(ends);
+        let leave = self.leaves_as(from, left::CROSSES);
+        let is_it = self.b.ins().icmp_imm_u(IntCC::Equal, how, helpers::OVER as i64);
+        self.b.ins().brif(is_it, is_done, &[], leave, &[]);
     }
 
     fn gives_back(&mut self, value: Value) {

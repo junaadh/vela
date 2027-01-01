@@ -146,6 +146,10 @@ impl Kinds {
             | Op::SwitchText { .. }
             | Op::TryEnter { .. }
             | Op::TryExit { .. }
+            | Op::Mode { .. }
+            | Op::Cross { .. }
+            | Op::StepInto { .. }
+            | Op::Yield { .. }
             | Op::Leave => unreachable!("only whole functions have it"),
         }
     }

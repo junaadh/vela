@@ -11,7 +11,7 @@ use std::sync::Arc;
 use vela_sys::executable::Executable;
 use vela_vm::tier::{Region, bits, layout, layout_of_calls};
 
-const MAGIC: &[u8; 8] = b"VELAAOT2";
+const MAGIC: &[u8; 8] = b"VELAAOT3";
 
 /// What the code depends on beside its region: the processor, the system, and how values and
 /// steps look (the version covers what the steps mean).

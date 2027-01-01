@@ -1494,6 +1494,8 @@ pub struct Vm {
     /// The instructions that called JavaScript for something they need, the innermost
     /// last (see `Awaiting`).
     awaiting: Vec<Awaiting>,
+    /// The generators that compiled code steps through (see [tier::Visit]).
+    visits: Vec<tier::Visit>,
     /// The host's handles are good while this stays the same: it moves on whenever
     /// JavaScript runs and whenever a host call returns (see [api]).
     epoch: u32,

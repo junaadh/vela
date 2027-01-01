@@ -423,7 +423,22 @@ React `renderToString` of 150 rows went from 2.79 to 2.75 ms. A LOS login went f
    | Richards | 189 | 84 | 6 |
 
    - *Spread:* the array's elements are put above the frame, and the rest is a call like any other. 200,000 calls `f(...a)`: 3.6 ms in the interpreter, 2.4 with code.
-   - *What it does not have:* the step into a generator or an `await`, `forEach` and its kin, `call`, `apply` and bound functions. Loops of the first two are 10 to 15% slower than in the interpreter, as they go in and out each time. No function is put into another, which is most of what Node still has over this.
+   - *Generators:* a step of `for...of`, or `next()`, calls the code of the generator on the generator's own stack, and `yield` returns from it. Resuming by the interpreter puts that stack in the place of the other, which is most of what it costs; here that is done only when the code has to leave (`Vm::settle`). An `await` does go to the other stack, but on into code there, not by way of the interpreter's loop.
+
+   ms, fastest of 25 (2027-01-01, Node 26.15.1, one sitting). *Before* is code that went in and out at each step:
+
+   | | Interpreter | Before | With code | Node |
+   |---|---|---|---|---|
+   | `for...of` over a generator, 200,000 steps | 5.8 | 6.1 | 2.9 | 1.4 |
+   | the same with arithmetic in it, 100,000 | 5.4 | 10.8 | 3.0 | 2.9 |
+   | 30,000 generators of 3 steps | 5.8 | 8.9 | 3.7 | 1.0 |
+   | `g.next()`, 200,000 | 8.1 | 14.7 | 4.7 | 1.4 |
+   | through a `yield*`, 100,000 | 8.2 | 11.9 | 7.2 | 1.5 |
+   | entries of a `Map`, 100,000 | 3.1 | 3.7 | 2.1 | 0.3 |
+   | `await` of a number, 100,000 | 2.4 | 2.4 | 2.4 | 1.6 |
+   | `await` of an `async` call, 50,000 | 2.9 | 3.9 | 2.5 | 1.0 |
+
+   - *What it does not have:* `forEach` and its kin, `call`, `apply` and bound functions. No function is put into another, which is most of what Node still has over this.
 5. **All of a program ahead of time. Begun 2027-01-01:**
    - Functions of the archive are in place from the first run of each, also those of files that `require` loads. What differs each time a program is loaded (strings, numbers of functions, tables) is not in the code: it gets them when it runs.
    - An archive finds a function by 16 bytes of hash. TypeScript is 14,459 functions and loops in 72 MB, 5 KB each. It starts no sooner than one without, by more than the noise; its first parse is 6 to 28% shorter, later ones are about the same.

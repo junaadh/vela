@@ -1,0 +1,70 @@
+range 1225
+range 1225
+empty 0
+empty 0
+break in,0,1,2,3,out
+break in,0,1,2,3,out
+throw in loop in,out,x3
+throw in loop in,out,x3
+throws 21at 7at bad (jit_generators.cjs:12:64)|at bad.next (<anonymous>)|at jit_generators.cjs:13:51|at run (jit_generators.cjs:4:86)
+throws 21at 7at bad (jit_generators.cjs:12:64)|at bad.next (<anonymous>)|at jit_generators.cjs:13:51|at run (jit_generators.cjs:4:86)
+throws next 3at 3at bad (jit_generators.cjs:12:64)|at bad.next (<anonymous>)|at jit_generators.cjs:14:79|at run (jit_generators.cjs:4:86){"done":true}
+throws next 3at 3at bad (jit_generators.cjs:12:64)|at bad.next (<anonymous>)|at jit_generators.cjs:14:79|at run (jit_generators.cjs:4:86){"done":true}
+trace at f (jit_generators.cjs:15:46)|at f (jit_generators.cjs:15:69)|at f (jit_generators.cjs:15:69)|at deep (jit_generators.cjs:15:128)
+trace at f (jit_generators.cjs:15:46)|at f (jit_generators.cjs:15:69)|at f (jit_generators.cjs:15:69)|at deep (jit_generators.cjs:15:128)
+sent first|1,number|a,string|,undefined|,object|1.5,number|0,number
+sent first|1,number|a,string|,undefined|,object|1.5,number|59,number
+throw into 0,1,caught E,2,9,true
+throw into 0,1,caught E,2,9,true
+running 1,TypeError,Generator is already running
+running 1,TypeError,Generator is already running
+tree 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+tree 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+nested 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 
+nested 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 
+too deep RangeError: Maximum call stack size exceededtrue
+too deep skipped
+results [{"value":0,"done":false},{"value":1,"done":false},{"done":true},{"done":true}]
+results [{"value":0,"done":false},{"value":1,"done":false},{"done":true},{"done":true}]
+returned [{"value":1,"done":false},{"value":2,"done":true},{"done":true}]1
+returned [{"value":1,"done":false},{"value":2,"done":true},{"done":true}]1
+two at once 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 9:9 10111213141516171819
+two at once 0:0 1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8 9:9 10111213141516171819
+makes 91090
+makes 91090
+map 1a2b4d124abd
+map 1a2b4d124abd
+set 1231112
+set 1231112
+own iterator 36
+own iterator 36
+no object TypeError: Iterator result 1 is not an object
+no object TypeError: Iterator result 1 is not an object
+rest 2,-0,2,-1,1.5,1,NaN,-0,NaN,3,2147466840
+rest 2,-0,2,-1,1.5,1,NaN,-0,NaN,3,1589463915
+class 18
+class 18
+args 10
+args 10
+changed next 10
+changed next 10
+await 4950
+await 4950
+async call 5050
+async call 5050
+promise 1225
+promise 1225
+rejects TypeError: no 40 at fails (jit_generators.cjs:42:59)|at async wait (jit_generators.cjs:41:76)|at async jit_generators.cjs:53:67
+rejects TypeError: no 40 at fails (jit_generators.cjs:42:59)|at async wait (jit_generators.cjs:41:76)|at async jit_generators.cjs:53:67
+thenable 45
+thenable 45
+together 435,780,190
+together 435,780,190
+async generator 780
+async generator 780
+for await of 6
+for await of 6
+finally 0,20,40,no 40,at fails (jit_generators.cjs:42:59)
+finally 0,20,40,no 40,at fails (jit_generators.cjs:42:59)
+order a0,b0,a1,b1,a2,b2,b3
+order a0,b0,a1,b1,a2,b2,b3

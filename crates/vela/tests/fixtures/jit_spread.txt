@@ -328,5 +328,5 @@ throws RangeError: r1
 throws RangeError: rundefined
 throws RangeError: r1
 throws RangeError: rundefined
-where at f (jit_spread.cjs:20:37)|at /Users/moosa.junad/Developer/rust/vela/crates/vela/tests/fixtures/jit_spread.cjs:20:145
-where at f (jit_spread.cjs:20:37)|at /Users/moosa.junad/Developer/rust/vela/crates/vela/tests/fixtures/jit_spread.cjs:20:145
+where at f (jit_spread.cjs:20:37)|at jit_spread.cjs:20:155
+where at f (jit_spread.cjs:20:37)|at jit_spread.cjs:20:155

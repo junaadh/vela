@@ -17,5 +17,5 @@ class A { constructor(...a) { this.n = a.length; } who(...a) { return 'A' + a.le
 run('class', a => { const b = new B(...a); return b.n + b.who(...a); }, [[]], [[1, 2]], [long]); run('needsnew', a => A(...a), [[1]]);
 run('change', () => { const a = [1, 2]; const f = (x, y, z) => { a.push(3); return x + y + (z ?? 0); }; return f(...a) + f(...a); }, []);
 run('throws', a => { const f = (x) => { throw new RangeError('r' + x); }; return f(...a); }, [[1]], [[]]);
-run('where', a => { const f = () => new Error('e').stack.split('\n').slice(1, 3).map(l => l.trim().replace(/\(.*[\\/]/, '(')).join('|'); return f(...a); }, [[1]]);
+run('where', a => { const f = () => new Error('e').stack.split('\n').slice(1, 3).map(l => l.trim().replace(/(\(|at )[^ ]*[\\/]/, '$1')).join('|'); return f(...a); }, [[1]]);
 console.log(out.join('\n'));

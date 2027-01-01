@@ -677,6 +677,12 @@ pub(crate) fn js_rem(x: f64, y: f64) -> f64 {
         let r = a % b;
         return if r == 0 && x.is_sign_negative() { -0.0 } else { f64::from(r) };
     }
+    // A division of whole numbers is many times quicker than `fmod`.
+    let (a, b) = (x as i64, y as i64);
+    if a as f64 == x && b as f64 == y && b != 0 && a.unsigned_abs() <= 1 << 53 && b.unsigned_abs() <= 1 << 53 {
+        let r = a % b;
+        return if r == 0 && x.is_sign_negative() { -0.0 } else { r as f64 };
+    }
     x % y
 }
 

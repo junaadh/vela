@@ -15,9 +15,12 @@ use super::*;
 use crate::heap::direct::Direct;
 use crate::heap::targets::Target as Known;
 use crate::load::FuncInfo;
+use std::ops::Range;
 use crate::switch;
+use crate::task::TaskState;
 use crate::value::V;
 use crate::{Host, Limits, RunError};
+use vela_ir::AsyncOp;
 
 /// How many registers there are above every frame that code runs in: room for a call's arguments,
 /// so that they are put there before anything is asked.
@@ -27,6 +30,10 @@ pub(crate) const ENTRY: u32 = 1 << 31;
 /// How many calls of compiled code are on the machine's stack at most: the interpreter's frames
 /// have no such limit, and code leaves when it is reached.
 const NESTED: usize = 512;
+/// How many calls a generator has room for at least, once its code was called.
+const CALLS_OF_ONE: usize = 8;
+/// How many registers a stack has above a frame that code left often at a call.
+const ROOM: usize = ABOVE + 256;
 /// The same, with [ENTRY]: at a function's first instruction, for when it first runs.
 pub(crate) const FIRST: u32 = 1 << 30;
 /// How often a function is seen where time goes before it is compiled.
@@ -91,7 +98,11 @@ pub mod left {
     pub const DUE: u64 = 3;
     /// It did part of it, which failed: `Heap::failed`.
     pub const FAILED: u64 = 4;
-    pub const NO_STEPS: u64 = 5;
+    /// It is an [Op::Cross].
+    pub const CROSSES: u64 = 5;
+    pub const NO_STEPS: u64 = 6;
+    /// All of it, for who called it by [Helpers::step_into]: it yields the value.
+    pub const YIELDED: u64 = 1;
 }
 
 /// What the code calls. None of these runs JavaScript or collects.
@@ -138,6 +149,8 @@ pub struct Helpers {
     pub make: Helper,
     /// `a + b` of primitives that are not both numbers; [bits::HOLE] for others.
     pub add: Helper,
+    /// `a % b` of numbers; [bits::HOLE] for others.
+    pub rest: Helper,
     /// The element of the first at the second, of any value; [bits::HOLE] when JavaScript runs.
     pub element: Helper,
     /// Writes the third there; 0 when it did not.
@@ -167,19 +180,34 @@ pub struct Helpers {
     pub plain_array: Helper,
     /// Spreads the last argument of a call.
     pub spread: Helper,
+    /// The next of the first, an iterator whose `next` is the second, for the slot at the third:
+    /// [helpers::ITEM] when it is there, [helpers::OVER] after the last, and [helpers::STEPS] when the
+    /// code at [Context::entered] gives it: 0 when it takes more.
+    pub step_into: Helper,
+    /// Of that code, which is done; and when it yields, with the instruction it goes on at and the
+    /// slot for what it is sent.
+    pub step_over: Helper,
+    pub step_back: Helper,
+    /// It left otherwise: the instruction that called it, the frame and its slots.
+    pub step_left: Helper,
 }
 
 pub mod helpers {
     /// No value of a program's has these bits: a cell is not one.
     pub const FOUND: u64 = super::super::bits::CELL_TOP << super::super::bits::CELL_SHIFT;
     pub const AGAIN: u64 = FOUND + 1;
+    /// The code it called left, and [Context::entered] has how.
+    pub const LEFT: u64 = FOUND + 2;
+    pub const ITEM: u64 = 1;
+    pub const OVER: u64 = 2;
+    pub const STEPS: u64 = 3;
 }
 
-static HELPERS: Helpers = Helpers { unit_at, length, same, alike, free, truthy, is, property, method, set_property, look_up, call_other, getter, construct_super, make, add, element, set_element, construct, constructed, super_property, asks: ASKS, define_property, find_case, try_enter, try_exit, plain_array, spread };
+static HELPERS: Helpers = Helpers { unit_at, length, same, alike, free, truthy, is, property, method, set_property, look_up, call_other, getter, construct_super, make, add, rest, element, set_element, construct, constructed, super_property, asks: ASKS, define_property, find_case, try_enter, try_exit, plain_array, spread, step_into, step_over, step_back, step_left };
 
 /// In the order of [Ask].
 const ASKS: [Helper; Ask::COUNT] =
-    [type_of, instance_of, has, private_get, for_in_still, walk_next, walk_item, iterator_method, array_push, array_extend, private_set, private_add];
+    [type_of, instance_of, has, private_get, for_in_still, walk_next, walk_item, iterator_method, array_push, array_extend, async_start, async_await, async_resolve, last_result, new_generator, step_result, private_set, private_add];
 
 /// # Safety
 ///
@@ -372,6 +400,11 @@ extern "C" fn add(context: *mut Context, a: u64, b: u64, _: u64) -> u64 {
     // SAFETY: as in `property`.
     unsafe { made(context, heap) };
     sum.map_or(bits::HOLE, Val::raw_bits)
+}
+
+extern "C" fn rest(_: *mut Context, a: u64, b: u64, _: u64) -> u64 {
+    let numbers = Val::from_raw(a).as_num().zip(Val::from_raw(b).as_num());
+    numbers.map_or(bits::HOLE, |(a, b)| Val::num_compact(crate::value::js_rem(a, b)).raw_bits())
 }
 
 extern "C" fn element(context: *mut Context, target: u64, key: u64, _: u64) -> u64 {
@@ -593,6 +626,267 @@ extern "C" fn array_push(context: *mut Context, array: u64, value: u64, _: u64) 
     if pushed { array } else { bits::HOLE }
 }
 
+/// The step of an async function, where that runs nothing and no hook is told.
+fn async_step(context: *mut Context, step: AsyncOp, promise: u64, value: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let heap = unsafe { heap(context) };
+    // What failed did nothing, and fails again.
+    let done = heap.async_step(step, [Val::from_raw(promise), Val::from_raw(value)]).ok().flatten();
+    // SAFETY: as in `property`.
+    unsafe { made(context, heap) };
+    done.map_or(bits::HOLE, Val::raw_bits)
+}
+
+extern "C" fn async_start(context: *mut Context, _: u64, _: u64, _: u64) -> u64 {
+    async_step(context, AsyncOp::Start, bits::UNDEFINED, bits::UNDEFINED)
+}
+
+extern "C" fn async_await(context: *mut Context, promise: u64, value: u64, _: u64) -> u64 {
+    async_step(context, AsyncOp::Await, promise, value)
+}
+
+extern "C" fn async_resolve(context: *mut Context, promise: u64, value: u64, _: u64) -> u64 {
+    async_step(context, AsyncOp::Resolve, promise, value)
+}
+
+extern "C" fn last_result(context: *mut Context, value: u64, _: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let (heap, program) = unsafe { (heap(context), program(context)) };
+    // SAFETY: the context is the running code's own.
+    let depth = unsafe { (*context).depth };
+    // SAFETY: the visits are the `Vm`'s.
+    let looped = match unsafe { visits(context) }.last() {
+        Some(visit) => visit.looped,
+        None => heap.tasks.running.last().is_some_and(|&index| heap.tasks.items[index as usize].step.is_some()),
+    };
+    // A loop takes none.
+    if depth == 0 && looped {
+        return bits::UNDEFINED;
+    }
+    let made_it = heap.new_iterator_result(program.pool(), Val::from_raw(value), true);
+    // SAFETY: as in `property`.
+    unsafe { made(context, heap) };
+    made_it.map_or(bits::HOLE, Val::raw_bits)
+}
+
+extern "C" fn new_generator(context: *mut Context, callee: u64, _: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let heap = unsafe { heap(context) };
+    let new = heap.try_new_generator(Val::from_raw(callee));
+    // SAFETY: as in `property`.
+    unsafe { made(context, heap) };
+    new.map_or(bits::HOLE, Val::raw_bits)
+}
+
+extern "C" fn step_result(_: *mut Context, result: u64, _: u64, _: u64) -> u64 {
+    if Val::from_raw(result).converts() { bits::UNDEFINED } else { bits::HOLE }
+}
+
+/// A generator whose code was called for a step of a `for...of` or for `next()`, and has neither
+/// yielded nor returned. Its stack did not take the place of the `Vm`'s, which is most of what resuming costs:
+/// the context has the generator's, and this what it had before. When the code leaves instead,
+/// [Vm::settle] does what was left out.
+pub(crate) struct Visit {
+    task: u32,
+    regs: *mut u64,
+    last_top: *mut u64,
+    frames: *mut u8,
+    depth: u64,
+    deepest: u64,
+    handlers: *mut u8,
+    below: u64,
+    /// For a `for...of`, which takes the value itself.
+    looped: bool,
+    /// The `StepNext`, or where the call of `next` goes on and the slot for what that gives; and the
+    /// frame: known once the code left.
+    from: u32,
+    dst: u32,
+    frame: Range<u32>,
+}
+
+/// How many generators are visited one from another at most, each on the machine's stack.
+const VISITS: usize = 32;
+
+/// # Safety
+///
+/// As [heap].
+unsafe fn visits<'a>(context: *mut Context) -> &'a mut Vec<Visit> {
+    // SAFETY: the `Vm`'s, which nothing else has while compiled code runs.
+    unsafe { &mut *(*context).visits.cast::<Vec<Visit>>() }
+}
+
+extern "C" fn step_into(context: *mut Context, iterator: u64, next: u64, place: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let (heap, program) = unsafe { (heap(context), program(context)) };
+    let (iterator, next) = (Val::from_raw(iterator), Val::from_raw(next));
+    if !heap.is_generator_next(next) {
+        if !heap.is_builtin_next(next) {
+            return 0;
+        }
+        let step = heap.step_builtin(program.pool(), iterator, next);
+        // SAFETY: as in `property`.
+        unsafe { made(context, heap) };
+        return match step {
+            Ok(Ok(Some(item))) => {
+                // SAFETY: a slot of the code's own frame.
+                unsafe { *(place as *mut Val) = item };
+                helpers::ITEM
+            }
+            Ok(Ok(None)) => helpers::OVER,
+            // What failed did nothing, and fails again.
+            Ok(Err(())) | Err(_) => 0,
+        };
+    }
+    visit(context, iterator, Val::UNDEFINED, true)
+}
+
+/// Goes to the stack of generator `iterator`, sending it `sent`: [helpers::STEPS], with its code in
+/// [Context::entered]; 0 when that is the interpreter's to do.
+fn visit(context: *mut Context, iterator: Val, sent: Val, looped: bool) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let (heap, program) = unsafe { (heap(context), program(context)) };
+    let index = heap.task_of(iterator);
+    if heap.is_promise(iterator) || heap.is_async_generator_task(index) {
+        return 0;
+    }
+    // SAFETY: the context is the running code's own, and the visits are the `Vm`'s.
+    let (context, visits) = unsafe { (&mut *context, visits(context)) };
+    let Some(task) = heap.tasks.items.get_mut(index as usize) else { return 0 };
+    let way = program.natives.functions.way(task.pc as usize);
+    if !matches!(task.state, TaskState::Start | TaskState::Suspended)
+        || task.program_base != program.func_base
+        || task.realm != Val::UNDEFINED
+        || task.data.is_array()
+        || way.code == 0
+        // SAFETY: the constants of code that is there start with the slots of its frame.
+        || unsafe { *way.constants } != u64::from(task.top)
+        || visits.len() == VISITS
+        || context.steps == 0
+        || context.depth >= context.deepest
+        || context.depth + context.below >= context.most
+    {
+        return 0;
+    }
+    context.steps -= 1;
+    let room = task.top as usize + ABOVE;
+    if task.regs.len() < room {
+        task.regs.resize(room * 2, Val::UNDEFINED);
+    }
+    if task.frames.capacity() < CALLS_OF_ONE {
+        task.frames.reserve(CALLS_OF_ONE);
+    }
+    visits.push(Visit {
+        task: index,
+        regs: context.regs,
+        last_top: context.last_top,
+        frames: context.frames,
+        depth: context.depth,
+        deepest: context.deepest,
+        handlers: context.handlers,
+        below: context.below,
+        looped,
+        dst: 0,
+        from: 0,
+        frame: 0..0,
+    });
+    let regs: *mut u64 = task.regs.as_mut_ptr().cast();
+    context.visiting += 1;
+    // What may still be nested on the machine's stack is what was left of it.
+    let nests = context.deepest - context.depth - 1;
+    context.below += context.depth + 1;
+    context.regs = regs;
+    context.last_top = regs.wrapping_add(task.regs.len() - ABOVE);
+    context.frames = task.frames.as_mut_ptr().cast();
+    context.depth = task.frames.len() as u64;
+    context.deepest = (task.frames.capacity() as u64).min(context.depth + nests);
+    context.handlers = (&raw mut task.handlers).cast();
+    task.regs[task.dst as usize] = sent;
+    task.state = TaskState::Running;
+    // SAFETY: the `Vm`'s.
+    unsafe { *context.mode = Val::num(0.0).raw_bits() };
+    context.entered = [way.code & ((1 << ways::SHIFT) - 1), regs as u64, task.pc.into(), way.constants as u64, (way.code >> ways::SHIFT).max(ways::START)];
+    heap.tasks.running.push(index);
+    helpers::STEPS
+}
+
+/// Back on the stack that the last of [visits] interrupted: its task.
+fn end_visit(context: *mut Context) -> u32 {
+    // SAFETY: as in `step_into`.
+    let (heap, context, visits) = unsafe { (heap(context), &mut *context, visits(context)) };
+    let visit = visits.pop().expect("the code is that of one");
+    context.visiting -= 1;
+    (context.regs, context.last_top, context.frames) = (visit.regs, visit.last_top, visit.frames);
+    (context.depth, context.deepest, context.handlers, context.below) = (visit.depth, visit.deepest, visit.handlers, visit.below);
+    heap.tasks.running.pop();
+    visit.task
+}
+
+extern "C" fn step_over(context: *mut Context, _: u64, _: u64, _: u64) -> u64 {
+    let task = end_visit(context);
+    // SAFETY: as in `unit_at`.
+    unsafe { heap(context) }.tasks.finish(task);
+    0
+}
+
+extern "C" fn step_back(context: *mut Context, at: u64, dst: u64, _: u64) -> u64 {
+    let task = end_visit(context);
+    // SAFETY: as in `unit_at`.
+    let task = &mut unsafe { heap(context) }.tasks.items[task as usize];
+    (task.pc, task.dst) = (at as u32, dst as u16);
+    task.state = TaskState::Suspended;
+    0
+}
+
+extern "C" fn step_left(context: *mut Context, from: u64, frame: u64, slots: u64) -> u64 {
+    // SAFETY: as in `step_into`.
+    let (context, visits) = unsafe { (&mut *context, visits(context)) };
+    // The innermost is the first to be left.
+    context.visiting -= 1;
+    let visit = &mut visits[context.visiting as usize];
+    let base = (frame - visit.regs as u64) as u32 / size_of::<Val>() as u32;
+    (visit.from, visit.dst, visit.frame) = (from as u32, (slots >> 32) as u32, base..base + slots as u32);
+    0
+}
+
+/// `next(sent)` of a generator with code to go on with: what it gives, or [helpers::LEFT].
+fn generator_next(context: *mut Context, iterator: Val, sent: Val) -> Option<u64> {
+    if visit(context, iterator, sent, false) != helpers::STEPS {
+        return None;
+    }
+    // SAFETY: the context is the running code's own; its stubs are there, as in `run_native`; and
+    // `visit` gives what the code takes.
+    let gave = unsafe {
+        let [code, frame, at, constants, way] = (*context).entered;
+        let shim = std::mem::transmute::<*const u8, Shim>(*(*context).stubs);
+        shim(context, frame as *mut u64, at, constants as *const u64, way, bits::UNDEFINED, bits::UNDEFINED, code as *const u8)
+    };
+    Some(match gave.how {
+        left::RETURNED => {
+            step_over(context, 0, 0, 0);
+            gave.value
+        }
+        left::YIELDED => {
+            // SAFETY: as in `unit_at`.
+            let (heap, program) = unsafe { (heap(context), program(context)) };
+            let made_it = heap.new_iterator_result(program.pool(), Val::from_raw(gave.value), false);
+            // SAFETY: as in `property`.
+            unsafe { made(context, heap) };
+            made_it.map_or_else(
+                |error| {
+                    heap.failed = Some(error);
+                    bits::HOLE
+                },
+                Val::raw_bits,
+            )
+        }
+        how => {
+            // SAFETY: as above.
+            unsafe { (*context).entered[0] = how };
+            helpers::LEFT
+        }
+    })
+}
+
 extern "C" fn array_extend(context: *mut Context, array: u64, from: u64, _: u64) -> u64 {
     // SAFETY: as in `unit_at`.
     let heap = unsafe { heap(context) };
@@ -747,6 +1041,12 @@ unsafe fn made(context: *mut Context, heap: &mut Heap) {
 }
 
 extern "C" fn call_other(context: *mut Context, callee: u64, this: u64, args: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    if unsafe { heap(context) }.is_generator_next(Val::from_raw(callee)) {
+        // SAFETY: the code's own.
+        let sent = unsafe { arguments(args) }.first().copied().unwrap_or(Val::UNDEFINED);
+        return generator_next(context, Val::from_raw(this), sent).unwrap_or(bits::UNINIT);
+    }
     if look_up(context, callee, this, args) == helpers::FOUND {
         return helpers::FOUND;
     }
@@ -838,6 +1138,27 @@ pub(super) fn op(program: &Program, insn: Insn, pc: usize, start: usize, names: 
     Some(match insn {
         Insn::This { dst, .. } => Op::This { dst },
         Insn::Callee { dst } => Op::Callee { dst },
+        Insn::ResumeMode { dst } => Op::Mode { dst },
+        Insn::LastResult { dst, src } => Op::Ask { what: Ask::LastResult, dst, a: src, b: src, c: src },
+        Insn::NewGenerator { dst, callee } => Op::Ask { what: Ask::NewGenerator, dst, a: callee, b: callee, c: callee },
+        Insn::StepResult { result } => Op::Ask { what: Ask::StepResult, dst: 0, a: result, b: result, c: result },
+        Insn::Yield { dst, src } => Op::Yield { dst, src },
+        Insn::StepNext { iterator, next } => {
+            let (item, done) = program.steps_over(pc)?;
+            let (Insn::GetProp { dst: value, .. } | Insn::GetPropGet { dst: value, .. }) = program.insn(item)? else { return None };
+            Op::StepInto { iterator, next, value, item: place(item + 1, start), done: place(done, start) }
+        }
+        Insn::AsyncStep { dst, args } => {
+            let what = match AsyncOp::ALL.get(operand(args)? as usize)?.0 {
+                AsyncOp::Start => Ask::AsyncStart,
+                AsyncOp::Await => Ask::AsyncAwait,
+                AsyncOp::Resolve => Ask::AsyncResolve,
+                AsyncOp::Reject => return None,
+            };
+            // The first of two it has not got is not looked at.
+            let given = |at| if at < operand(args + 1)? { slot(args + 2 + at) } else { Some(dst) };
+            Op::Ask { what, dst, a: given(0)?, b: given(1)?, c: dst }
+        }
         Insn::UnitAt { point, dst, text, at } => Op::UnitAt { point, dst, text, at },
         Insn::ShortStr { units, dst } => Op::Const { dst, bits: Val::short(crate::value::Short::from_padded(units)).raw_bits() },
         Insn::Str { dst, value } => Op::Given { dst, at: names.value(program.string_constant(value)?.raw_bits()) },
@@ -1048,6 +1369,15 @@ impl Region {
                             entries.insert(catches);
                             next.extend([catches, pc + 1]);
                         }
+                        Op::StepInto { item, done, .. } => {
+                            let all = [item, done].map(|to| start.wrapping_add_signed(to as isize));
+                            entries.extend(all);
+                            next.extend(all);
+                        }
+                        Op::Yield { .. } => {
+                            entries.insert(pc + 1);
+                            next.push(pc + 1);
+                        }
                         Op::Switch { table, .. } | Op::SwitchText { table, .. } => {
                             let Cases { cases, default } = &names.switches[table as usize];
                             let all = cases.iter().map(|&(_, to)| to).chain([*default]);
@@ -1061,7 +1391,12 @@ impl Region {
                     let after = after_left(program, pc)?;
                     entries.extend(&after);
                     next.extend(after);
-                    vec![Step { from, leave: from, op: Op::Leave }]
+                    let op = match program.insn(pc)? {
+                        Insn::Yield { .. } | Insn::Suspend { .. } => Op::Cross { enters: false },
+                        Insn::StepNext { .. } if program.steps_over(pc).is_some() => Op::Cross { enters: true },
+                        _ => Op::Leave,
+                    };
+                    vec![Step { from, leave: from, op }]
                 }
             };
             // The interpreter is at a loop's start when that had no steps left.
@@ -1117,8 +1452,8 @@ impl Region {
         while let Some((at, count)) = next.pop() {
             let Some(step) = self.steps.get(at) else { continue };
             match step.op {
-                Op::Leave | Op::Return { .. } | Op::ReturnIs { .. } => continue,
-                Op::Call { .. } | Op::New { .. } => return true,
+                Op::Leave | Op::Cross { enters: false } | Op::Yield { .. } | Op::Return { .. } | Op::ReturnIs { .. } => continue,
+                Op::Call { .. } | Op::New { .. } | Op::Cross { enters: true } | Op::StepInto { .. } => return true,
                 _ if count == FEW => return true,
                 _ => {}
             }
@@ -1309,6 +1644,11 @@ impl Functions {
         self.state.borrow_mut().made.insert(asked.entry, made);
     }
 
+    /// The way into the code there is at `pc`.
+    fn way(&self, pc: usize) -> Way {
+        self.ways.get().and_then(Option::as_ref).and_then(|ways| ways.get(pc)).map_or(NOWHERE, Cell::get)
+    }
+
     fn remove(&self, code: &[Cell<Insn>], entry: u32) {
         let mut state = self.state.borrow_mut();
         let Some(made) = state.made.remove(&entry) else { return };
@@ -1356,7 +1696,7 @@ impl Program {
             let place = |pc: usize| self.frame(pc).map(|frame| (frame.file, frame.line, frame.column));
             let instructions = match Region::of_function(self, sites, info, |_| None) {
                 Some(region) => {
-                    let left = region.steps.iter().filter(|step| step.op == Op::Leave);
+                    let left = region.steps.iter().filter(|step| matches!(step.op, Op::Leave | Op::Cross { .. } | Op::StepInto { .. } | Op::Yield { .. }));
                     let named = |step: &Step| {
                         let pc = entry.wrapping_add_signed(step.from as isize);
                         let insn = format!("{:?}", self.insn(pc)?);
@@ -1535,8 +1875,12 @@ impl Vm {
         };
         let Some((func, _)) = callee.and_then(|callee| self.function(callee)) else { return };
         let Some(info) = program.is_local_func(func).and_then(|local| program.funcs.get(local as usize)) else { return };
+        self.ask_for(program, info.get());
+    }
+
+    /// Asks for the code of function `info`, which is gone into often, if nothing did.
+    fn ask_for(&mut self, program: &Program, info: FuncInfo) {
         let Some(tier) = &mut self.tier else { return };
-        let info = info.get();
         {
             let mut state = program.natives.functions.state.borrow_mut();
             let (seen, _) = state.heat.entry(info.entry).or_default();
@@ -1566,6 +1910,115 @@ impl Vm {
             }
         }
         ask(tier, program, &self.sites, info.get());
+    }
+
+    /// Asks for the code of the function around `pc`, where code would have gone on often.
+    #[cold]
+    #[inline(never)]
+    fn warm_here(&mut self, program: &Program, pc: usize) {
+        if let Some(info) = program.func_at(pc).and_then(|func| program.funcs.get(func as usize)) {
+            self.ask_for(program, info.get());
+        }
+    }
+
+    /// Has `context` go on in the frame `at` of the stack there is now.
+    #[inline]
+    fn stack_of(&mut self, context: &mut Context, limits: &Limits, at: Range<usize>) {
+        let regs: *mut u64 = self.regs.as_mut_ptr().cast();
+        context.regs = regs;
+        (context.frame, context.slots) = (regs.wrapping_add(at.start), at.len() as u64);
+        // There are as many above every frame.
+        context.last_top = regs.wrapping_add(self.regs.len() - ABOVE);
+        context.frames = self.frames.as_mut_ptr().cast();
+        let depth = self.frames.len();
+        context.depth = depth as u64;
+        context.deepest = self.frames.capacity().min(limits.call_depth).min(depth + NESTED) as u64;
+        context.below = self.outer_depth as u64;
+    }
+
+    /// Gives each generator that code was visiting the `Vm`'s stack, as [Vm::resume] would have:
+    /// the code left in the innermost.
+    #[cold]
+    #[inline(never)]
+    fn settle(&mut self, program: &Program, context: &mut Context) {
+        let mut visits = std::mem::take(&mut self.visits);
+        for visit in visits.drain(..) {
+            let from = visit.from as usize;
+            let (ret_pc, dst, step) = if visit.looped {
+                let (read, done) = program.steps_over(from).expect("it was compiled as one");
+                let (Some(Insn::CallThis { dst, .. }), Some(Insn::GetProp { dst: value, .. } | Insn::GetPropGet { dst: value, .. })) = (program.insn(from + 1), program.insn(read)) else {
+                    unreachable!("it was compiled as one")
+                };
+                (visit.from + 2, dst.into(), Some(crate::task::Step { dst: value, value: (read + 1) as u32, done: done as u32 }))
+            } else {
+                (visit.from, visit.dst, None)
+            };
+            // SAFETY: as in `run_native`, of the stack the visit interrupted.
+            unsafe { self.frames.set_len(visit.depth as usize) };
+            let task = &mut self.heap.tasks.items[visit.task as usize];
+            let Range { start: base, end: top } = visit.frame;
+            task.resumer = crate::Frame { closure: 0, ret_pc, base, top, dst, realm: self.current_realm };
+            task.step = step;
+            task.top = top;
+            task.depth = self.frames.len() as u32 + 1;
+            self.outer_depth += task.depth as usize;
+            std::mem::swap(&mut self.regs, &mut task.regs);
+            std::mem::swap(&mut self.frames, &mut task.frames);
+            std::mem::swap(&mut self.handlers, &mut task.handlers);
+            std::mem::swap(&mut self.run_realm, &mut task.realm);
+        }
+        self.visits = visits;
+        context.visiting = 0;
+        context.handlers = (&raw mut self.handlers).cast();
+    }
+
+    /// Does the [Op::Cross] at `pc` of the frame `base..top`, as the interpreter does: where that
+    /// goes on. `None`, with nothing done, when it is the interpreter's.
+    fn cross(&mut self, program: &Program, limits: &Limits, pc: usize, base: usize, top: usize, steps: &mut u64) -> Option<Result<(usize, usize, usize), RunError>> {
+        let insn = program.insn(pc)?;
+        if let Insn::StepNext { iterator, next } = insn {
+            let [iterator, next] = [iterator, next].map(|slot| self.regs[base + slot as usize]);
+            let (read, done) = program.steps_over(pc)?;
+            let (Insn::CallThis { dst, .. }, Insn::GetProp { dst: value, .. } | Insn::GetPropGet { dst: value, .. }) = (program.insn(pc + 1)?, program.insn(read)?) else { return None };
+            if !self.heap.is_generator_next(next) {
+                if !self.heap.is_builtin_next(next) {
+                    return None;
+                }
+                return match self.heap.step_builtin(program.pool(), iterator, next) {
+                    Ok(Ok(Some(item))) => {
+                        self.regs[base + value as usize] = item;
+                        Some(Ok((read + 1, base, top)))
+                    }
+                    Ok(Ok(None)) => Some(Ok((done, base, top))),
+                    Ok(Err(())) => None,
+                    Err(error) => Some(Err(error)),
+                };
+            }
+            let left = steps.checked_sub(1)?;
+            self.fault_pc = pc + 1;
+            // What it resumes would go on after the call, as a stack trace and a `yield*` have it.
+            let next = match self.resume_generator_next_direct(program, iterator, Val::UNDEFINED, dst, pc + 2, base, top, limits) {
+                Ok(next) => next?,
+                Err(error) => return Some(Err(error)),
+            };
+            *steps = left;
+            self.heap.tasks.set_step(crate::task::Step { dst: value, value: (read + 1) as u32, done: done as u32 });
+            return Some(Ok(next));
+        }
+        // The last frame of a run ends that.
+        if self.frames.is_empty() && !(self.in_task() && self.heap.tasks.items[*self.heap.tasks.running.last()? as usize].resumer.ret_pc != u32::MAX) {
+            return None;
+        }
+        match insn {
+            Insn::Suspend { dst, src } => self.suspend(program, self.regs[base + src as usize], dst, pc + 1, base, top).transpose(),
+            Insn::Yield { dst, src } => match self.yield_step(program, self.regs[base + src as usize], dst, pc + 1, base, top) {
+                Ok(crate::YieldStep::Drained) => Some(Ok((pc + 1, base, top))),
+                Ok(crate::YieldStep::Suspended(pc, base, top)) => Some(Ok((pc, base, top))),
+                Ok(crate::YieldStep::Return(_)) => None,
+                Err(error) => Some(Err(error)),
+            },
+            _ => None,
+        }
     }
 
     /// Runs the code there is at `pc` for the frame `base..top`, and moves both to the frame it
@@ -1608,6 +2061,10 @@ impl Vm {
             deepest: self.frames.capacity().min(limits.call_depth).min(depth + NESTED) as u64,
             this: (&raw mut self.this_arg).cast(),
             callee: (&raw mut self.callee).cast(),
+            mode: (&raw mut self.resume_mode).cast(),
+            visits: (&raw mut self.visits).cast(),
+            most: limits.call_depth as u64,
+            below: self.outer_depth as u64,
             targets: self.heap.targets.start().cast(),
             ways: functions.ways.get()?.as_ref()?.as_ptr().cast(),
             captured: self.heap.captured.data.as_ptr(),
@@ -1627,7 +2084,7 @@ impl Vm {
         // SAFETY: `Native::of_function`'s contract, as in what follows: where there is code there
         // are stubs.
         let shim = unsafe { std::mem::transmute::<*const u8, Shim>(*context.stubs) };
-        let (mut way, mut at) = (way, pc);
+        let (mut way, mut at, mut crossed) = (way, pc, false);
         let gives = loop {
             let which = (way.code >> ways::SHIFT).max(ways::START);
             let code = (way.code & ((1 << ways::SHIFT) - 1)) as *const u8;
@@ -1636,36 +2093,82 @@ impl Vm {
             // their end, and records in `frames` up to its capacity. The heap is borrowed for
             // the call, and does not move in it.
             let gave = unsafe { shim(&mut context, context.frame, at as u64, way.constants, which, 0, 0, code) };
+            if !self.visits.is_empty() {
+                self.settle(program, &mut context);
+                crossed = true;
+            }
             // SAFETY: the code wrote those records it added, each a whole `crate::Frame`.
             unsafe { self.frames.set_len(context.depth as usize) };
-            if gave.how != left::RETURNED {
+            if gave.how != left::RETURNED && gave.how >> 32 != left::CROSSES {
                 break gave.how;
             }
-            // It returned to who called it, whose code is not on the stack any more, or never was.
+            // SAFETY: the code leaves with a frame in the registers, and returns with the one it was
+            // entered with.
+            let here = unsafe { context.frame.offset_from(context.regs) } as usize;
             let value = Val::from_raw(gave.value);
-            let Some(caller) = self.frames.pop() else {
-                *steps = context.steps;
-                // SAFETY: the code returns with the frame it was entered with.
-                *base = unsafe { context.frame.offset_from(regs) } as usize;
-                *top = *base + context.slots as usize;
-                return Some(Out::Last(value));
+            // It returned to who called it, whose code is not on the stack any more, or never was.
+            if gave.how == left::RETURNED
+                && let Some(caller) = self.frames.pop()
+            {
+                context.depth = self.frames.len() as u64;
+                (context.frame, context.slots) = (context.regs.wrapping_add(caller.base as usize), u64::from(caller.top - caller.base));
+                // SAFETY: the frame of a call under way is in the registers, and has the call's slot.
+                unsafe { *context.frame.add(caller.dst as usize) = gave.value };
+                at = caller.ret_pc as usize;
+                way = functions.way(at);
+                // SAFETY: as above, of the constants.
+                // An instruction that runs again, with what it called JavaScript for, is the interpreter's.
+                if way.code == 0 || self.runs_again(caller.base as usize, at) || unsafe { *way.constants } != context.slots {
+                    break left::PLANNED << 32 | at as u64;
+                }
+                continue;
+            }
+            // Or to another stack, where there may be code to go on with as well.
+            let end = here + context.slots as usize;
+            let next = if gave.how == left::RETURNED {
+                match self.in_task().then(|| self.return_from_task(program.func_base, value)).flatten() {
+                    Some(next) => next,
+                    None => {
+                        (*steps, *base, *top) = (context.steps, here, end);
+                        return Some(Out::Last(value));
+                    }
+                }
+            } else {
+                at = gave.how as u32 as usize;
+                match self.cross(program, limits, at, here, end, &mut context.steps) {
+                    Some(next) => next,
+                    None => break left::PLANNED << 32 | at as u64,
+                }
             };
-            context.depth = self.frames.len() as u64;
-            (context.frame, context.slots) = (regs.wrapping_add(caller.base as usize), u64::from(caller.top - caller.base));
-            // SAFETY: the frame of a call under way is in the registers, and has the call's slot.
-            unsafe { *context.frame.add(caller.dst as usize) = gave.value };
-            at = caller.ret_pc as usize;
-            way = functions.ways.get()?.as_ref()?.get(at).map_or(NOWHERE, Cell::get);
+            crossed = true;
+            let (next, base, top) = match next {
+                Ok(next) => next,
+                Err(error) => {
+                    self.heap.failed = Some(error);
+                    (context.frame, context.regs) = (self.regs.as_mut_ptr().cast::<u64>().wrapping_add(here), self.regs.as_mut_ptr().cast());
+                    break left::FAILED << 32 | at as u64;
+                }
+            };
+            at = next;
+            self.reserve(top + ABOVE);
+            self.stack_of(&mut context, limits, base..top);
+            // SAFETY: the context is this one.
+            unsafe { made(&mut context, &mut self.heap) };
+            way = functions.way(at);
             // SAFETY: as above, of the constants.
-            // An instruction that runs again, with what it called JavaScript for, is the interpreter's.
-            if way.code == 0 || self.runs_again(caller.base as usize, at) || unsafe { *way.constants } != context.slots {
-                break left::PLANNED << 32 | at as u64;
+            let known = way.code != 0 && unsafe { *way.constants } == context.slots;
+            if !known && functions.calls.count(at, self.heap.steps + context.steps, CALLED).is_some() {
+                self.warm_here(program, at);
+            }
+            if !known || context.due != 0 || self.realms || self.current_realm != Val::UNDEFINED || self.runs_again(base, at) {
+                // The collection is only made if it is due.
+                break left::DUE << 32 | at as u64;
             }
         };
-        let stands = context.steps == *steps && context.depth == depth as u64;
+        let stands = !crossed && context.steps == *steps && context.depth == depth as u64;
         *steps = context.steps;
         // SAFETY: the code leaves with a frame in the registers.
-        let left_in = unsafe { context.frame.offset_from(regs) } as usize;
+        let left_in = unsafe { context.frame.offset_from(context.regs) } as usize;
         let same = left_in == *base;
         (*base, *top) = (left_in, left_in + context.slots as usize);
         let (to, how) = (gives as u32 as usize, gives >> 32);
@@ -1675,7 +2178,12 @@ impl Vm {
         let all = self.heap.steps + *steps;
         match how {
             left::REFUSED if functions.refused.count(to, all, REFUSED).is_some_and(|steps| steps < u64::from(REFUSED) * OFTEN) => self.decline(program, to),
-            left::PLANNED if functions.calls.count(to, all, CALLED).is_some() => self.warm_callee(program, to, *base),
+            left::PLANNED if functions.calls.count(to, all, CALLED).is_some() => {
+                self.warm_callee(program, to, *base);
+                // Or there was no room for what it calls: a generator's stack begins with its frame.
+                self.reserve(*top + ROOM);
+                self.frames.reserve(CALLS_OF_ONE);
+            }
             left::DUE => return Some(Out::Due(to)),
             left::FAILED => return Some(Out::Failed(to)),
             _ => {}
