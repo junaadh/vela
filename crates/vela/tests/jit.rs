@@ -268,3 +268,43 @@ fn random_programs_give_what_node_gives() {
         }
     }
 }
+
+/// A function that writes is done where it is called: the depth runs out and so do the steps at the
+/// same place as with the call, with the same written.
+#[test]
+fn calls_done_in_place_count_as_calls() {
+    let program = "class C { n = 0; m = 0; add(v) { this.n++; const r = this.twice(v); this.m++; return r; } twice(v) { this.n++; return v + v; } }
+        const c = new C();
+        function run(k) { return c.add(k); }
+        function down(d) { return d === 0 ? run(1) : down(d - 1) + run(2) - 4; }
+        for (let i = 0; i < 20000; i++) run(i);
+        let seen = '';
+        for (let d = 50; d < 70; d++) { c.n = 0; c.m = 0; try { seen += down(d); } catch (e) { seen += e.constructor.name; } seen += ':' + c.n + ',' + c.m + ' '; }
+        seen";
+    for call_depth in 50..70 {
+        let limits = Limits { call_depth, ..Limits::default() };
+        let [off, _, always] = ALL.map(|jit| run(jit, program, limits).0);
+        assert_eq!(off, always, "{call_depth} calls");
+    }
+    let program = |calls: u32| {
+        format!(
+            "class C {{ n = 0; add(v) {{ this.n++; const r = this.twice(v); this.n++; return r; }} twice(v) {{ this.n++; return Math.max(v, 0) + Math.abs(v); }} }}
+            const c = new C();
+            function run(k) {{ return c.add(k); }}
+            let s = 0; for (let i = 0; i < {calls}; i++) {{ s += run(i); if (i % 3 === 0) s += run(i); }} s + c.n"
+        )
+    };
+    // The fewest steps it ends in.
+    let fewest = |jit, calls| {
+        let (source, mut none, mut enough) = (program(calls), 0, 1_000_000);
+        while enough - none > 1 {
+            let steps = (none + enough) / 2;
+            let ends = run(jit, &source, Limits { steps, ..Limits::default() }).0.is_ok();
+            (none, enough) = if ends { (none, steps) } else { (steps, enough) };
+        }
+        enough
+    };
+    // Of the calls alone: what is run before them is counted otherwise in compiled code.
+    let [off, _, always] = ALL.map(|jit| fewest(jit, 4000) - fewest(jit, 2000));
+    assert_eq!(off, always, "steps");
+}

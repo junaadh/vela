@@ -220,6 +220,9 @@ impl<'a> Lower<'a> {
         if let Some(undo) = self.tight.as_ref().and_then(|regs| regs.undo) {
             return undo;
         }
+        if self.is_inside() {
+            return self.inside(place, why);
+        }
         let block = match self.own().planned.get(&(place, why)) {
             Some(&block) => block,
             None => {
@@ -236,7 +239,7 @@ impl<'a> Lower<'a> {
     }
 
     /// The instruction at `place`.
-    fn instruction(&mut self, place: i32) -> Value {
+    pub(crate) fn instruction(&mut self, place: i32) -> Value {
         let start = self.own().start;
         let start = self.b.use_var(start);
         self.b.ins().iadd_imm_s(start, i64::from(place))
@@ -353,7 +356,7 @@ impl<'a> Lower<'a> {
     }
 
     /// Leaves with `gives`, from a frame of `slots` slots.
-    fn leave_frame(&mut self, frame: Value, slots: Value, gives: Value) {
+    pub(crate) fn leave_frame(&mut self, frame: Value, slots: Value, gives: Value) {
         self.store(slots, self.given, offset_of!(Context, slots));
         self.store(frame, self.given, offset_of!(Context, frame));
         self.returns(gives, gives);

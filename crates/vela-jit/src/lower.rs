@@ -549,6 +549,9 @@ impl Lower<'_> {
         if let Some(undo) = self.tight.as_ref().and_then(|regs| regs.undo) {
             return undo;
         }
+        if self.is_inside() {
+            return self.inside(gives as u32 as i32, vela_vm::tier::left::GUESSED);
+        }
         let block = match self.exits.get(&gives) {
             Some(&block) => block,
             None => {

@@ -22,7 +22,7 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable as Va
 use std::collections::{BTreeMap, HashMap};
 use std::mem::offset_of;
 use vela_vm::tier::orders::{LOOSE, STRICT};
-use vela_vm::tier::{Arith, Bitwise, Callee, Context, Found, Guess, Guesses, Hint, Inline, Kind, Op, Operand, Region, Step, bits, moved, layout, layout_of_calls as calls, leaves, left};
+use vela_vm::tier::{Arith, Bitwise, Callee, Context, Found, Guess, Guesses, Hint, Inline, Kind, Like, Op, Operand, Region, Step, bits, moved, layout, layout_of_calls as calls, leaves, left};
 
 /// The passes after which a function is given up: each widens what some slot is held as.
 const PASSES: usize = 24;
@@ -91,9 +91,39 @@ pub(crate) struct Regs {
     pub(crate) on: bool,
     /// Where the code leaves: the block that stores what is dirty, where it goes then, and that.
     leaves: Vec<(Block, Block, Vec<(u16, Side)>)>,
-    /// Inside a function put in its caller: where all that cannot go on goes, which is to the
-    /// call, undone.
+    /// Inside a function put in its caller that has changed nothing yet: where all that cannot go
+    /// on goes, which is to the call, undone.
     pub(crate) undo: Option<Block>,
+    /// The functions put in others whose code is being written, outermost first, and the calls
+    /// made on the way, which are not spent yet.
+    levels: Vec<Level>,
+    spent: Option<Var>,
+    /// The ways out from inside them.
+    insides: Vec<Inside>,
+}
+
+/// A call that is done where it stands, as its record has it.
+#[derive(Clone, Copy)]
+struct Level {
+    /// Where the function's instructions begin, and its closure's identity.
+    entry: u32,
+    identity: u64,
+    /// Its first slot and how many it has.
+    base: u16,
+    slots: u32,
+    this: Value,
+    /// Where the caller goes on, in its instructions, and the slot that gets the value.
+    ret: i32,
+    dst: u16,
+}
+
+/// Leaves at instruction `place` of the innermost of `levels`.
+struct Inside {
+    block: Block,
+    place: i32,
+    why: u64,
+    levels: Vec<Level>,
+    spent: Value,
 }
 
 impl Lower<'_> {
@@ -137,6 +167,73 @@ impl Lower<'_> {
         let value = self.b.ins().load(I64, MemFlagsData::trusted(), self.frame, offset(slot));
         self.define(slot, Side::Boxed(value));
         self.regs().slots[usize::from(slot)].dirty = false;
+    }
+
+    /// Whether all that cannot go on leaves inside a function put in its caller.
+    pub(crate) fn is_inside(&self) -> bool {
+        self.tight.as_ref().is_some_and(|regs| regs.on && regs.undo.is_none() && !regs.levels.is_empty())
+    }
+
+    /// Where the code leaves inside the functions whose code is being written, to go on at
+    /// instruction `place` of the innermost: their slots are where calls have them already, as
+    /// theirs in the frame, and only the records are missing.
+    pub(crate) fn inside(&mut self, place: i32, why: u64) -> Block {
+        let block = self.b.create_block();
+        let spent = self.regs().spent.expect("inside a call");
+        let spent = self.b.use_var(spent);
+        let levels = self.regs().levels.clone();
+        self.regs().insides.push(Inside { block, place, why, levels, spent });
+        self.leaves_storing(block)
+    }
+
+    fn write_inside(&mut self, inside: Inside) {
+        let Inside { block, place, why, levels, spent } = inside;
+        self.b.switch_to_block(block);
+        let given = self.given;
+        let frames = self.field_of_context(offset_of!(Context, frames));
+        let regs = self.field_of_context(offset_of!(Context, regs));
+        let bottom = self.b.ins().isub(self.frame, regs);
+        let bottom = self.b.ins().ushr_imm_u(bottom, 3);
+        let depth = self.load(given, offset_of!(Context, depth));
+        // Of the caller of each.
+        let mut caller: Option<Level> = None;
+        for (number, &level) in levels.iter().enumerate() {
+            let at = self.b.ins().iadd_imm_s(depth, number as i64);
+            let record = self.item(frames, at, calls::FRAME);
+            let identity = self.bits(level.identity);
+            self.store(identity, record, calls::FRAME_CLOSURE);
+            let undefined = self.bits(bits::UNDEFINED);
+            self.store(undefined, record, calls::FRAME_REALM);
+            let back = match caller {
+                None => self.instruction(level.ret),
+                Some(caller) => self.bits(u64::from(caller.entry.wrapping_add_signed(level.ret))),
+            };
+            self.store_low(back, record, calls::FRAME_RETURN);
+            let below = caller.map_or(0, |caller| caller.base);
+            let base = self.b.ins().iadd_imm_s(bottom, i64::from(below));
+            self.store_low(base, record, calls::FRAME_BASE);
+            let top = self.b.ins().iadd_imm_s(bottom, i64::from(level.base));
+            self.store_low(top, record, calls::FRAME_TOP);
+            let dst = self.bits(u64::from(level.dst - below));
+            self.store_low(dst, record, calls::FRAME_DST);
+            caller = Some(level);
+        }
+        let depth = self.b.ins().iadd_imm_s(depth, levels.len() as i64);
+        self.store(depth, given, offset_of!(Context, depth));
+        let steps = self.load(given, offset_of!(Context, steps));
+        let steps = self.b.ins().isub(steps, spent);
+        self.store(steps, given, offset_of!(Context, steps));
+        let innermost = caller.expect("inside a call");
+        let this = self.field_of_context(offset_of!(Context, this));
+        self.store(innermost.this, this, 0);
+        if why == left::GUESSED {
+            let start = self.instruction(1);
+            self.store(start, given, offset_of!(Context, guesser));
+        }
+        let frame = self.b.ins().iadd_imm_s(self.frame, i64::from(innermost.base) * 8);
+        let slots = self.bits(u64::from(innermost.slots));
+        let gives = self.bits(why << 32 | u64::from(innermost.entry.wrapping_add_signed(place)));
+        self.leave_frame(frame, slots, gives);
     }
 
     /// A block that stores what the frame does not have and goes to `to`.
@@ -347,8 +444,6 @@ struct Body {
     /// How deep it is, and the calls made so far on the way here, which are not spent yet.
     level: u32,
     spent: Var,
-    /// Where it leaves for want of steps or of depth, which is nothing guessed wrongly.
-    later: Block,
 }
 
 /// Writes the code for `assumed` at the start of each block. False, with `assumed` wider, when
@@ -374,7 +469,7 @@ fn pass(region: &Region, guesses: &Guesses, isa: &dyn TargetIsa, func: &mut Func
     }
     let (this_var, callee_var) = (b.declare_var(I64), b.declare_var(I64));
     let mut lower = Lower::whole_function(b, &webs, &kinds, given, frame, whole, blocks);
-    lower.tight = Some(Regs { vars, slots: vec![UNKNOWN; function.slots as usize], on: false, leaves: Vec::new(), undo: None });
+    lower.tight = Some(Regs { vars, slots: vec![UNKNOWN; function.slots as usize], on: false, leaves: Vec::new(), undo: None, levels: Vec::new(), spent: None, insides: Vec::new() });
     let mut pass = Pass { steps: &region.steps, lists: &region.lists, notes: &guesses.steps, inlines: &guesses.inlines, body: None, edges: Vec::new(), found: BTreeMap::new(), this: this_var, callee: callee_var };
 
     // The two ways in.
@@ -499,6 +594,9 @@ fn pass(region: &Region, guesses: &Guesses, isa: &dyn TargetIsa, func: &mut Func
             lower.b.ins().store(MemFlagsData::trusted(), value, frame, offset(slot));
         }
         lower.b.ins().jump(to, &[]);
+    }
+    for inside in std::mem::take(&mut lower.regs().insides) {
+        lower.write_inside(inside);
     }
     lower.regs().on = false;
     lower.ways_out();
@@ -700,7 +798,7 @@ impl Pass<'_> {
                         let value = lower.read_known(object, found, miss);
                         lower.define(dst, Side::Boxed(value));
                     }
-                    None if lower.regs().undo.is_some() => return self.wide(lower, at),
+                    None if self.body.is_some() => return self.wide(lower, at),
                     None => {
                         let leave = lower.exit(leaves(step.leave));
                         let side = lower.register(object);
@@ -723,6 +821,8 @@ impl Pass<'_> {
                     let place = lower.property_at(record, found.slot);
                     lower.store(value, place, 0);
                 }
+                // It names the property by a site of the outermost function's.
+                None if self.body.is_some() => return self.wide(lower, at),
                 None => {
                     lower.step(from, step.leave, op);
                     lower.forget_shapes();
@@ -734,7 +834,8 @@ impl Pass<'_> {
             }
             Op::Length { dst, object, site } => {
                 let leave = lower.exit(leaves(step.leave));
-                lower.length(dst, object, Some(site), leave);
+                // A function put here has none of the caller's sites.
+                lower.length(dst, object, self.body.is_none().then_some(site), leave);
                 self.result(lower, from, dst, guess, alone);
             }
             Op::SetElement { .. } => {
@@ -750,12 +851,17 @@ impl Pass<'_> {
                 }
             }
             Op::Call { .. } if guess.inline.is_some() => self.call_inline(lower, at, op, guess.inline.unwrap_or(0) as usize),
+            Op::Call { .. } if guess.like.is_some() => self.call_math(lower, at, op),
             _ => self.wide(lower, at),
+        }
+        // From here on a function put in its caller cannot be done again.
+        if self.body.is_some() && matches!(op, Op::Store { .. } | Op::SetProperty { .. } | Op::SetElement { .. }) {
+            lower.regs().undo = None;
         }
     }
 
-    /// A call of a function that is done here. Nothing it does shows until it has returned, so
-    /// where it cannot go on the code leaves before the call.
+    /// A call of a function that is done here. Where it cannot go on before it has changed
+    /// anything the code leaves before the call, and after that inside the function.
     fn call_inline(&mut self, lower: &mut Lower, at: usize, op: Op, which: usize) {
         let (step, guess) = (self.steps[at], self.notes[at]);
         let Op::Call { dst, callee, args, count, .. } = op else { return };
@@ -787,13 +893,15 @@ impl Pass<'_> {
         let up = self.body.as_ref().map_or(0, |body| body.base);
         let args: Vec<u16> = self.lists[args as usize..args as usize + usize::from(count)].iter().map(|&slot| slot + up).collect();
         let outer = self.body.take();
+        // Where it leaves for want of steps, depth or room, which is nothing guessed wrongly: at
+        // this call, with all before it done.
         let (spent, later) = match &outer {
-            Some(body) => (body.spent, body.later),
+            Some(body) => (body.spent, lower.inside(step.leave, left::PLANNED)),
             None => {
                 let spent = lower.b.declare_var(I64);
                 let none = lower.b.ins().iconst(I64, 0);
                 lower.b.def_var(spent, none);
-                // Made out here: inside, all leaves are the undoing one.
+                lower.regs().spent = Some(spent);
                 (spent, lower.leaves_as(step.leave, left::PLANNED))
             }
         };
@@ -804,6 +912,11 @@ impl Pass<'_> {
         let deepest = lower.field_of_context(offset_of!(Context, deepest));
         let room = lower.b.ins().icmp(IntCC::UnsignedLessThan, depth, deepest);
         lower.go_on_if(room, later);
+        let base = lower.regs().slots.len() as u16;
+        let end = lower.b.ins().iadd_imm_s(lower.frame, i64::from(u32::from(base) + inline.slots) * 8);
+        let last = lower.field_of_context(offset_of!(Context, last_top));
+        let room = lower.b.ins().icmp(IntCC::UnsignedLessThanOrEqual, end, last);
+        lower.go_on_if(room, later);
         let steps = lower.load(context, offset_of!(Context, steps));
         let made = lower.b.use_var(spent);
         let left = lower.b.ins().icmp(IntCC::UnsignedGreaterThan, steps, made);
@@ -812,13 +925,17 @@ impl Pass<'_> {
         lower.b.def_var(spent, made);
 
         let saved = lower.regs().slots.clone();
-        let base = saved.len() as u16;
         let undefined = lower.bits(bits::UNDEFINED);
+        let captured = inline.params..inline.params + inline.captures.len() as u32;
         for slot in 0..inline.slots {
             lower.add_slot();
             let here = base + slot as u16;
             match args.get(slot as usize).filter(|_| slot < inline.params) {
                 Some(&from) => self.moves(lower, here, from),
+                None if captured.contains(&slot) => {
+                    let cell = lower.bits(inline.captures[(slot - inline.params) as usize]);
+                    lower.define(here, Side::Boxed(cell));
+                }
                 None if (inline.params..inline.params + inline.cleared).contains(&slot) => {
                     let unset = lower.bits(bits::UNINIT);
                     lower.define(here, Side::Boxed(unset));
@@ -830,10 +947,15 @@ impl Pass<'_> {
         let result = lower.b.append_block_param(done, I64);
         let written = (self.steps, self.lists, self.notes, self.inlines);
         (self.steps, self.lists, self.notes, self.inlines) = (&inline.steps, &inline.lists, &inline.guesses.steps, &inline.guesses.inlines);
-        self.body = Some(Body { base, this, done, pending: BTreeMap::new(), level: level + 1, spent, later });
+        self.body = Some(Body { base, this, done, pending: BTreeMap::new(), level: level + 1, spent });
+        let record = Level { entry: inline.entry, identity: inline.identity, base, slots: inline.slots, this, ret: step.from + callee.takes(), dst };
+        lower.regs().levels.push(record);
         let was = lower.regs().undo.replace(miss);
         self.body_of(lower, inline);
-        lower.regs().undo = was;
+        // One that changed something has changed it for its caller too.
+        let changed = lower.regs().undo.is_none();
+        lower.regs().undo = was.filter(|_| !changed);
+        lower.regs().levels.pop();
         (self.steps, self.lists, self.notes, self.inlines) = written;
         self.body = outer;
 
@@ -841,9 +963,6 @@ impl Pass<'_> {
         lower.regs().slots = saved;
         lower.drop_slots(base);
         lower.define(dst, Side::Boxed(result));
-        if let Some(hint) = guess.result {
-            lower.expect(dst, hint, miss);
-        }
         // Done: the calls are spent.
         if level == 0 {
             let steps = lower.load(context, offset_of!(Context, steps));
@@ -851,6 +970,66 @@ impl Pass<'_> {
             let steps = lower.b.ins().isub(steps, made);
             lower.store(steps, context, offset_of!(Context, steps));
         }
+        // What it gave is looked at with the call done: it may have changed things.
+        if let Some(hint) = guess.result {
+            let miss = lower.missed(step.from + callee.takes());
+            lower.expect(dst, hint, miss);
+        }
+        let to = self.target(lower, step.from, step.from + callee.takes());
+        lower.b.ins().jump(to, &[]);
+    }
+
+    /// A call of a function of `Math`, done in registers while it is the one the language began
+    /// with. Nothing is forgotten by it: it runs no code of the program's.
+    fn call_math(&mut self, lower: &mut Lower, at: usize, op: Op) {
+        let (step, guess) = (self.steps[at], self.notes[at]);
+        let (Op::Call { dst, callee, args, count, .. }, Some(like)) = (op, guess.like) else { return };
+        let miss = lower.missed(step.leave);
+        let value = match (callee, guess.found) {
+            (Callee::Method { object, .. }, Some(found)) => lower.read_known(object, found, miss),
+            (Callee::Slot(slot), _) => {
+                let side = lower.register(slot);
+                lower.boxed(side)
+            }
+            (Callee::Known(at), _) => lower.given_value(at),
+            _ => return self.wide(lower, at),
+        };
+        let likes = lower.field_of_context(offset_of!(Context, likes));
+        let original = lower.load(likes, like.code() * 8);
+        let same = lower.b.ins().icmp(IntCC::Equal, value, original);
+        lower.go_on_if(same, miss);
+        // The call spends a step, as any does: in a function put in its caller with the calls
+        // that led there.
+        let later = lower.exit(leaves(step.leave));
+        let context = lower.given;
+        let spent = self.body.as_ref().map(|body| body.spent);
+        let steps = lower.load(context, offset_of!(Context, steps));
+        let made = match spent {
+            Some(spent) => lower.b.use_var(spent),
+            None => lower.b.ins().iconst(I64, 0),
+        };
+        let left = lower.b.ins().icmp(IntCC::UnsignedGreaterThan, steps, made);
+        lower.go_on_if(left, later);
+        let up = self.body.as_ref().map_or(0, |body| body.base);
+        let first = self.lists[args as usize] + up;
+        let second = if count == 2 { self.lists[args as usize + 1] + up } else { first };
+        let (first, second) = (lower.register(first), lower.register(second));
+        let result = match lower.built_in_of(like, first, second, miss) {
+            // Mostly an index, or a count.
+            Side::Float(number) if like != Like::Sqrt && like != Like::Fround => Side::Boxed(lower.compact(number)),
+            side => side,
+        };
+        match spent {
+            Some(spent) => {
+                let made = lower.b.ins().iadd_imm_s(made, 1);
+                lower.b.def_var(spent, made);
+            }
+            None => {
+                let steps = lower.b.ins().iadd_imm_s(steps, -1);
+                lower.store(steps, context, offset_of!(Context, steps));
+            }
+        }
+        lower.define(dst, result);
         let to = self.target(lower, step.from, step.from + callee.takes());
         lower.b.ins().jump(to, &[]);
     }
@@ -907,9 +1086,10 @@ impl Pass<'_> {
     /// A step as wide code does it, which works on the frame: that is put in order before, and
     /// what the step writes is read back after.
     fn wide(&mut self, lower: &mut Lower, at: usize) {
-        // Wide code works on the frame, which a function put in its caller has none of.
-        if let Some(undo) = lower.regs().undo {
-            lower.b.ins().jump(undo, &[]);
+        // Wide code works on the caller's frame, not on that of a function put in it.
+        if self.body.is_some() {
+            let out = lower.missed(self.steps[at].leave);
+            lower.b.ins().jump(out, &[]);
             let dead = lower.b.create_block();
             lower.b.switch_to_block(dead);
             return;

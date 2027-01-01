@@ -1447,6 +1447,9 @@ pub struct Context {
     pub lowest: u64,
     /// By view, where its elements are (see [layout::VIEW]); it stays there.
     pub views: *const u8,
+    /// Of code of the second compiler that left inside a function put in it: one more than the
+    /// instruction it begins at; else 0.
+    pub guesser: u64,
 }
 
 impl Context {

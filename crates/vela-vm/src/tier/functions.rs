@@ -2805,7 +2805,7 @@ impl Vm {
         }
         let all = self.heap.steps + *steps;
         match how {
-            left::GUESSED => self.guess_failed(program, to),
+            left::GUESSED => self.guess_failed(program, to, context.guesser),
             left::REFUSED if functions.refused.count(to, all, REFUSED).is_some_and(|steps| steps < u64::from(REFUSED) * OFTEN) => self.decline(program, to),
             left::PLANNED if functions.calls.count(to, all, CALLED).is_some() => {
                 self.warm_callee(program, to, *base);

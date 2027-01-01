@@ -3,7 +3,7 @@
 //! that has code, or a call of one, the arguments of that call are looked at as examples.
 
 use super::*;
-use crate::heap::Ic;
+use crate::heap::{ClosureRec, Ic};
 
 /// What a value is taken to be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,18 +37,31 @@ pub struct Guess {
     /// Whether arithmetic of whole numbers has stayed in them.
     pub ints: bool,
     pub found: Option<Found>,
+    /// Of an element or a length: the example had an array or a string there.
+    pub plain: bool,
     /// Of a call: which of [Guesses::inlines] is done in its place.
     pub inline: Option<u32>,
+    /// Of a call: the function of `Math` that the example calls, which code does itself.
+    pub like: Option<Like>,
 }
 
-/// A function that is done where it is called. It changes nothing but its own slots, so wherever
-/// its code cannot go on, the caller leaves before the call, which then happens as any does.
+/// A function that is done where it is called. Until it has changed something but its own slots,
+/// the caller leaves before the call wherever its code cannot go on, which then happens as any
+/// does; after that it leaves inside the function, with the records that calls would have made.
 #[derive(Clone, Debug)]
 pub struct Inline {
     /// The function's value, as the call has to find it.
     pub callee: u64,
+    /// Where its instructions begin, and what a record of its call has as the closure.
+    pub entry: u32,
+    pub identity: u64,
+    /// It, or one put in it, changes what others see.
+    pub writes: bool,
     /// For a call of a property: where that is.
     pub method: Option<Found>,
+    /// Its captured variables' cells, as its slots after the parameters have them: the same for as
+    /// long as the function's value is the same.
+    pub captures: Vec<u64>,
     pub params: u32,
     pub cleared: u32,
     pub slots: u32,
@@ -124,7 +137,7 @@ struct Walk<'a> {
 }
 
 /// The step with its slots moved up by `by`, when it is one that a function put where it is
-/// called may have: none changes anything outside its own slots.
+/// called may have.
 pub fn moved(op: Op, by: u16) -> Option<Op> {
     let slot = |slot: u16| slot + by;
     let operand = |operand: Operand| match operand {
@@ -137,7 +150,15 @@ pub fn moved(op: Op, by: u16) -> Option<Op> {
         Op::Read { dst, src } => Op::Read { dst: slot(dst), src: slot(src) },
         Op::Write { first, dst, src } => Op::Write { first, dst: slot(dst), src: slot(src) },
         Op::Load { dst, from: from @ Variable::Global(_) } => Op::Load { dst: slot(dst), from },
+        Op::Load { dst, from: Variable::Captured(cell) } => Op::Load { dst: slot(dst), from: Variable::Captured(slot(cell)) },
+        Op::Store { first, to: to @ Variable::Global(_), src } => Op::Store { first, to, src: slot(src) },
+        Op::Store { first, to: Variable::Captured(cell), src } => Op::Store { first, to: Variable::Captured(slot(cell)), src: slot(src) },
         Op::This { dst } => Op::This { dst: slot(dst) },
+        Op::SetProperty { object, site, src } => Op::SetProperty { object: slot(object), site, src: slot(src) },
+        Op::Element { dst, array, key } => Op::Element { dst: slot(dst), array: slot(array), key: slot(key) },
+        Op::SetElement { array, key, src } => Op::SetElement { array: slot(array), key: slot(key), src: slot(src) },
+        Op::Length { dst, object, site } => Op::Length { dst: slot(dst), object: slot(object), site },
+        Op::ArrayLength { dst, array } => Op::ArrayLength { dst: slot(dst), array: slot(array) },
         Op::Return { src } => Op::Return { src: slot(src) },
         Op::ReturnIs { .. } | Op::Jump { .. } => op,
         Op::JumpOrder { orders, a, b, yes, no } => Op::JumpOrder { orders, a: operand(a), b: operand(b), yes, no },
@@ -177,7 +198,7 @@ struct Example {
 /// Moves what these load up by `base`.
 fn rebase(steps: &mut [Step], inlines: &mut [Inline], base: u32) {
     for step in steps {
-        if let Op::Load { from: Variable::Global(at), .. } = &mut step.op {
+        if let Op::Load { from: Variable::Global(at), .. } | Op::Store { to: Variable::Global(at), .. } = &mut step.op {
             *at += base;
         }
     }
@@ -310,11 +331,7 @@ impl Vm {
         if !self.met(program, info) {
             return None;
         }
-        let captures = rec.map_or_else(Vec::new, |rec| {
-            let cells = self.heap.captured.data.get(rec.caps_start as usize..).unwrap_or_default();
-            let cells = cells.iter().take(rec.caps_len as usize);
-            cells.map(|&cell| Val::from_raw(bits::CELL_TOP << bits::CELL_SHIFT | u64::from(cell))).collect()
-        });
+        let captures = rec.map_or_else(Vec::new, |rec| self.cells_of(rec));
         let slot = |slot: u32| self.regs.get(base + slot as usize).copied();
         let count = operand(list)? as usize;
         let slots = program.operands.get(list as usize + 1..)?.get(..count)?;
@@ -325,6 +342,13 @@ impl Vm {
             args.push(Val::int(count as i32));
         }
         Some(Example { info, args, this, captures })
+    }
+
+    /// What a call of the closure `rec` puts in the slots of its captured variables.
+    fn cells_of(&self, rec: ClosureRec) -> Vec<Val> {
+        let cells = self.heap.captured.data.get(rec.caps_start as usize..).unwrap_or_default();
+        let cells = cells.iter().take(rec.caps_len as usize);
+        cells.map(|&cell| Val::from_raw(bits::CELL_TOP << bits::CELL_SHIFT | u64::from(cell))).collect()
     }
 
     fn ask_tight(&mut self, program: &Program, example: Example) {
@@ -353,7 +377,7 @@ impl Vm {
         // What is known saves a little each time, and a call that is done here much. One that stays
         // costs more than in wide code, which has everything in the frame already, as does coming in.
         let (gains, costs) = region.steps.iter().zip(&guesses.0.steps).fold((0, ENTRY), |(gains, costs), (step, guess)| match step.op {
-            Op::Call { .. } if guess.inline.is_some() => (gains + CALLED, costs),
+            Op::Call { .. } if guess.inline.is_some() || guess.like.is_some() => (gains + CALLED, costs),
             Op::Call { .. } | Op::New { .. } => (gains, costs + KEPT),
             Op::Arith { .. } | Op::Bitwise { .. } | Op::Negate { .. } | Op::Order { .. } | Op::JumpOrder { .. } if guess.operands.is_some() => (gains + 1, costs),
             Op::Property { .. } | Op::SetProperty { .. } if guess.found.is_some() => (gains + 1, costs),
@@ -428,8 +452,16 @@ impl Vm {
                     };
                     let given = region.lists.get(args as usize..args as usize + usize::from(count)).unwrap_or_default();
                     let given: Vec<Option<Val>> = given.iter().map(|&slot| value(&seen, slot)).collect();
+                    let like = called.and_then(|called| self.like_of(called)).filter(|&like| {
+                        like != Like::Push && !like.of_string() && !like.of_view() && like.takes(count.into()) && given.iter().all(|value| value.is_some_and(|value| hint(value).is_some_and(|hint| hint != Hint::Bool)))
+                    });
+                    if like.is_some() {
+                        guess.like = like;
+                        guess.found = method;
+                        gives = Some(Val::num(0.5));
+                    }
                     let walk = Walk { wrong, depth: depth + 1, globals: &mut *globals };
-                    let inline = called.and_then(|called| self.inline(program, called, method, this, &given, walk));
+                    let inline = called.filter(|_| like.is_none()).and_then(|called| self.inline(program, called, method, this, &given, walk));
                     if let Some((inline, gave)) = inline {
                         gives = gave;
                         guess.result = gave.and_then(hint);
@@ -480,10 +512,16 @@ impl Vm {
                     }
                 }
                 Op::Element { array, key, .. } => {
-                    gives = value(&seen, array).and_then(|array| self.heap.array_element(array, value(&seen, key).unwrap_or(Val::int(0))));
+                    let array = value(&seen, array);
+                    guess.plain = here == 0 && array.is_some_and(Val::is_array);
+                    gives = array.and_then(|array| self.heap.array_element(array, value(&seen, key).unwrap_or(Val::int(0))));
                     guess.result = gives.and_then(hint);
                 }
-                Op::Length { .. } | Op::ArrayLength { .. } => guess.result = Some(Hint::Int),
+                Op::SetElement { array, .. } => guess.plain = here == 0 && value(&seen, array).is_some_and(Val::is_array),
+                Op::Length { object: array, .. } | Op::ArrayLength { array, .. } => {
+                    guess.plain = here == 0 && value(&seen, array).is_some_and(|array| array.as_object().is_none() && !array.is_nullish());
+                    guess.result = Some(Hint::Int);
+                }
                 _ => {}
             }
             guess.result = spoil(after(guess.result, next));
@@ -505,7 +543,7 @@ impl Vm {
             return None;
         }
         let info = program.funcs.get(program.is_local_func(func)? as usize)?.get();
-        if info.captures != 0 || info.counting || info.rest || info.forwarding || info.callee || info.entry == FuncInfo::LATER {
+        if info.counting || info.rest || info.forwarding || info.callee || info.entry == FuncInfo::LATER {
             return None;
         }
         let functions = &program.natives.functions;
@@ -519,18 +557,31 @@ impl Vm {
         }
         let mut args: Vec<Val> = given.iter().map(|value| value.unwrap_or(Val::UNDEFINED)).collect();
         args.resize(info.params as usize, Val::UNDEFINED);
-        let example = Example { info, args, this, captures: Vec::new() };
+        let captures = rec.map_or_else(Vec::new, |rec| self.cells_of(rec));
+        if captures.len() != info.captures as usize {
+            return None;
+        }
+        let cells: Vec<u64> = captures.iter().map(|cell| cell.raw_bits()).collect();
+        let example = Example { info, args, this, captures };
         let (wrong, depth) = (walk.wrong, walk.depth);
         // What it and what is put in it load, its own first.
         let mut own = Vec::new();
         own.extend_from_slice(&region.globals);
         let (mut guesses, returns) = self.guesses(program, &region, &example, Walk { wrong, depth, globals: &mut own });
-        // Where it reads or calls, it has to be known what: there is nothing else to do it by.
+        let writes = region.steps.iter().zip(&guesses.steps).any(|(step, guess)| {
+            matches!(step.op, Op::Store { .. } | Op::SetProperty { .. } | Op::SetElement { .. }) || guess.inline.is_some_and(|at| guesses.inlines[at as usize].writes)
+        });
+        // Where it reads, writes or calls, it has to be known what: there is nothing else to do it by.
         let known = |(step, guess): (&Step, &Guess)| match step.op {
-            Op::Property { .. } => guess.found.is_some(),
+            // Unless it was never got to with the example, as on a branch not taken: the code
+            // leaves there, and one that does so often is not put here again.
+            Op::Property { .. } | Op::SetProperty { .. } => guess.found.is_some() || functions.state.borrow().missed.get(&info.entry.wrapping_add_signed(step.from)).is_none(),
+            Op::Element { .. } | Op::SetElement { .. } | Op::Length { .. } => guess.plain,
+            // Past a write, a step for which there is no code here leaves inside the function.
+            Op::Arith { .. } | Op::Bitwise { .. } => !writes || guess.operands.is_some(),
             // Nor has it the values of [Region::values].
             Op::Call { callee: Callee::Known(_), .. } => false,
-            Op::Call { .. } => guess.inline.is_some(),
+            Op::Call { .. } => guess.inline.is_some() || guess.like.is_some(),
             _ => true,
         };
         if !region.steps.iter().zip(&guesses.steps).all(known) {
@@ -542,11 +593,23 @@ impl Vm {
         walk.globals.extend(own);
         // For tests: one that is never the one called.
         let callee = called.raw_bits() ^ u64::from(wrong && depth % 2 == 1);
+        // One that has left often where it was put is not put there again.
+        let often = |step: &Step| functions.state.borrow().missed.get(&(info.entry.wrapping_add_signed(step.from))).is_some_and(|&(_, level)| level >= 2);
+        if writes && region.steps.iter().any(often) {
+            return None;
+        }
+        let identity = rec.map_or(0, |rec| rec.identity);
         // Its place is not another's while code that looks for it may run.
         if rec.is_some() {
             self.heap.held.push(called);
         }
-        Some((Inline { callee, method, params: info.params, cleared: info.cleared, slots: info.frame, steps, labels: region.labels, lists: region.lists, guesses }, returns))
+        Some((Inline { callee, entry: info.entry, identity, writes, method, captures: cells, params: info.params, cleared: info.cleared, slots: info.frame, steps, labels: region.labels, lists: region.lists, guesses }, returns))
+    }
+
+    /// The built-in that `called` is, when code can do it itself.
+    fn like_of(&self, called: Val) -> Option<Like> {
+        let (func, _) = self.function(called)?;
+        crate::heap::targets::like_of(self.heap.direct(func)?.direct)
     }
 
     /// What a site's cache `ic` has for an object like `object`, if it is of use, and the value there.
@@ -567,9 +630,10 @@ impl Vm {
     /// A guess did not hold, and the interpreter goes on at `pc`.
     #[cold]
     #[inline(never)]
-    pub(super) fn guess_failed(&mut self, program: &Program, pc: usize) {
+    pub(super) fn guess_failed(&mut self, program: &Program, pc: usize, guesser: u64) {
         let functions = &program.natives.functions;
-        let Some(info) = program.func_at(pc).and_then(|func| program.funcs.get(func as usize)) else { return };
+        // Code that leaves inside a function put in it says which it is.
+        let of = guesser.checked_sub(1).map_or(pc, |start| start as usize);        let Some(info) = program.func_at(of).and_then(|func| program.funcs.get(func as usize)) else { return };
         let entry = info.get().entry;
         let always = self.tier.as_ref().is_some_and(|tier| tier.when == When::Always);
         {
