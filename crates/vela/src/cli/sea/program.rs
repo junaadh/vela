@@ -33,6 +33,9 @@ pub struct Program {
     /// Give an option of the build file a value.
     #[arg(long, value_name = "NAME=VALUE", conflicts_with_all = ["output", "include", "node_options", "conditions", "runtime"])]
     set: Vec<String>,
+    /// What `vela build --release` of a build file adds: its options are constants.
+    #[arg(long, hide = true)]
+    constant_options: bool,
     /// Where to write the executable; the name of the main file without its extension.
     #[arg(short, long, value_name = "FILE", value_hint = clap::ValueHint::FilePath)]
     output: Option<PathBuf>,
@@ -172,7 +175,7 @@ pub fn compile(program: &Program, mut options: Vec<String>, style: Style) -> Res
     options.extend(program.conditions.iter().map(|condition| format!("--conditions={condition}")));
 
     let mut rt = Rt::new();
-    let loader = LoaderConfig { conditions: program.conditions.clone(), ..Default::default() };
+    let loader = LoaderConfig { conditions: program.conditions.clone(), option_constants: program.constant_options, ..Default::default() };
     rt.set_loader(loader.clone());
     let main = std::path::absolute(main)?;
     let graph = rt.graph(&main, &program.include)?;

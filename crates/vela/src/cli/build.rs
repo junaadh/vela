@@ -99,6 +99,22 @@ fn evaluate(code: &str, folder: &Path, variables: &[(&str, &std::ffi::OsStr)]) -
     Ok((!status.success()).then(|| status.code().unwrap_or(1)))
 }
 
+/// Waits until no other `vela build` is at work in `root`, the workspace or the package: they
+/// would write over each other's `.vela`, and an executable would get the options of another. It
+/// lasts as long as what is returned. A build that a step of one starts is part of that one's turn.
+fn turn(root: &Path, building: &[PathBuf]) -> Option<std::fs::File> {
+    if building.iter().any(|folder| folder.starts_with(root)) {
+        return None;
+    }
+    // The folder itself is locked, so that nothing is left in it. Where that cannot be, none waits.
+    let folder = std::fs::File::open(root).ok()?;
+    if let Err(std::fs::TryLockError::WouldBlock) = folder.try_lock() {
+        eprintln!("waiting for another `vela build` in {}", root.display());
+        folder.lock().ok()?;
+    }
+    Some(folder)
+}
+
 /// Does what is asked of the build files around the working directory.
 pub fn packages(asked: &Asked) -> Result<i32, Error> {
     let current = std::env::current_dir()?;
@@ -144,6 +160,7 @@ pub fn packages(asked: &Asked) -> Result<i32, Error> {
     }
 
     let root = workspace.as_deref().and_then(|root| root.canonicalize().ok());
+    let _turn = root.as_deref().or(found.packages.last().map(|member| member.folder.as_path())).and_then(|root| turn(root, &building));
     // The folders with the `node` of each package's PATH, which live as long as it can be asked for a step.
     let mut shims = Vec::new();
     let mut steps: Vec<Vec<String>> = Vec::new();
@@ -173,6 +190,7 @@ pub fn packages(asked: &Asked) -> Result<i32, Error> {
             "depended": member.depended,
             "workspace": found.workspace,
             "dependencies": dependencies,
+            "types": vela_node::TYPES,
             "version": env!("CARGO_PKG_VERSION"),
             "path": path.to_string_lossy(),
         });

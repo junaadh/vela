@@ -45,6 +45,8 @@ export interface Request extends Asked {
   readonly version: string;
   /** PATH of a step: the package's `node_modules/.bin` folders first. */
   readonly path: string;
+  /** The declarations of Vela's own modules, for editors. */
+  readonly types: string;
 }
 
 /** And is told. */
@@ -128,36 +130,37 @@ function held(path: string, pattern: string): boolean {
   return false;
 }
 
-/** The files of a folder, and of those in it that are not packages of their own. */
-function inside(folder: string, files: SafeSet<string>): void {
+/** The files of a folder, and of those in it. Unless `whole`, not those of packages of their own. */
+function inside(folder: string, files: SafeSet<string>, whole: boolean): void {
   const names = readdirSync(folder) as string[];
   for (let i = 0; i < names.length; i++) {
     const name = names[i]!;
     if (name === 'node_modules' || name === '.vela' || name === '.git') continue;
     const path = join(folder, name);
     if (isFolder(path)) {
-      if (!isPackage(path)) inside(path, files);
+      if (whole || !isPackage(path)) inside(path, files, whole);
     } else files.add(path);
   }
 }
 
 /** What matches `pattern`, a path or a glob. */
-function matches(pattern: string): string[] {
+function matches(pattern: string, whole: boolean): string[] {
   if (RegExpPrototypeExec(MAGIC, pattern) === null) return existsSync(pattern) ? [relative('.', pattern) || '.'] : [];
   const dependencies = StringPrototypeIncludes(pattern, 'node_modules');
   const found = globSync(pattern, { exclude: (path: string) => !dependencies && StringPrototypeIncludes(path, 'node_modules') }) as string[];
   // `**` stops at the folder of a package inside this one.
-  if (!StringPrototypeIncludes(pattern, '**')) return found;
+  if (whole || !StringPrototypeIncludes(pattern, '**')) return found;
   return ArrayPrototypeFilter(found, (path: string) => !held(path, pattern));
 }
 
-/** The files that the patterns name, sorted: a folder stands for all in it. */
-function files(patterns: readonly string[]): string[] {
+/** The files that the patterns name, sorted: a folder stands for all in it. `whole` is for what a
+ * step writes, which is its own also where it is a package. */
+function files(patterns: readonly string[], whole = false): string[] {
   const found = new SafeSet<string>();
   for (let i = 0; i < patterns.length; i++) {
-    const paths = matches(patterns[i]!);
+    const paths = matches(patterns[i]!, whole);
     for (let j = 0; j < paths.length; j++) {
-      if (isFolder(paths[j]!)) inside(paths[j]!, found);
+      if (isFolder(paths[j]!)) inside(paths[j]!, found, whole);
       else found.add(paths[j]!);
     }
   }
@@ -179,9 +182,12 @@ function reading(seen: (read: Read) => void, own: SafeSet<string>, from: string)
     },
     read: async (path) => {
       const at = placed(path);
-      const content = readFileSync(at, 'utf8') as string;
-      seen({ read: at, hash: hashed(at) });
-      return content;
+      try {
+        return readFileSync(at, 'utf8') as string;
+      } finally {
+        // Also when there is no such file: a step that goes on without it runs again when there is.
+        seen({ read: at, hash: hashed(at) });
+      }
     },
   };
 }
@@ -200,10 +206,9 @@ function unchanged(reads: readonly Read[], own: SafeSet<string>): boolean {
   return true;
 }
 
-/** Writes a module in a folder git does not see. One that is as it was stays, so that nothing which
+/** Writes a file in a folder git does not see. One that is as it was stays, so that nothing which
  * watches it runs again. */
-function generated(name: string, text: string): void {
-  const path = `.vela/gen/${name}.ts`;
+function generated(path: string, text: string): void {
   if (existsSync(path) && readFileSync(path, 'utf8') === text) return;
   own(dirname(path));
   writeFileSync(path, text);
@@ -235,6 +240,17 @@ function notJson(value: unknown, at: string, above: SafeSet<object>): string | u
   return undefined;
 }
 
+/** JSON as JavaScript, which it is but for one name: `"__proto__":` in an object sets its prototype.
+ * A quote in a text is after a backslash, so only a name matches. */
+function literal(value: unknown): string {
+  let text = JSONStringify(value) as string;
+  const before = ['{', ','];
+  for (let i = 0; i < before.length; i++) {
+    text = ArrayPrototypeJoin(StringPrototypeSplit(text, `${before[i]}"__proto__":`), `${before[i]}["__proto__"]:`);
+  }
+  return text;
+}
+
 async function generate(name: string, make: Generator, given: StepGiven): Promise<void> {
   const at = `generate['${name}']`;
   let made: unknown;
@@ -251,9 +267,9 @@ async function generate(name: string, make: Generator, given: StepGiven): Promis
     if (!declarable(field)) throw new Failed(`${at}.${field}: a module cannot export this name`);
     const wrong = notJson(entries[i]![1], `${at}.${field}`, new SafeSet());
     if (wrong !== undefined) throw new Failed(`${wrong} is not a JSON value`);
-    text += `export const ${field} = ${JSONStringify(entries[i]![1])};\n`;
+    text += `export const ${field} = ${literal(entries[i]![1])};\n`;
   }
-  generated(StringPrototypeSlice(name, 1), entries.length === 0 ? `${text}export {};\n` : text);
+  generated(`.vela/gen/${StringPrototypeSlice(name, 1)}.ts`, entries.length === 0 ? `${text}export {};\n` : text);
 }
 
 const describe = (error: unknown): string =>
@@ -358,7 +374,7 @@ class Run {
     const at = `steps.${task.name}`;
     const kept = `.vela/cache/${encodeURIComponent(task.name)}.json`;
     const run = task.run;
-    const written = new SafeSet<string>(files(task.outputs));
+    const written = new SafeSet<string>(files(task.outputs, true));
     const env = environment(task.env, this.request.path);
     const key = hash(JSONStringify([
       this.request.version,
@@ -380,7 +396,7 @@ class Run {
         // Cut short, so the step runs.
       }
       if (before?.key === key && unchanged(before.reads, written)
-        && JSONStringify(before.outputs) === JSONStringify(withHashes(files(task.outputs)))) {
+        && JSONStringify(before.outputs) === JSONStringify(withHashes(files(task.outputs, true)))) {
         process.stdout.write(`${task.name}: skipped, nothing changed\n`);
         this.stamps.set(task, before.stamp);
         return;
@@ -403,13 +419,13 @@ class Run {
     }
 
     for (let i = 0; i < task.outputs.length; i++) {
-      if (matches(task.outputs[i]!).length === 0) throw new Failed(`${at} did not write ${task.outputs[i]}`);
+      if (matches(task.outputs[i]!, true).length === 0) throw new Failed(`${at} did not write ${task.outputs[i]}`);
     }
     const stamp = hash(JSONStringify([key, reads]));
     this.stamps.set(task, stamp);
     if (task.outputs.length === 0) return;
     own('.vela/cache');
-    const record: Kept = { key, reads, outputs: withHashes(files(task.outputs)), stamp };
+    const record: Kept = { key, reads, outputs: withHashes(files(task.outputs, true)), stamp };
     writeFileSync(kept, JSONStringify(record));
   }
 
@@ -421,6 +437,8 @@ class Run {
     if (task.nodeOptions !== null) ArrayPrototypePush(args, `--node-options=${task.nodeOptions}`);
     if (task.native) ArrayPrototypePush(args, '--native');
     if (task.whole) ArrayPrototypePush(args, '--link-whole');
+    // A release leaves out what the options make unreachable.
+    if (this.plan.given.mode === 'release') ArrayPrototypePush(args, '--constant-options');
     // A path, and so not the name of an executable, whatever is there.
     ArrayPrototypePush(args, '--', isAbsolute(task.main) ? task.main : `./${task.main}`);
     const ran = spawnSync(process.execPath, args, { stdio: 'inherit' });
@@ -441,8 +459,10 @@ class Run {
 
   async all(): Promise<void> {
     own('.vela/gen');
+    // Before any step, so that one can check the program's types.
+    generated('.vela/types/vela.d.ts', this.request.types);
     const { tasks, generate: modules, generateAt, options } = this.plan;
-    if (options !== null) generated('options', options);
+    if (options !== null) generated('.vela/gen/options.ts', options);
     for (let i = 0; i <= tasks.length; i++) {
       if (i === generateAt) {
         for (let j = 0; j < modules.length; j++) {

@@ -107,6 +107,9 @@ const C_KEYWORDS: &[&str] = &[
     "_Static_assert", "_Thread_local",
 ];
 
+/// What the parser lets a declaration have and the module made of it cannot bind.
+const UNBOUND: &[&str] = &["arguments", "await", "eval", "this"];
+
 fn c_identifier(name: &str) -> bool {
     name.starts_with(|first: char| first.is_ascii_alphabetic() || first == '_')
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -257,6 +260,9 @@ impl Reader {
         let before = self.problems.len();
         if !c_identifier(&name) {
             self.refuse(at, format!("`{name}` cannot be the name of a C function"));
+        }
+        if UNBOUND.contains(&name.as_str()) {
+            self.refuse(at, format!("`{name}` cannot be the name of an export of the module that calls C"));
         }
         if function.type_params.is_some() {
             self.refuse(at, format!("`{name}` is generic, which a C function cannot be"));
@@ -473,6 +479,10 @@ mod tests {
             ("export function f(a): void;", "has no type"),
             ("export function $f(): void;", "cannot be the name of a C function"),
             ("export function register(): void;", "cannot be the name of a C function"),
+            ("export function await(): void;", "cannot be the name of an export"),
+            ("export function eval(): void;", "cannot be the name of an export"),
+            ("export function arguments(): void;", "cannot be the name of an export"),
+            ("export function this(): void;", "cannot be the name of an export"),
             ("import type { Ptr } from 'vela:ffi';\nexport function f(a: Ptr<number>): void;", "takes the name of a C type"),
             ("import type { Ptr } from 'vela:ffi';\nexport function f(a: Ptr<'a b'>): void;", "takes the name of a C type"),
             ("import type { i128 } from 'vela:ffi';", "has no type `i128`"),

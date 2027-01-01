@@ -146,6 +146,20 @@ fn a_signature_that_the_header_does_not_have_is_named() {
 }
 
 #[test]
+fn an_enum_is_the_integer_that_the_compiler_says() {
+    let header = "typedef enum { OFF, ON } Mode;\nenum Step { BACK = -1, STAY };\nMode flip(Mode mode);\nenum Step step(enum Step from);";
+    let source = "#include \"device.h\"\nMode flip(Mode mode) { return !mode; }\nenum Step step(enum Step from) { return from; }";
+    let dir = package("enums", &[("device.h", header), ("device.c", source)]);
+    let types = "import type { i32, u32, u8 } from 'vela:ffi';\nexport function flip(mode: u32): u32;\nexport function step(from: i32): i32;";
+    built(&dir, PLAIN, types).unwrap();
+    for (from, to) in [("mode: u32): u32", "mode: i32): i32"), ("from: i32): i32", "from: u32): u32"), ("mode: u32", "mode: u8")] {
+        let error = built(&dir, PLAIN, &types.replacen(from, to, 1)).unwrap_err();
+        assert!(error.contains("is not as the header has it"), "{to}: {error}");
+        assert!(error.contains("A C enum is `u32`"), "{to}: {error}");
+    }
+}
+
+#[test]
 fn a_function_that_nothing_defines_is_named() {
     let dir = package("missing", &[("device.h", "void here(void);\nvoid absent(void);"), ("device.c", "void here(void) {}")]);
     let error = built(&dir, PLAIN, "export function here(): void;\nexport function absent(): void;").unwrap_err();

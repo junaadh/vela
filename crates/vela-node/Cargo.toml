@@ -50,3 +50,10 @@ sha1 = { version = "0.10", features = ["oid"] }
 sha2 = { version = "0.10", features = ["oid"] }
 # The hashes ring lacks, for `crypto_digest` and RSA.
 sha3 = { version = "0.10", features = ["oid"] }
+
+# The declarations of Vela's own modules are cut from their sources (types.rs).
+[build-dependencies]
+swc_common = "28"
+swc_ecma_ast = "31"
+swc_ecma_parser = { version = "48.1", default-features = false, features = ["typescript", "stacker"] }
+swc_ecma_visit = "31"

@@ -1,0 +1,11 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "target": "esnext",
+    "module": "preserve",
+    "types": [],
+    "allowImportingTsExtensions": true
+  },
+  "include": [".vela/types", "build.ts", "src", "native"]
+}

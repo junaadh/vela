@@ -484,12 +484,16 @@ fn check(
             let types_of = function_types(signature, &pointee)?;
             let compared: Vec<_> =
                 types_of.iter().map(|of| format!("__builtin_types_compatible_p(__typeof__({name}), {of})")).collect();
+            // What a C enum is to the compiler is easy to get wrong.
+            let integers = signature.parameters.iter().map(|p| &p.of).chain([&signature.result]);
+            let enums = integers.into_iter().any(|of| matches!(of, Type::I32 | Type::U32));
             let message = format!(
-                "`{name}` is not as the header has it: {}:{} says `{}`, which in C is `{}`",
+                "`{name}` is not as the header has it: {}:{} says `{}`, which in C is `{}`{}",
                 types.display(),
                 signature.line,
                 declared(signature),
                 types_of[0].replacen('(', &format!(" {name}("), 1),
+                if enums { ". A C enum is `u32` if none of its values is negative, and `i32` if one is" } else { "" },
             );
             write!(
                 text,
@@ -688,6 +692,9 @@ pub fn build(module: &Module, root: &Path, folder: &Path, types: &Path, signatur
     if let Some(script) = &link.script {
         linked.push(joined("-Wl,-T,", &root.join(script)));
     }
+    if MACOS && files.iter().any(|file| file.extension().is_some_and(|extension| extension == "m")) {
+        linked.push("-lobjc".into());
+    }
     linked.extend(link.args.iter().map(OsString::from));
     objects.extend(link.objects.iter().map(|object| root.join(object)));
     // Where its own frameworks are is in the flags.
@@ -707,9 +714,6 @@ pub fn build(module: &Module, root: &Path, folder: &Path, types: &Path, signatur
         arguments.push(format!("-Wl,-install_name,@rpath/{name}").into());
         arguments.extend(["-Xlinker", "-exported_symbols_list", "-Xlinker"].map(OsString::from));
         arguments.push(exports.clone().into());
-        if files.iter().any(|file| file.extension().is_some_and(|extension| extension == "m")) {
-            arguments.push("-lobjc".into());
-        }
     } else {
         arguments.push(format!("-Wl,-soname,{name}").into());
         arguments.push("-Wl,--no-undefined".into());

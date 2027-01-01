@@ -95,6 +95,8 @@ impl Walk<'_> {
         if let Some(types) = modules::declaration_file(path) {
             files::is_file(types);
         }
+        // Before what it asks for is read: what only left out code names is not followed.
+        crate::constant::leave_out_by_options(&mut source, self.loader, &self.files);
         let folder = path.parent().unwrap_or(Path::new("/"));
         let requires = CommonJs::read(&source.body, &source.text, source.file.start, true).requires;
         let dynamic = modules::dynamic_imports(&mut source.body);

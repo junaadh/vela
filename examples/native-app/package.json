@@ -1,0 +1,11 @@
+{
+  "name": "native-app",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#options": "./.vela/gen/options.ts",
+    "#readings": "./.vela/gen/readings.ts",
+    "#weather": { "types": "./native/weather.d.ts", "default": "./.vela/gen/weather.js" }
+  },
+  "vela": { "build": "./build.ts" }
+}

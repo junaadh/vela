@@ -191,6 +191,9 @@ fn write_fd(fd: f64, bytes: &[u8]) -> Result<(), Throw> {
     }
 }
 
+/// What editors and `tsc` know Vela's own modules by (types.rs).
+pub const TYPES: &str = include_str!(concat!(env!("OUT_DIR"), "/vela.d.ts"));
+
 /// The ported modules: `(name, source)`.
 pub const SOURCES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/sources.rs"));
 /// What the build found in the text of each.

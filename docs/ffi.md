@@ -34,6 +34,10 @@ refused, and all that is wrong is reported at once.
 | `Ptr<'Device'>` | `Device *` or `const Device *`; without a typedef `Device`, `struct Device` |
 | `void`, of a result | `void` |
 
+A C `enum` is the integer the compiler makes of it: `u32` if none of its values is negative, `i32` if
+one is (and `u8` or another size where the header or a flag says so). The same size with the other sign is
+refused.
+
 `| null` can be added to a string, a typed array and a `Ptr`. `bigint` alone is refused: say `i64` or
 `u64`. `Float16Array` has no C type here.
 

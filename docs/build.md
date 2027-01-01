@@ -48,8 +48,10 @@ Parts that depend on nothing can be beside `options`; `build` gives those that d
 | `options` | each by its default: a boolean, a number, a text, or a list of the texts it can be, the default first |
 | `steps` | by name: `run`, `inputs`, `outputs`, `env`, `needs` (below) |
 | `generate` | by module name, a function (below) |
+| `native` | C libraries, by the name the program imports: sources, header, libraries and frameworks ([ffi.md](ffi.md)) |
 | `executables` | by name: `main`, `output` (`dist/` and the name), `include`, `conditions`, `nodeOptions`, as the options of `vela build` for a file, and `needs` |
 | `optimize.native` | machine code when it is built, as `--native`; in release unless said otherwise |
+| `optimize.level`, `lto`, `strip` | for C: `none`, `speed` or `size` (`speed` in release and `none` otherwise), and two that are on or off |
 | `optimize.link` | `separate` (the default), or `whole`: one link of the runtime, the machine code and the C ([aot.md](aot.md)) |
 
 Paths are from the package's folder. The program has the options' values from `#options`, a module that is
@@ -57,6 +59,22 @@ written to `.vela/gen/options.ts`; `package.json` maps the name to it. `.vela` i
 
 The build file runs at each build, in a process of its own. All that is wrong with what it says is told
 before anything is built.
+
+## Options are constants in a release
+
+In an executable that `vela build --release` makes, code that an option makes unreachable is not compiled:
+the branches of `if`, `?:`, `&&`, `||` and `??` whose test is decided by names imported from `#options`
+(under whatever name `package.json` gives the module), written values, `!`, `===` and `!==`. A file or package
+that only such a branch loads with `import()` or `require` is not in the executable, and is not warned of if
+it is missing. A dependency's options are constants in its own files.
+
+The program behaves as in dev, and errors are at the same lines and columns: the files are in the executable
+as they are written, and `toString` of a function shows all of it. Static `import`s stay, also those that only
+left out code used, as a module can do things when it is loaded; `sideEffects` of `package.json` is not read.
+
+A name is taken for a variable, and its tests are not decided, in a module that declares the same name again
+anywhere or assigns to it, and this can be so when a direct `eval` is given text that names it. So are tests
+of `import * as` members, `==`, `switch` and loops, and CommonJS modules are left as they are.
 
 ## Steps
 
@@ -101,7 +119,18 @@ known before, so they run after all steps that need no executable, and before th
 whose `inputs` match a generated module has them run before it. A build of one executable runs only the steps
 it needs: one whose output only `generate` reads is named in the executable's `needs`.
 
-C libraries and frameworks are `native` ([ffi.md](ffi.md)).
+## In an editor
+
+`vela build` and `vela build --prepare` write the declarations of `vela:build`, `vela:ffi` and `vela:sea` to
+`.vela/types/vela.d.ts`, cut from Vela's own sources, before the first step runs. A `tsconfig.json` needs the folder among what it has:
+
+```json
+{ "include": [".vela/types", "build.ts", "src"] }
+```
+
+(or `"files": [".vela/types/vela.d.ts"]`). In a new clone the file is not there yet: run
+`vela build --prepare` once. Nothing is written while `vela build` finds the build file wrong; it says what is
+wrong itself.
 
 ## A build file over several files
 
@@ -149,6 +178,9 @@ both. A package's `optimize` is over `defaults`, field by field.
 A package inside a package builds by itself: the outer one's `**` patterns, and folders in `inputs`, stop
 at a folder whose `package.json` has a `name` or a build file. A step that runs `vela build` on a package that
 is being built is an error.
+
+One `vela build` at a time works in a workspace, or in a package that is in none: another one waits, and says
+so.
 
 ## Vela as a static library
 

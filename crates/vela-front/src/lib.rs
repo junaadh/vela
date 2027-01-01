@@ -3681,6 +3681,9 @@ impl Compiler<'_> {
         self.report_lints(&mut source, base.as_deref());
         let id = format!("{}{}", self.id_prefix, self.next_module);
         self.next_module += 1;
+        if key.is_some() {
+            constant::leave_out_by_options(&mut source, self.loader, &self.sources.files);
+        }
         let dynamic = if source.dynamic {
             modules::dynamic_imports(&mut source.body)
         } else {

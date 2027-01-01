@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 #[path = "../vela-host/src/facts.rs"]
 mod facts;
+mod types;
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     let mut entries: Vec<_> = std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path()).collect();
@@ -30,6 +31,11 @@ fn main() {
     let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("own");
     println!("cargo:rerun-if-changed={}", own.display());
     let mut files = Vec::new();
+    // Before `files` is gathered: what editors are told of Vela's own modules.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    println!("cargo:rerun-if-changed=types.rs");
+    println!("cargo:rerun-if-changed=typings/vela.d.ts");
+    let declared = types::declarations(root);
     walk(&own, &mut files);
     walk(&lib, &mut files);
     walk(&host, &mut files);
@@ -103,5 +109,6 @@ fn main() {
     known.push(']');
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     std::fs::write(out.join("sources.rs"), table).unwrap();
+    std::fs::write(out.join("vela.d.ts"), declared).unwrap();
     std::fs::write(out.join("facts.rs"), known).unwrap();
 }

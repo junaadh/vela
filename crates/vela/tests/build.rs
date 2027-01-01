@@ -743,3 +743,198 @@ fn the_c_library_of_an_executable_is_kept_between_runs() {
     let output = Command::new(dir.join("dist/app")).env("VELA_CODE_CACHE", "0").output().unwrap();
     assert_eq!(String::from_utf8_lossy(&output.stdout), "42 3.5 hello from C\n", "{output:?}");
 }
+
+#[test]
+fn two_builds_of_a_package_at_once_do_not_mix() {
+    let dir = folder("at_once", &[
+        ("package.json", MANIFEST),
+        ("build.ts", "import { defineBuild } from 'vela:build';
+export default defineBuild({ options: { who: 'none' }, build: ({ who }) => ({
+  steps: { slow: { run: ['sh', '-c', 'touch started; sleep 2'] } },
+  executables: { app: { main: 'main.ts', output: 'out/' + who, needs: ['slow'] } },
+}) });"),
+        ("main.ts", "import { who } from '#options';\nconsole.log(who);\n"),
+    ]);
+    let first = Command::new(env!("CARGO_BIN_EXE_vela")).args(["build", "--set", "who=first"]).current_dir(&dir).spawn().unwrap();
+    // The first has its options written, and has not compiled with them yet.
+    while !dir.join("started").exists() {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let second = vela(&dir, &["build", "--set", "who=second"]);
+    assert!(second.status.success(), "{second:?}");
+    assert!(String::from_utf8_lossy(&second.stderr).contains("waiting for another"), "{second:?}");
+    assert!(first.wait_with_output().unwrap().status.success());
+    assert_eq!(says(dir.join("out/first")), "first\n");
+    assert_eq!(says(dir.join("out/second")), "second\n");
+}
+
+#[test]
+fn a_step_sees_that_what_it_wrote_in_a_package_of_its_own_is_gone() {
+    let dir = folder("written_package", &[("package.json", MANIFEST), ("make.sh", "mkdir -p gen/client
+echo '{\"name\":\"client\"}' > gen/client/package.json
+echo made > gen/client/index.js
+echo top > gen/top
+")]);
+    for outputs in ["'gen'", "'gen/**'"] {
+        defined(&dir, &format!("{{ steps: {{ client: {{ run: ['sh', 'make.sh'], outputs: [{outputs}] }} }} }}"));
+        built(&dir, &["build"]);
+        std::fs::remove_dir_all(dir.join("gen/client")).unwrap();
+        built(&dir, &["build"]);
+        assert_eq!(read(&dir, "gen/client/index.js"), "made\n", "{outputs}");
+    }
+}
+
+#[test]
+fn a_step_that_went_on_without_a_file_runs_again_when_it_is_there() {
+    let dir = folder("optional_read", &[("package.json", MANIFEST)]);
+    defined(&dir, "{ steps: { s: { outputs: ['out.txt'], run: async ({ read }) => {
+  const text = await read('optional.txt').catch(() => 'default');
+  (await import('node:fs')).writeFileSync('out.txt', text);
+} } } }");
+    built(&dir, &["build"]);
+    assert_eq!(read(&dir, "out.txt"), "default");
+    assert!(printed(&dir, &["build"]).contains("skipped"));
+    put(&dir, "optional.txt", "given");
+    built(&dir, &["build"]);
+    assert_eq!(read(&dir, "out.txt"), "given");
+}
+
+#[test]
+fn a_generated_module_has_the_names_its_data_has() {
+    let manifest = r##"{ "name": "app", "type": "module", "imports": { "#data": "./.vela/gen/data.ts" }, "vela": { "build": "./build.ts" } }"##;
+    let data = r#"{"__proto__":1,"a":{"b":2,"__proto__":{"x":",\"__proto__\":"}}}"#;
+    let dir = folder("proto", &[("package.json", manifest), ("main.ts", "import { data } from '#data';\nconsole.log(JSON.stringify(data));\n")]);
+    put(&dir, "data.json", data);
+    put(&dir, "build.ts", "import { readFileSync } from 'node:fs';
+import { defineBuild } from 'vela:build';
+export default defineBuild({ generate: { '#data': () => ({ data: JSON.parse(readFileSync('data.json', 'utf8')) }) } });");
+    built(&dir, &["build", "--prepare"]);
+    // As Node prints what it parsed.
+    assert_eq!(printed(&dir, &["main.ts"]), format!("{data}\n"));
+}
+
+#[cfg(all(feature = "ffi", target_os = "macos"))]
+#[test]
+fn a_whole_link_has_what_objective_c_needs() {
+    if !can_link_whole() {
+        return;
+    }
+    let dir = folder("link_objc", &[
+        ("package.json", r##"{ "name": "app", "type": "module", "imports": { "#a": { "types": "./a.d.ts", "default": "./.vela/gen/a.js" } }, "vela": { "build": "./build.ts" } }"##),
+        ("a.d.ts", "export function a(): number;"),
+        ("a.h", "double a(void);"),
+        ("a.m", "#include <objc/runtime.h>\n#include \"a.h\"\ndouble a(void) { return objc_getClass(\"Nothing\") == 0; }\n"),
+        ("main.ts", "import { a } from '#a';\nconsole.log(a());\n"),
+    ]);
+    defined(&dir, "{ native: { '#a': { header: 'a.h', sources: ['a.m'] } }, executables: { app: { main: 'main.ts' } }, optimize: { link: 'whole' } }");
+    built(&dir, &["build"]);
+    assert_eq!(says(dir.join("dist/app")), "1\n");
+}
+
+#[test]
+fn a_release_leaves_out_what_the_options_make_unreachable() {
+    let main = r##"import { trace, on, channel, level, name as title } from '#options';
+import { shadowed, assigned, again, inner } from './other.ts';
+import { effect } from './effect.ts';
+import { listed } from './listed.ts';
+import './late.ts';
+console.log('main');
+
+if (trace) {
+  var hoisted = 1;
+  const dead = await import('./dead.ts');
+  await import('./missing.ts');
+  require('./required.ts');
+} else {
+  console.log('else');
+}
+console.log(typeof hoisted, hoisted);
+if (on) console.log('on');
+else await import('./missing.ts');
+console.log(trace ? effect() : 'no', on ? 'yes' : await import('./missing.ts'), trace && (await import('./missing.ts')));
+console.log(on || (await import('./missing.ts')), level ?? (await import('./missing.ts')));
+console.log(channel === 'stable' ? 'stable' : await import('./missing.ts'), channel !== 'stable' && (await import('./missing.ts')));
+console.log(!trace, trace || 'or', on && 'and', title || 'empty', (trace ? 1 : 2) + level);
+
+// A branch is a value and no more: no receiver, no name, no direct eval, no quiet typeof.
+const object = { method() { return this === object; } };
+console.log((on ? object.method : null)(), (trace ? null : function () {}).name === '', (on && object.method)());
+const local = 1;
+console.log((on ? eval : null)('typeof local'));
+try { console.log(typeof (on ? nowhere : 0)); } catch (error) { console.log(error.name); }
+
+console.log(typeof trace, typeof (on ? trace : 0), { trace }, ({ trace: 1 }).trace, [trace, on]);
+trace: for (;;) break trace;
+on: if (on) break on;
+console.log(shadowed(true), assigned(), again, inner(), listed());
+
+(function () {
+  if (!on) {
+    var [later, { deep }] = [1, { deep: 2 }];
+    for (var index in {}) {}
+    function nope() {}
+  }
+  console.log(later, deep, index);
+})();
+function* generator() { if (trace) yield 1; }
+console.log([...generator()]);
+
+function thrower() {
+  if (!trace) {} else {
+    console.log(channel, local);
+  }
+  const captured = () => local;
+  if (trace) captured();
+  throw new Error('here ' + (trace ? 'yes' : captured()));
+}
+try { thrower(); } catch (error) { console.log(error.stack); }
+console.log(thrower.toString());
+"##;
+    let other = "import { trace, on } from '#options';
+export function shadowed(trace: boolean) { return trace ? 'shadow true' : 'shadow false'; }
+export function assigned() {
+  try { if (trace) trace = true; else on = false; } catch (error) { return error.name; }
+}
+export { trace as again } from '#options';
+export function inner() {
+  { let on = false; if (on) return 'wrong'; }
+  return [on ? 'outer' : 'wrong', eval('var trace = 5; trace'), eval('trace')].join();
+}";
+    let manifest = r##"{
+  "name": "app", "type": "module",
+  "imports": { "#settings": "./.vela/gen/options.ts", "#options": "./.vela/gen/options.ts" },
+  "vela": { "build": "./build.ts" }
+}"##;
+    let dir = folder("constants", &[
+        ("package.json", manifest),
+        ("build.ts", "import { defineBuild } from 'vela:build';
+export default defineBuild({
+  options: { trace: false, on: true, channel: ['stable', 'beta'], level: 0, name: '' },
+  executables: { app: { main: 'main.ts', output: 'app' } },
+});"),
+        ("main.ts", main),
+        ("other.ts", other),
+        ("effect.ts", "console.log('effect loaded');\nexport const effect = () => 'effect';"),
+        // A module that awaits keeps its place among the others when the await is left out.
+        ("late.ts", "import { on } from '#settings';\nif (!on) await null;\nconsole.log('late');"),
+        ("listed.ts", "import { trace } from '#options';\nexport const option = trace;\nexport function listed() { enum trace { A = 1 } return trace ? 'enum true' : 'enum false'; }"),
+        ("dead.ts", "export default 'dead';"),
+        ("required.ts", "export default 'required';"),
+    ]);
+    let build = |args: &[&str]| {
+        let output = vela(&dir, &[&["build"], args].concat());
+        assert!(output.status.success(), "{output:?}");
+        (String::from_utf8(output.stdout).unwrap(), String::from_utf8(output.stderr).unwrap(), says(dir.join("app")))
+    };
+    let (made, warned, dev) = build(&[]);
+    assert!(warned.contains("Cannot find module") && warned.contains("missing.ts'"), "{warned}");
+    let (released, quiet, release) = build(&["--release"]);
+    assert_eq!(quiet, "", "what only left out code imports is not looked for");
+    assert_eq!(release, dev);
+    for line in ["effect loaded\n", "else\nundefined undefined\non\nno yes false\ntrue 0\n", "false true false\nundefined\nReferenceError\n", "TypeError", "shadow true", "enum true"] {
+        assert!(dev.contains(line), "{line}: {dev}");
+    }
+    assert!(dev.contains("main.ts:"), "{dev}");
+    let files = |said: &str| said.split_once(" files,").and_then(|(before, _)| before.rsplit(' ').next()?.parse::<usize>().ok()).unwrap();
+    assert!(files(&released) < files(&made), "dead.ts and required.ts are left out: {made} {released}");
+}
