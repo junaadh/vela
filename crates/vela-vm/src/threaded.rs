@@ -2242,10 +2242,8 @@ handler! {
                 safepoint!();
                 next!(to)
             }
-            Some(crate::tier::Out::Last(value)) => {
-                refresh!();
-                returns_last!(value)
-            }
+            // Its task, if it was one's, has ended already: one that still runs is whose code resumed it.
+            Some(crate::tier::Out::Last(value)) => core::mem::forget(cx.outcome.replace(Ok(value))),
             Some(crate::tier::Out::Failed(at)) => {
                 refresh!();
                 slow!(op_failed, at)

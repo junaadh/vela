@@ -1845,7 +1845,7 @@ pub(crate) enum Out {
     Due(usize),
     /// The instruction failed: `Heap::failed`.
     Failed(usize),
-    /// The last frame of the stack returned this.
+    /// The last frame of the run returned this, and the run is over: a task that it was has ended.
     Last(Val),
     NoSteps { from: usize, to: usize },
 }

@@ -4277,7 +4277,7 @@ impl Vm {
         self.frames.push(Frame {
             closure: 0,
             ret_pc: self.fault_pc as u32 + 1,
-            base: self.frames.last().map_or(self.entry_base, |frame| frame.top as usize) as u32,
+            base: self.frame_base() as u32,
             top: top as u32,
             dst: 0,
             realm: self.current_realm,
@@ -5929,7 +5929,7 @@ impl Vm {
         if !self.sloppy_at(program, pc) {
             return None;
         }
-        let base = self.frames.last().map_or(self.entry_base, |frame| frame.top as usize);
+        let base = self.frame_base();
         Some((pc + 1, base, base + program.frame_at(pc)? as usize))
     }
 
@@ -6126,7 +6126,7 @@ impl Vm {
                 };
                 // SAFETY: `active_host` is set for the duration of the enclosing `run_any`.
                 let host: &dyn Host = unsafe { &*host };
-                let base = self.frames.last().map_or(self.entry_base, |frame| frame.top as usize);
+                let base = self.frame_base();
                 let frame = program.frame_at(self.fault_pc).unwrap_or(0) as usize;
                 let top = base + frame;
                 let argc = self.pass_values(call.args(), top);
@@ -6302,6 +6302,16 @@ impl Vm {
     #[inline(always)]
     pub(crate) fn in_task(&self) -> bool {
         self.heap.tasks.running.len() > self.task_floor
+    }
+
+    /// Where the running frame starts. The first of a task's own stack is at its bottom, wherever the
+    /// run that resumed it has its frames.
+    pub(crate) fn frame_base(&self) -> usize {
+        match self.frames.last() {
+            Some(frame) => frame.top as usize,
+            None if self.in_task() => 0,
+            None => self.entry_base,
+        }
     }
 
     /// `return value` from the bottom of a task's stack: where its resumer goes on, or the
@@ -7214,7 +7224,7 @@ impl Vm {
     ) -> Result<(usize, usize, usize), RunError> {
         self.proxy_write_mode(program, &mut call);
         let here = self.fault_pc;
-        let base = self.frames.last().map_or(self.entry_base, |frame| frame.top as usize);
+        let base = self.frame_base();
         let frame = program.frame_at(here).unwrap_or(0) as usize;
         let top = base + frame;
         let scratch = (frame as u32).saturating_sub(1);
@@ -7279,7 +7289,7 @@ impl Vm {
         let Some(Insn::CopyProps { dst, args }) = program.insn(here) else {
             return Err(RunError::Fault(Fault::SpreadGetters));
         };
-        let base = self.frames.last().map_or(self.entry_base, |frame| frame.top as usize);
+        let base = self.frame_base();
         let frame = program.frame_at(here).unwrap_or(0) as usize;
         let top = base + frame;
         let ops = &program.operands;
@@ -7415,7 +7425,7 @@ impl Vm {
     fn detail_message(&mut self, program: &Program, fault: Fault) -> Option<String> {
         let insn = program.insn(self.fault_pc)?.plain();
         // Callee frames start at their caller's `top`.
-        let base = self.frames.last().map_or(self.entry_base, |frame| frame.top as usize);
+        let base = self.frame_base();
         let reg = |slot: u32| {
             self.regs
                 .get(base + slot as usize)
@@ -8401,7 +8411,7 @@ impl Vm {
     /// The frame of the built-in class a call without `new` was refused by, at `fault_pc`:
     /// V8 throws inside it.
     fn refused_call(&self, program: &Program) -> Option<StackFrame> {
-        let base = self.frames.last().map_or(self.entry_base, |frame| frame.top as usize);
+        let base = self.frame_base();
         let reg = |slot: u32| self.regs.get(base + slot as usize).copied();
         let op = |at: u32| program.operands.get(at as usize).copied();
         let callee = match program.insn(self.fault_pc)? {
