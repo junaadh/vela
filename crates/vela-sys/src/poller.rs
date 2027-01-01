@@ -256,6 +256,12 @@ impl Poller {
         None
     }
 
+    /// How long a wait may last: not at all when there is something to tell of, as of a child that
+    /// ended before it was watched, for which the kernel would not end the wait.
+    fn lasts(&self, timeout: Option<Duration>) -> Option<Duration> {
+        if self.found.is_empty() && self.ended.is_empty() { timeout } else { Some(Duration::ZERO) }
+    }
+
     /// The kernel reported `ready` of `fd`: kept when it is wanted, else it is told to stop.
     fn report(&mut self, fd: i32, ready: u8) {
         let Some(&interest) = self.interests.get(fd as usize) else { return };
@@ -354,7 +360,7 @@ mod kqueue {
                 }
                 interest.known = interest.wanted;
             }
-            let timeout = timeout.map(|left| libc::timespec {
+            let timeout = poller.lasts(timeout).map(|left| libc::timespec {
                 tv_sec: left.as_secs().min(i32::MAX as u64) as i64,
                 tv_nsec: i64::from(left.subsec_nanos()),
             });
@@ -486,12 +492,9 @@ mod epoll {
                     poller.report(fd, wanted);
                 }
             }
-            let timeout = if poller.found.is_empty() && poller.ended.is_empty() {
-                // Rounded up: a wait that ends early only comes back.
-                timeout.map_or(-1, |left| left.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32)
-            } else {
-                0
-            };
+            // Rounded up: a wait that ends early only comes back.
+            let timeout =
+                poller.lasts(timeout).map_or(-1, |left| left.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32);
             let mut events = [libc::epoll_event { events: 0, u64: 0 }; MAX_EVENTS];
             // SAFETY: `events` holds as many as it says.
             let n = unsafe { libc::epoll_wait(self.epoll.as_raw_fd(), events.as_mut_ptr(), MAX_EVENTS as i32, timeout) };
@@ -601,5 +604,19 @@ mod tests {
             }
         }
         assert!(began.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_child_that_ended_before_it_is_watched_ends_the_wait() {
+        let mut child = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+        // Long over, and not asked about: the kernel has nothing more to tell of it.
+        std::thread::sleep(Duration::from_millis(300));
+        let (began, pid) = (Instant::now(), child.id() as i32);
+        let mut watch = Watch::new().unwrap();
+        watch.watch_child(pid).unwrap();
+        watch.wait(LONG);
+        assert_eq!(watch.next_ended(), Some(pid));
+        assert!(began.elapsed() < Duration::from_secs(5));
+        child.wait().unwrap();
     }
 }
