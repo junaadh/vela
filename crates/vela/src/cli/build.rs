@@ -1,7 +1,7 @@
 //! `vela build` without a file: what the package's build.ts says.
 //!
-//! The build file runs in a `vela` of its own, where `vela:build` makes a plan of it, and so does each
-//! executable: a process makes one.
+//! The build file runs in a `vela` of its own, where `vela:build` makes a plan of it and
+//! `vela:build_run` does it. Each executable is made by a `vela` of its own: a process makes one.
 
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -31,29 +31,26 @@ impl Package {
     }
 }
 
-/// `Plan` of `vela:build`.
+/// What the command line asks of the build file.
+pub struct Asked<'a> {
+    pub names: &'a [String],
+    pub steps: &'a [String],
+    pub set: &'a [String],
+    pub release: bool,
+    pub prepare: bool,
+}
+
+/// `Outcome` of `vela:build_run`.
 #[derive(Deserialize)]
-struct Plan {
+struct Outcome {
     problems: Vec<String>,
-    options: Option<String>,
-    executables: Vec<Executable>,
+    code: i32,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Executable {
-    main: String,
-    output: String,
-    include: Vec<String>,
-    conditions: Vec<String>,
-    node_options: Option<String>,
-    native: bool,
-}
-
-/// Builds the executables of `names`, or all, of the package around the working directory.
-pub fn package(names: &[String], release: bool, set: &[String]) -> Result<i32, Error> {
+/// Does what is asked of the build file of the package around the working directory.
+pub fn package(asked: &Asked) -> Result<i32, Error> {
     let Some(package) = Package::around(&std::env::current_dir()?)? else {
-        let what = match names.first() {
+        let what = match asked.names.first() {
             Some(name) => format!("no file {name}, and no package.json here names a build file"),
             None => "no package.json here names a build file (`\"vela\": { \"build\": \"./build.ts\" }`)".to_owned(),
         };
@@ -64,78 +61,45 @@ pub fn package(names: &[String], release: bool, set: &[String]) -> Result<i32, E
     }
     let vela = std::env::current_exe()?;
     let folder = tempfile::Builder::new().prefix("vela-build-").tempdir()?;
-    let answer = folder.path().join("plan.json");
-    let asked = serde_json::json!({
-        "release": release,
-        "set": set,
-        "names": names,
+    let answer = folder.path().join("outcome.json");
+    let (_shim, path) = super::package::search_path(&package.folder)?;
+    let request = serde_json::json!({
+        "file": package.build,
+        "release": asked.release,
+        "set": asked.set,
+        "names": asked.names,
+        "steps": asked.steps,
+        "prepare": asked.prepare,
+        "version": env!("CARGO_PKG_VERSION"),
+        "path": path.to_string_lossy(),
     });
-    // JSON is JavaScript.
+    // JSON is JavaScript. The build file, its steps and the executables are all done there.
     let code = format!(
         "import {{ writeFileSync }} from 'node:fs';
 import {{ pathToFileURL }} from 'node:url';
-import {{ plan }} from 'vela:build';
+import {{ run }} from 'vela:build_run';
 const file = await import(pathToFileURL({}).href);
 const target = {{ os: process.platform, arch: process.arch }};
-writeFileSync({}, JSON.stringify(await plan(file.default, {{ ...{asked}, target }})));",
+writeFileSync({}, JSON.stringify(await run(file.default, {{ ...{request}, target }})));",
         serde_json::json!(package.build),
         serde_json::json!(answer),
     );
-    let status = Command::new(&vela).args(["--input-type=module", "-e", &code]).current_dir(&package.folder).status()?;
+    // The files the build file loads are part of what its functions are.
+    let status = Command::new(&vela)
+        .args(["--input-type=module", "-e", &code])
+        .current_dir(&package.folder)
+        .env("WATCH_REPORT_DEPENDENCIES", "1")
+        .status()?;
     if !status.success() {
         // It said why.
         return Ok(status.code().unwrap_or(1));
     }
     let name = package.build.strip_prefix(&package.folder).unwrap_or(&package.build).display();
     let answer = std::fs::read(&answer).map_err(|_| format!("{name} ended the process before it was read"))?;
-    let plan: Plan = serde_json::from_slice(&answer)?;
-    if !plan.problems.is_empty() {
-        return Err(plan.problems.iter().map(|problem| format!("{name}: {problem}")).collect::<Vec<_>>().join("\n").into());
+    let outcome: Outcome = serde_json::from_slice(&answer)?;
+    if !outcome.problems.is_empty() {
+        let said = outcome.problems.iter().map(|problem| format!("{name}: {problem}")).collect::<Vec<_>>().join("\n");
+        return Err(said.into());
     }
-    if let Some(options) = &plan.options {
-        generated(&package.folder, "options.ts", options)?;
-    }
-    for executable in &plan.executables {
-        let output = package.folder.join(&executable.output);
-        if let Some(parent) = output.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let mut command = Command::new(&vela);
-        command.current_dir(&package.folder).arg("build").arg("--output").arg(&executable.output);
-        for path in &executable.include {
-            command.arg(format!("--include={path}"));
-        }
-        for condition in &executable.conditions {
-            command.arg(format!("--conditions={condition}"));
-        }
-        if let Some(options) = &executable.node_options {
-            command.arg(format!("--node-options={options}"));
-        }
-        if executable.native {
-            command.arg("--native");
-        }
-        // Not a name of an executable, whatever is there.
-        let status = command.arg("--").arg(Path::new(".").join(&executable.main)).status()?;
-        if !status.success() {
-            return Ok(status.code().unwrap_or(1));
-        }
-    }
-    Ok(0)
-}
-
-/// Writes a module that the build makes, in a folder git does not see. One that is as it was stays, so
-/// that nothing which watches it runs again.
-fn generated(package: &Path, name: &str, text: &str) -> std::io::Result<()> {
-    let own = package.join(".vela");
-    let folder = own.join("gen");
-    std::fs::create_dir_all(&folder)?;
-    let ignore = own.join(".gitignore");
-    if !ignore.exists() {
-        std::fs::write(ignore, "*\n")?;
-    }
-    let path = folder.join(name);
-    if std::fs::read(&path).is_ok_and(|there| there == text.as_bytes()) {
-        return Ok(());
-    }
-    std::fs::write(path, text)
+    Ok(outcome.code)
 }

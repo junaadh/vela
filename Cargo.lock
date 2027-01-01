@@ -3424,6 +3424,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "vela-object"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "object 0.40.0",
+ "tempfile",
+ "vela",
+ "vela-host",
+ "vela-jit",
+ "vela-sys",
+ "vela-vm",
+]
+
+[[package]]
 name = "vela-runtime"
 version = "0.1.0"
 dependencies = [

@@ -3,6 +3,8 @@
 #[cfg(feature = "node")]
 mod build;
 mod config_file;
+#[cfg(feature = "node")]
+pub mod native;
 mod node_args;
 mod package;
 mod repl;
@@ -219,6 +221,10 @@ enum Command {
     #[cfg(feature = "node")]
     #[command(alias = "compile")]
     Build(sea::program::Program),
+    /// Make a C library and its module, as `vela:build_run` asks.
+    #[cfg(feature = "node")]
+    #[command(hide = true)]
+    NativeModule { asked: String },
     /// Print what Vela makes of a file, for work on Vela.
     Dump {
         /// Which form of the program.
@@ -1264,6 +1270,8 @@ fn run(
             };
             return sea::program::compile(&program, options, style);
         }
+        #[cfg(feature = "node")]
+        Command::NativeModule { asked } => return native::module(&asked, style),
         Command::Dump { form, compile } => (compile, Action::Dump(form)),
         Command::RunIr { file, entry } => {
             let rt = Rt::new();

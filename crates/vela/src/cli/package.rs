@@ -1,5 +1,6 @@
 //! Local package scripts and installed executables. No registry or install fallback.
 use std::env;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
@@ -13,9 +14,11 @@ fn bins(root: &Path) -> impl Iterator<Item = PathBuf> + '_ {
     root.ancestors().map(|dir| dir.join("node_modules/.bin"))
 }
 
-// A private PATH entry handles both explicit 'node' and #!/usr/bin/env node,
-// including nested commands. Never change the parent environment or node_modules.
-fn launch(mut command: Command, root: &Path) -> Result<i32, Error> {
+/// The PATH of what runs in the package at `root`, and the folder in it that must live as long.
+///
+/// A private PATH entry handles both explicit 'node' and #!/usr/bin/env node,
+/// including nested commands. Never change the parent environment or node_modules.
+pub fn search_path(root: &Path) -> Result<(tempfile::TempDir, OsString), Error> {
     let shim = tempfile::Builder::new().prefix("vela-").tempdir()?;
     let runtime = env::current_exe()?;
     #[cfg(unix)]
@@ -27,7 +30,13 @@ fn launch(mut command: Command, root: &Path) -> Result<i32, Error> {
         .chain(bins(root))
         .chain(runtime.parent().map(Path::to_owned))
         .chain(env::split_paths(&inherited));
-    let status = command.env("PATH", env::join_paths(paths)?).status()?;
+    let paths = env::join_paths(paths)?;
+    Ok((shim, paths))
+}
+
+fn launch(mut command: Command, root: &Path) -> Result<i32, Error> {
+    let (_shim, paths) = search_path(root)?;
+    let status = command.env("PATH", paths).status()?;
     #[cfg(unix)]
     if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
         return Ok(128 + signal);

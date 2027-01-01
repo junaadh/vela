@@ -1,0 +1,21 @@
+[package]
+name = "vela-object"
+version = "0.1.0"
+edition.workspace = true
+license = "MIT"
+description = "Vela's compiled functions as an object file that the system linker takes"
+
+[dependencies]
+# That of wasmtime (vela-node), so that there is one.
+object = { version = "0.40", default-features = false, features = ["write_std", "elf", "macho"] }
+# The layout of the table, which its reader has.
+vela-sys = { path = "../vela-sys" }
+
+[dev-dependencies]
+libc = "0.2"
+object = { version = "0.40", default-features = false, features = ["read"] }
+tempfile = "3"
+vela = { path = "../vela" }
+vela-host = { path = "../vela-host" }
+vela-jit = { path = "../vela-jit" }
+vela-vm = { path = "../vela-vm", default-features = false }

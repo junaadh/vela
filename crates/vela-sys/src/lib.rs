@@ -26,6 +26,7 @@ pub mod library;
 mod os;
 #[cfg(not(target_family = "wasm"))]
 pub mod math;
+pub mod native_table;
 pub mod pages;
 #[cfg_attr(target_family = "wasm", path = "poller_none.rs")]
 pub mod poller;

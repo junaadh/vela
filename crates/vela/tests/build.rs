@@ -103,7 +103,7 @@ fn what_is_wrong_in_a_build_file_is_told_before_anything_is_built() {
         ("{ executables: { a: null } }", &[], "executables.a is not an object"),
         ("{ executables: { a: { main: 'main.ts', output: 'x' }, b: { main: 'main.ts', output: 'x' } } }", &[], "executables.b and executables.a have the same output, x"),
         ("{ executables: { a: { main: 'main.ts' } } }", &["c"], "there is no executable c: there are a"),
-        ("{ steps: {} }", &[], "steps: Vela does not have this part of build files yet"),
+        ("{ extends: [] }", &[], "extends: Vela does not have this part of build files yet"),
         ("{}", &[], "it names no executables"),
         ("{ options: { mode: true } }", &[], "options.mode: an option cannot have this name"),
         ("{ options: { a: [] } }", &[], "options.a is not"),
@@ -134,6 +134,419 @@ fn a_file_is_built_as_without_a_build_file() {
     let dir = folder("file", &[("package.json", MANIFEST), ("build.ts", "throw new Error('not read');"), ("main.ts", "console.log('alone');")]);
     built(&dir, &["build", "main.ts", "-o", "alone"]);
     assert_eq!(says(dir.join("alone")), "alone\n");
-    assert!(refused(&dir, &["build", "main.ts", "--set", "a=1"]).contains("--set are for a build file"));
+    assert!(refused(&dir, &["build", "main.ts", "--set", "a=1"]).contains("--prepare are for a build file"));
     assert!(refused(&dir, &["build", "-o", "x"]).contains("the build file says them"));
+}
+
+/// A build file that is this object.
+fn defined(dir: &Path, object: &str) {
+    std::fs::write(dir.join("build.ts"), format!("import {{ defineBuild }} from 'vela:build';\nexport default defineBuild({object});")).unwrap();
+}
+
+/// What the build printed, when it did all it was asked.
+fn printed(dir: &Path, args: &[&str]) -> String {
+    let output = vela(dir, args);
+    assert!(output.status.success(), "{args:?}: {output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn read(dir: &Path, path: &str) -> String {
+    std::fs::read_to_string(dir.join(path)).unwrap_or_else(|error| panic!("{path}: {error}"))
+}
+
+fn put(dir: &Path, path: &str, text: &str) {
+    std::fs::write(dir.join(path), text).unwrap();
+}
+
+/// A command that says in `log` that it ran, and then does `rest`.
+fn step(name: &str, rest: &str) -> String {
+    format!("['/bin/sh', '-c', 'echo {name} >> log; {rest}']")
+}
+
+#[test]
+fn steps_run_in_the_order_their_files_and_needs_give() {
+    let dir = folder("order", &[("package.json", MANIFEST), ("main.ts", "console.log('main');"), ("in.txt", "text")]);
+    let (first, second, sign, other) = (
+        step("first", "mkdir -p mid && cp in.txt mid/a.txt"),
+        step("second", "mkdir -p out && cp mid/a.txt out/b.txt"),
+        step("sign", "cp dist/server signed"),
+        step("other", "true"),
+    );
+    // Declared in the opposite order of the one they must run in.
+    defined(&dir, &format!("{{
+  steps: {{
+    sign: {{ needs: ['server'], run: {sign} }},
+    second: {{ run: {second}, inputs: ['mid/**/*.txt'], outputs: ['out/b.txt'] }},
+    other: {{ run: {other} }},
+    first: {{ run: {first}, inputs: ['in.txt'], outputs: ['mid/a.txt'] }},
+  }},
+  executables: {{ server: {{ main: 'main.ts', output: 'dist/server', include: ['out'] }}, bare: {{ main: 'main.ts' }} }},
+}}"));
+    printed(&dir, &["build"]);
+    assert_eq!(read(&dir, "log"), "first\nsecond\nother\nsign\n");
+    assert_eq!(std::fs::read(dir.join("signed")).unwrap(), std::fs::read(dir.join("dist/server")).unwrap());
+    assert!(dir.join("dist/bare").exists());
+
+    // Naming an executable runs what it needs, and no more.
+    let again = |args: &[&str]| {
+        for path in ["log", "mid", "out", "dist", ".vela"] {
+            let _ = std::fs::remove_file(dir.join(path));
+            let _ = std::fs::remove_dir_all(dir.join(path));
+        }
+        printed(&dir, args);
+        std::fs::read_to_string(dir.join("log")).unwrap_or_default()
+    };
+    assert_eq!(again(&["build", "server"]), "first\nsecond\n");
+    assert!(dir.join("dist/server").exists() && !dir.join("dist/bare").exists());
+    assert_eq!(again(&["build", "--step", "second"]), "first\nsecond\n");
+    assert!(!dir.join("dist").exists());
+    assert_eq!(again(&["build", "--step", "sign", "--step=other"]), "other\nfirst\nsecond\nsign\n");
+    assert!(dir.join("dist/server").exists() && !dir.join("dist/bare").exists());
+    assert_eq!(again(&["build", "bare"]), "");
+
+    assert_eq!(again(&["build", "--prepare"]), "first\nsecond\nother\n");
+    assert!(!dir.join("dist").exists(), "--prepare builds no executable");
+    assert_eq!(again(&["build", "--prepare", "server"]), "first\nsecond\n");
+    assert!(refused(&dir, &["build", "--prepare", "--step", "sign"]).contains("--step sign needs an executable"));
+    assert!(refused(&dir, &["build", "--step", "gone"]).contains("there is no step gone: there are sign, second, other, first"));
+    assert!(refused(&dir, &["build", "main.ts", "--step", "first"]).contains("are for a build file"));
+}
+
+#[test]
+fn what_is_wrong_in_steps_is_all_told_before_anything_runs() {
+    let dir = folder("steps-wrong", &[("package.json", MANIFEST), ("main.ts", "")]);
+    let ran = step("ran", "true");
+    defined(&dir, &format!("{{
+  steps: {{
+    ok: {{ run: {ran} }},
+    a: {{ run: ['true'], needs: ['gone', 'b'] }},
+    b: {{ run: ['true'], needs: ['a'] }},
+    c: {{ run: ['true'], outputs: ['x'] }},
+    d: {{ run: ['true'], outputs: ['./x'] }},
+    e: {{ run: ['true'], needs: ['e'] }},
+    f: {{ run: ['true'], inputs: ['g.out'], outputs: ['f.out'] }},
+    g: {{ run: ['true'], inputs: ['*.out'], outputs: ['g.out'] }},
+    h: {{ run: 'echo' }},
+    server: {{ run: ['true'], colour: 1 }},
+  }},
+  generate: {{ routes: () => ({{}}), '#options': () => ({{}}), '#../x': () => ({{}}), '#n': 5 }},
+  options: {{ o: true }},
+  executables: {{ server: {{ main: 'main.ts', needs: ['nothing'] }} }},
+}}"));
+    let said = refused(&dir, &["build"]);
+    for problem in [
+        "steps.a.needs: there is no step, executable or C library gone",
+        "steps.a, steps.b wait for one another in a circle",
+        "steps.d and steps.c have the same output, x",
+        "steps.e waits for itself",
+        "steps.f, steps.g wait for one another in a circle",
+        "steps.h.run is not a command",
+        "steps.server has no field colour",
+        "generate['routes']: the name of a module",
+        "generate['#options']: #options is made of the options",
+        "generate['#../x']: the name of a module",
+        "generate['#n'] is not a function",
+        "server is the name of two parts",
+        "executables.server.needs: there is no step, executable or C library nothing",
+    ] {
+        assert!(said.contains(&format!("build.ts: {problem}")), "{problem}: {said}");
+    }
+    assert!(!dir.join("log").exists() && !dir.join(".vela").exists() && !dir.join("dist").exists());
+}
+
+#[test]
+fn a_step_that_fails_or_writes_nothing_stops_the_build() {
+    let dir = folder("fails", &[("package.json", MANIFEST), ("main.ts", "")]);
+    let (bad, later) = (step("bad", "exit 7"), step("later", "true"));
+    defined(&dir, &format!("{{ steps: {{ bad: {{ run: {bad} }}, later: {{ run: {later} }} }}, executables: {{ a: {{ main: 'main.ts' }} }} }}"));
+    let output = vela(&dir, &["build"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("build.ts: steps.bad: /bin/sh ended with code 7"), "{output:?}");
+    assert_eq!(read(&dir, "log"), "bad\n");
+    assert!(!dir.join("dist").exists());
+
+    defined(&dir, "{ steps: { empty: { run: ['true'], outputs: ['made'] } } }");
+    assert!(refused(&dir, &["build"]).contains("steps.empty did not write made"));
+    defined(&dir, "{ steps: { none: { run: ['no-such-command'] } } }");
+    assert!(refused(&dir, &["build"]).contains("steps.none: cannot run no-such-command"));
+    defined(&dir, "{ steps: { thrown: { run: () => { throw new TypeError('in a step'); } } } }");
+    let said = refused(&dir, &["build"]);
+    assert!(said.contains("steps.thrown: TypeError: in a step"), "{said}");
+}
+
+#[test]
+fn a_step_sees_few_variables_and_the_packages_commands() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = folder("environment", &[
+        ("package.json", "{}"),
+        ("node_modules/.bin/tool", "#!/bin/sh\necho above\n"),
+        ("node_modules/.bin/other", "#!/usr/bin/env node\nconsole.log('by node');\n"),
+        ("app/package.json", MANIFEST),
+        ("app/node_modules/.bin/tool", "#!/bin/sh\necho own\n"),
+    ]);
+    for path in ["node_modules/.bin/tool", "node_modules/.bin/other", "app/node_modules/.bin/tool"] {
+        std::fs::set_permissions(dir.join(path), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let app = dir.join("app");
+    let seen = "echo ${SHOWN-none} ${HIDDEN-none} ${HOME:+home} > seen; tool >> seen; other >> seen";
+    defined(&app, &format!("{{ steps: {{
+  command: {{ run: ['/bin/sh', '-c', '{seen}'], env: ['SHOWN'], outputs: ['seen'] }},
+  function: {{ run: async () => {{
+    const {{ writeFileSync }} = await import('node:fs');
+    const {{ execFileSync }} = await import('node:child_process');
+    writeFileSync('function', [process.env.SHOWN, process.env.HIDDEN ?? 'none', execFileSync('tool', {{ encoding: 'utf8' }})].join(' '));
+  }}, env: ['SHOWN'] }},
+  after: {{ run: () => console.log(process.env.HIDDEN), needs: ['function'] }},
+}}, generate: {{ '#all': () => ({{ hidden: process.env.HIDDEN }}) }} }}"));
+    let output = Command::new(env!("CARGO_BIN_EXE_vela")).arg("build").current_dir(&app)
+        .env("SHOWN", "shown").env("HIDDEN", "hidden").env("NO_COLOR", "1").output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(read(&app, "seen"), "shown none home\nown\nby node\n");
+    assert_eq!(read(&app, "function"), "shown none own\n");
+    // Only while a step runs.
+    assert!(read(&app, ".vela/gen/all.ts").contains("export const hidden = \"hidden\";"));
+}
+
+#[test]
+fn modules_are_generated_after_the_steps_and_before_the_executables() {
+    let manifest = r##"{ "name": "app", "type": "module", "imports": { "#routes": "./.vela/gen/routes.ts" }, "vela": { "build": "./build.ts" } }"##;
+    let dir = folder("generate", &[
+        ("package.json", manifest),
+        ("main.ts", "import { routes, deep } from '#routes';\nconsole.log(routes.join(), deep.a[1]);"),
+        ("src/b.ts", ""),
+    ]);
+    defined(&dir, "{
+  steps: { more: { run: ['/bin/sh', '-c', 'echo > src/a.ts'], outputs: ['src/a.ts'] } },
+  generate: { '#routes': async ({ glob, read, mode }) => ({ routes: await glob('src/*.ts'), deep: { a: [mode, null, 1.5, true] }, main: (await read('main.ts')).length }) },
+  executables: { app: { main: 'main.ts', output: 'app' } },
+}");
+    printed(&dir, &["build"]);
+    assert_eq!(says(dir.join("app")), "src/a.ts,src/b.ts null\n");
+    let module = dir.join(".vela/gen/routes.ts");
+    assert!(read(&dir, ".vela/gen/routes.ts").contains("export const deep = {\"a\":[\"dev\",null,1.5,true]};\n"));
+    let before = std::fs::metadata(&module).unwrap().modified().unwrap();
+    printed(&dir, &["build", "--prepare"]);
+    assert_eq!(std::fs::metadata(&module).unwrap().modified().unwrap(), before);
+
+    // A step that reads a module waits for it.
+    defined(&dir, "{
+  steps: { copy: { run: ['cp', '.vela/gen/x.ts', 'copy'], inputs: ['.vela/gen/x.ts'], outputs: ['copy'] } },
+  generate: { '#x': () => ({ one: 1 }) },
+}");
+    printed(&dir, &["build"]);
+    assert!(read(&dir, "copy").contains("export const one = 1;"));
+
+    for (made, problem) in [
+        ("({ a: () => 1 })", "generate['#x'].a is not a JSON value"),
+        ("({ a: { b: [1, undefined] } })", "generate['#x'].a.b[1] is not a JSON value"),
+        ("({ a: new Date(0) })", "generate['#x'].a is not a JSON value"),
+        ("({ a: 0 / 0 })", "generate['#x'].a is not a JSON value"),
+        ("({ 'a-b': 1 })", "generate['#x'].a-b: a module cannot export this name"),
+        ("5", "generate['#x'] did not return an object"),
+    ] {
+        defined(&dir, &format!("{{ generate: {{ '#x': () => {made} }} }}"));
+        let said = refused(&dir, &["build"]);
+        assert!(said.contains(problem), "{made}: {said}");
+    }
+}
+
+#[test]
+fn a_step_is_skipped_when_nothing_it_depends_on_changed() {
+    let dir = folder("cache", &[("package.json", MANIFEST), ("src/a.txt", "a"), ("main.ts", "")]);
+    let file = |flag: &str| {
+        let (copy, after) = (step("copy", &format!("cat src/*.txt > out; : {flag}")), step("after", "cp out last"));
+        defined(&dir, &format!("{{ steps: {{
+  copy: {{ run: {copy}, inputs: ['src'], outputs: ['out'], env: ['V'] }},
+  after: {{ run: {after}, needs: ['copy'], outputs: ['last'] }},
+  always: {{ run: ['/bin/sh', '-c', 'echo always >> log'] }},
+}} }}"));
+    };
+    let ran = |variable: &str| {
+        let _ = std::fs::remove_file(dir.join("log"));
+        let output = Command::new(env!("CARGO_BIN_EXE_vela")).arg("build").current_dir(&dir).env("V", variable).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        (read(&dir, "log"), String::from_utf8(output.stdout).unwrap())
+    };
+    let all = "copy\nafter\nalways\n";
+    file("one");
+    assert_eq!(ran("1").0, all);
+    assert_eq!(ran("1"), ("always\n".to_owned(), "copy: skipped, nothing changed\nafter: skipped, nothing changed\n".to_owned()));
+    put(&dir, "src/a.txt", "changed");
+    assert_eq!(ran("1").0, all, "an input");
+    put(&dir, "src/b.txt", "b");
+    assert_eq!(ran("1").0, all, "a new input");
+    assert_eq!(ran("2").0, all, "a variable, and so what needs it");
+    file("two");
+    assert_eq!(ran("2").0, all, "the command");
+    put(&dir, "last", "touched");
+    assert_eq!(ran("2").0, "after\nalways\n", "an output");
+    std::fs::remove_file(dir.join("out")).unwrap();
+    assert_eq!(ran("2").0, "copy\nalways\n", "a missing output, made as before");
+}
+
+#[test]
+fn a_function_step_is_skipped_when_what_it_read_is_as_it_was() {
+    let dir = folder("cache-function", &[
+        ("package.json", MANIFEST),
+        ("part.ts", "export const mark = 'one';"),
+        ("read.txt", "r"),
+        ("g/a", "a"),
+        ("unread.txt", "u"),
+        ("later.ts", "export {};"),
+    ]);
+    std::fs::write(dir.join("build.ts"), "import { defineBuild } from 'vela:build';
+import { appendFileSync, writeFileSync } from 'node:fs';
+import { mark } from './part.ts';
+export default defineBuild({
+  options: { o: 'x' },
+  steps: {
+    f: { outputs: ['g/out'], run: async ({ glob, read, mode, options }) => {
+      appendFileSync('log', 'f ');
+      await import('./later.ts');
+      writeFileSync('g/out', [mark, mode, options.o, await read('read.txt'), (await glob('g/*')).length].join());
+    } },
+  },
+});").unwrap();
+    let ran = |args: &[&str]| {
+        let _ = std::fs::remove_file(dir.join("log"));
+        printed(&dir, &[&["build"], args].concat());
+        dir.join("log").exists()
+    };
+    assert!(ran(&[]));
+    // The second run finds its own output where it globs, which is not a change.
+    assert!(!ran(&[]));
+    put(&dir, "unread.txt", "changed");
+    assert!(!ran(&[]));
+    for (path, text) in [("read.txt", "changed"), ("g/a", "changed"), ("g/b", "b"), ("part.ts", "export const mark = 'two';"), ("later.ts", "export const a = 1;")] {
+        put(&dir, path, text);
+        assert!(ran(&[]), "{path}");
+        assert!(!ran(&[]), "{path}");
+    }
+    assert!(ran(&["--release"]));
+    assert!(ran(&["--set", "o=y"]));
+    let build = read(&dir, "build.ts") + "\n// changed";
+    put(&dir, "build.ts", &build);
+    assert!(ran(&["--set", "o=y"]));
+}
+
+const NATIVE: &str = r##"{
+  "name": "app", "type": "module",
+  "imports": { "#counter": { "types": "./native/counter.d.ts", "default": "./.vela/gen/counter.js" } },
+  "vela": { "build": "./build.ts" }
+}"##;
+const COUNTER: &str = "import type { Ptr, i32, usize } from 'vela:ffi';
+export function counter_new(from: i32): Ptr<'Counter'>;
+export function counter_next(counter: Ptr<'Counter'>): i32;
+export function counter_free(counter: Ptr<'Counter'>): void;
+export function sum(values: Float64Array, count: usize): number;
+export function greeting(): string;
+";
+const HEADER: &str = "#include <stddef.h>
+#include <stdint.h>
+typedef struct Counter Counter;
+Counter *counter_new(int32_t from);
+int32_t counter_next(Counter *counter);
+void counter_free(Counter *counter);
+double sum(const double *values, size_t count);
+const char *greeting(void);
+";
+const SOURCE: &str = "#include <stdlib.h>
+#include \"counter.h\"
+#include \"greeting.h\"
+struct Counter { int32_t count; };
+Counter *counter_new(int32_t from) { Counter *made = malloc(sizeof *made); made->count = from; return made; }
+int32_t counter_next(Counter *counter) { return counter->count++; }
+void counter_free(Counter *counter) { free(counter); }
+double sum(const double *values, size_t count) { double all = 0; for (size_t i = 0; i < count; i++) all += values[i]; return all; }
+const char *greeting(void) { return GREETING; }
+";
+
+/// A package with a C library, a part of which a step writes.
+#[cfg(feature = "ffi")]
+fn with_c(name: &str) -> PathBuf {
+    let dir = folder(name, &[
+        ("package.json", NATIVE),
+        ("greeting.txt", "hello from C"),
+        ("native/counter.d.ts", COUNTER),
+        ("native/counter.h", HEADER),
+        ("native/counter.c", SOURCE),
+        ("src/main.ts", "import { counter_new, counter_next, counter_free, sum, greeting } from '#counter';
+const counter = counter_new(41);
+counter_next(counter);
+console.log(counter_next(counter), sum(new Float64Array([1, 2.5]), 2), greeting());
+counter_free(counter);"),
+    ]);
+    put(&dir, "build.ts", "import { writeFileSync } from 'node:fs';
+import { defineBuild } from 'vela:build';
+export default defineBuild({
+  steps: {
+    greeting: {
+      run: async ({ read }) => writeFileSync('native/greeting.h', `#define GREETING ${JSON.stringify(await read('greeting.txt'))}\\n`),
+      inputs: ['greeting.txt'], outputs: ['native/greeting.h'],
+    },
+  },
+  native: { '#counter': { header: 'native/counter.h', sources: ['native/*.c'], needs: ['greeting'] } },
+  executables: { app: { main: 'src/main.ts' } },
+});");
+    dir
+}
+
+#[cfg(feature = "ffi")]
+#[test]
+fn a_program_calls_the_c_of_its_package() {
+    let dir = with_c("c");
+    // By name, so only what it needs is done.
+    built(&dir, &["build", "app"]);
+    let program = dir.parent().unwrap().join("c-app");
+    std::fs::rename(dir.join("dist/app"), &program).unwrap();
+    let kept = dir.with_file_name("c-kept");
+    let _ = std::fs::remove_dir_all(&kept);
+    std::fs::rename(&dir, &kept).unwrap();
+    // The library is in the executable.
+    assert_eq!(says(program), "42 3.5 hello from C\n");
+    std::fs::rename(&kept, &dir).unwrap();
+
+    // A changed input goes through the step, the C and the program.
+    put(&dir, "greeting.txt", "hello again");
+    built(&dir, &["build", "--release"]);
+    assert_eq!(says(dir.join("dist/app")), "42 3.5 hello again\n");
+}
+
+#[cfg(feature = "ffi")]
+#[test]
+fn what_is_prepared_runs_without_an_executable() {
+    let dir = with_c("c_prepared");
+    built(&dir, &["build", "--prepare"]);
+    assert!(!dir.join("dist").exists());
+    assert_eq!(printed(&dir, &["src/main.ts"]), "42 3.5 hello from C\n");
+}
+
+#[cfg(feature = "ffi")]
+#[test]
+fn a_c_library_that_is_wrong_stops_the_build() {
+    let dir = with_c("c_wrong");
+    put(&dir, "native/counter.d.ts", &COUNTER.replace("from: i32", "from: usize"));
+    let said = refused(&dir, &["build"]);
+    assert!(said.contains("`counter_new` is not as the header has it: native/counter.d.ts:2 says"), "{said}");
+    put(&dir, "native/counter.d.ts", &COUNTER.replace("from: i32", "from: any").replace("count: usize", "count?: usize"));
+    let said = refused(&dir, &["build"]);
+    assert!(said.contains("`any` is not a C type") && said.contains("parameter `count` is optional"), "{said}");
+    assert!(!dir.join("dist").exists());
+
+    // Told with the rest, before anything is done.
+    put(&dir, "package.json", &NATIVE.replace("counter.js", "other.js"));
+    defined(&dir, "{ native: {
+  '#counter': { header: 1, sourcs: [], level: 'fast', link: { library: [] }, needs: ['nothing'] }, 'counter': {},
+} }");
+    let said = refused(&dir, &["build"]);
+    for problem in [
+        "native['#counter'] has no field sourcs",
+        "native['#counter'].header is not a text",
+        "native['#counter'].level is one of none, speed, size",
+        "native['#counter'].link has no field library",
+        "native['#counter']: package.json has to say where it is, \"imports\": { \"#counter\": { \"types\": \"./its-functions.d.ts\", \"default\": \"./.vela/gen/counter.js\" } }",
+        "native['counter']: the name of a C library is # and letters, digits, - or _",
+    ] {
+        assert!(said.contains(problem), "{problem}\n{said}");
+    }
 }

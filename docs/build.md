@@ -30,6 +30,8 @@ export default defineBuild({
 vela build                                # all executables of the package around this folder
 vela build server --release               # one of them
 vela build --set channel=beta --set trace # with options
+vela build --step css                     # a step and what it needs
+vela build --prepare                      # options, generated modules and steps, no executable
 ```
 
 `velac` is short for `vela build`. `vela build app.ts` makes an executable of a file and reads no build file
@@ -43,7 +45,9 @@ Parts that depend on nothing can be beside `options`; `build` gives those that d
 | Field | |
 |---|---|
 | `options` | each by its default: a boolean, a number, a text, or a list of the texts it can be, the default first |
-| `executables` | by name: `main`, `output` (`dist/` and the name), `include`, `conditions`, `nodeOptions`, as the options of `vela build` for a file |
+| `steps` | by name: `run`, `inputs`, `outputs`, `env`, `needs` (below) |
+| `generate` | by module name, a function (below) |
+| `executables` | by name: `main`, `output` (`dist/` and the name), `include`, `conditions`, `nodeOptions`, as the options of `vela build` for a file, and `needs` |
 | `optimize.native` | machine code when it is built, as `--native`; in release unless said otherwise |
 
 Paths are from the package's folder. The program has the options' values from `#options`, a module that is
@@ -52,9 +56,52 @@ written to `.vela/gen/options.ts`; `package.json` maps the name to it. `.vela` i
 The build file runs at each build, in a process of its own. All that is wrong with what it says is told
 before anything is built.
 
+## Steps
+
+```ts
+steps: {
+  css: { run: ['tailwindcss', '-i', 'src/app.css', '-o', 'dist/app.css'], inputs: ['src/**/*.css'], outputs: ['dist/app.css'] },
+  sign: { needs: ['server'], run: ['codesign', '-f', '-s', '-', 'dist/server'] },
+  data: { outputs: ['data/all.json'], env: ['API_URL'], run: async ({ glob, read, mode, target, options }) => { /* ... */ } },
+},
+```
+
+`run` is a command as a list, run without a shell, or a function. A command runs in the package's folder
+with the `node_modules/.bin` folders from the package upwards first in `PATH`. A step sees `PATH`, `HOME`,
+`TMPDIR` and the variables its `env` names, and no others.
+
+**Order.** A step waits for one whose `outputs` match its `inputs`, and an executable for steps whose
+`outputs` match its `main` or `include`. `needs` names steps and executables for what files do not show, such
+as signing, or a source that a step writes and `main` imports. TypeScript checks the names. Unknown names,
+two steps with one output and circles are told before anything runs. Steps run one at a time. The first that
+fails stops the build, and one that did not write its `outputs` has failed. A step that waits for another by
+its files does so only if the pattern of one matches the other, or names a folder that holds it.
+
+**What runs.** `vela build` runs all steps and builds all executables. Naming executables, or `--step`, runs
+only what they need. `--prepare` leaves out the executables and the steps that need one.
+
+**Skipping.** A step is skipped, and says so, when its key is the same and its outputs are as it left them.
+The key is the content of its `inputs`, its command, the values of its `env`, the keys of the steps it needs
+and Vela's version. A function's key also has the build file and the files it imports, the options, `mode` and
+`target`; what it read with `read` and `glob` has to be the same too (`node:fs` is not seen). A step
+without `outputs` runs each time. What is kept is in `.vela/cache`.
+
+## Generated modules
+
+```ts
+generate: { '#routes': async ({ glob }) => ({ routes: await glob('src/routes/*.ts') }) },
+```
+
+The object a function returns is written to `.vela/gen/routes.ts`, one export for each field, the values as
+JSON; a value that is not JSON is an error. `package.json` maps the name: `"#routes": "./.vela/gen/routes.ts"`.
+A module that is as it was is not written again. The functions run at every build. What one reads cannot be
+known before, so they run after all steps that need no executable, and before the first executable; a step
+whose `inputs` match a generated module has them run before it. A build of one executable runs only the steps
+it needs: one whose output only `generate` reads is named in the executable's `needs`.
+
 ## Not there yet
 
-Steps, generated modules, C libraries and frameworks, and workspaces. A field for one of these is refused.
+C libraries and frameworks, `extends` and workspaces. A field for one of these is refused.
 
 ## Vela as a static library
 
