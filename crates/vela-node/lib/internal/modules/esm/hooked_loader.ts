@@ -27,7 +27,7 @@ import { defaultResolve, importMetaResolve } from 'node:internal/modules/esm/res
 import { getOptionValue } from 'node:internal/options';
 import { isURL, pathToFileURL } from 'node:internal/url';
 import { noteCode } from 'node:internal/source_map/source_map_cache';
-import { getDeprecationWarningEmitter } from 'node:internal/util';
+import { getDeprecationWarningEmitter, loadFor } from 'node:internal/util';
 import { existsSync, readFileSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
 import { extname, isAbsolute, join } from 'node:path';
@@ -476,7 +476,10 @@ export interface RegisterOptions {
   transferList?: readonly unknown[];
 }
 
-const hooksModule = () => require('node:internal/modules/esm/hooks') as typeof import('node:internal/modules/esm/hooks');
+const hooksModule = loadFor(
+  ['register', '--experimental-loader', '--loader'],
+  () => require('node:internal/modules/esm/hooks') as typeof import('node:internal/modules/esm/hooks'),
+);
 
 /** `module.register`. */
 export function register(specifier: string | URL, parentURL?: string | URL | RegisterOptions, options?: RegisterOptions): void {

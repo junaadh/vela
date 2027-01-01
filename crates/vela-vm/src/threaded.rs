@@ -40,6 +40,8 @@ pub(crate) struct Cx<'a> {
     pub leaf: Leaf,
     /// Set by whichever handler ends the run: a final `Return`, or an error.
     pub outcome: Option<Result<Val, RunError>>,
+    /// Whether `outcome` is an error that nothing in this run catches, as that was looked at.
+    ended: bool,
     /// The program whose code ran before this run, by address (see `Targets::of`).
     before: usize,
 }
@@ -65,6 +67,7 @@ impl<'a> Cx<'a> {
             call: Call { callee: Val::UNDEFINED, this: Val::UNDEFINED, args: 0, dst: 0, left: false },
             leaf: |_, _, _, _| Val::UNINIT,
             outcome: None,
+            ended: false,
             before,
         }
     }
@@ -87,10 +90,16 @@ impl<'a> Cx<'a> {
         let program = self.program;
         let code = &program.code[..];
         let (regs, len) = frame(self);
-        TABLE[code[pc].get().tag() as usize](code, pc, regs, len, self);
+        // A program that is to run without these handlers starts in its code.
+        let only = self.vm.runs_only();
+        let start: Handler = if only { op_enter_code } else { TABLE[code[pc].get().tag() as usize] };
+        start(code, pc, regs, len, self);
         loop {
             match self.outcome.take().expect("every run ends by setting an outcome") {
                 Err(error) => {
+                    if std::mem::take(&mut self.ended) {
+                        return Err(error);
+                    }
                     // A `catch` for an error the VM raised: dispatch again from there.
                     let (pc, base, top) = match self.vm.catch(program, error, &self.limits) {
                         Ok(resume) => resume,
@@ -99,7 +108,8 @@ impl<'a> Cx<'a> {
                     self.base = base;
                     self.top = top;
                     let (regs, len) = frame(self);
-                    TABLE[code[pc].get().tag() as usize](code, pc, regs, len, self);
+                    let start: Handler = if only { op_enter_code } else { TABLE[code[pc].get().tag() as usize] };
+                    start(code, pc, regs, len, self);
                 }
                 done => return done,
             }
@@ -1282,7 +1292,7 @@ handler! {
     /// that has a handler again.
     fn fallback(code, pc, cx) {
         let steps = cx.steps;
-        let exit = cx.vm.run_from::<_, false, true>(
+        let exit = cx.vm.run_from::<_, false, true, false>(
             cx.program, &cx.host, cx.limits, pc, cx.base, cx.top, &mut cx.steps,
         );
         match exit {
@@ -2160,18 +2170,13 @@ handler! {
     #[cold]
     #[inline(never)]
     fn op_refuel(code, pc, cx) {
-        match cx.vm.refuel(&cx.host) {
-            // The one it counts as spent is the instruction's to spend.
-            Ok(left) => cx.steps = left + 1,
-            Err(error) => fail!(error),
+        cx.vm.fault_pc = pc;
+        if let Err(error) = cx.vm.take_steps(cx.host, cx.program, &cx.limits, cx.top, &mut cx.steps) {
+            fail!(error)
         }
-        if cx.host.asked() {
-            cx.vm.fault_pc = pc;
-            if let Err(error) = cx.vm.attend(cx.program, cx.host, cx.limits, cx.top) {
-                fail!(error)
-            }
-            refresh!();
-        }
+        // The one it counts as spent is the instruction's to spend.
+        cx.steps += 1;
+        refresh!();
         cx.vm.warm_functions(cx.program, pc, cx.base, cx.steps);
         next!(pc)
     }
@@ -2227,7 +2232,12 @@ handler! {
     /// The code of a function, from here on.
     #[inline(never)]
     fn op_enter_code(code, pc, cx) {
-        match cx.vm.run_native(cx.program, &cx.limits, pc, &mut cx.base, &mut cx.top, &mut cx.steps) {
+        let out = if cx.vm.runs_only() {
+            cx.vm.run_only(cx.program, cx.host, &cx.limits, pc, &mut cx.base, &mut cx.top, &mut cx.steps)
+        } else {
+            cx.vm.run_native(cx.program, &cx.limits, pc, &mut cx.base, &mut cx.top, &mut cx.steps)
+        };
+        match out {
             Some(crate::tier::Out::At(to)) => {
                 refresh!();
                 next!(to)
@@ -2248,6 +2258,16 @@ handler! {
                 refresh!();
                 slow!(op_failed, at)
             }
+            Some(crate::tier::Out::Alone(at)) => {
+                refresh!();
+                slow!(fallback, at)
+            }
+            Some(crate::tier::Out::Ended(value)) => core::mem::forget(cx.outcome.replace(Ok(value))),
+            Some(crate::tier::Out::Uncaught) => {
+                cx.ended = true;
+                let error = cx.vm.heap.failed.take().expect("`Vm::run_only` put it there");
+                core::mem::forget(cx.outcome.replace(Err(error)));
+            }
             // The instruction by itself, in the `match` loop: here it is this one again.
             Some(crate::tier::Out::Here) | None => slow!(fallback),
         }
@@ -2259,20 +2279,11 @@ handler! {
     #[cold]
     #[inline(never)]
     fn op_refuel_jump(code, pc, cx) {
-        match cx.vm.refuel(&cx.host) {
-            Ok(left) => cx.steps = left,
-            Err(error) => {
-                core::mem::forget(cx.outcome.replace(Err(error)));
-                return;
-            }
+        if let Err(error) = cx.vm.take_steps(cx.host, cx.program, &cx.limits, cx.top, &mut cx.steps) {
+            core::mem::forget(cx.outcome.replace(Err(error)));
+            return;
         }
-        if cx.host.asked() {
-            if let Err(error) = cx.vm.attend(cx.program, cx.host, cx.limits, cx.top) {
-                core::mem::forget(cx.outcome.replace(Err(error)));
-                return;
-            }
-            refresh!();
-        }
+        refresh!();
         cx.vm.warm(cx.program, pc, cx.base..cx.top, cx.steps);
         cx.vm.warm_functions(cx.program, pc, cx.base, cx.steps);
         next!(pc)

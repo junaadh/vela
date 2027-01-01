@@ -66,6 +66,68 @@ machine. Times are for a whole `vela build` with the C compiled already, and for
 The starts differ because a `separate` program writes its C library to a temporary folder and loads it each
 time it starts. Without C the two start alike (a one-line program: 0.27 to 0.44 s and 0.27 to 0.49 s).
 
+## Without the dispatch loop
+
+A program built with `--native=only` is meant to run without the interpreter's dispatch loop: compiled code
+calls Rust for what it has no way for, and goes on in compiled code. The loop is still in the executable, and
+does what the parts below leave.
+
+### Which programs
+
+- `vela build --native=only` writes this into the application (`Application::only`), beside its options and files.
+- At its start `cli.rs` reads that and sets `Jit::Only` with `ahead`. `VELA_JIT` and `--jitless` do not turn it off.
+- Workers, and children that `fork` starts, are the same executable, so they run the same way.
+- `VELA_JIT=only` runs any program this way with plain `vela`. Functions are then compiled before they first run.
+
+### The driver
+
+`Vm::run_only` in `vela-vm/src/tier/only.rs` enters the code of a function, and looks at why it came back. One
+part does what is needed and says where to go on:
+
+| Code came back | Part |
+| --- | --- |
+| The function has no code yet | `code_here`: `first_run` asks the compiler for it |
+| No steps left | `refuel_here`: takes more, and does what the host was asked for |
+| A collection is due | `collect_here` |
+| A call has no room | `goes_deeper`: makes the room |
+| An instruction it has no way for | `one_instruction`: does that one alone |
+| An error | `fails_here`: goes on at the `catch`, or ends the run |
+| The last frame returned | Nothing: the run is over. The queue of jobs is a function of the library |
+
+A part answers with a `Did`: where the run goes on, an error, the end of the run, or `Not`. For `Not` it has
+changed nothing, and the dispatch loop goes on from there, until it comes to a function's code again.
+
+### Where the code is from
+
+- `vela_jit::Ahead` looks in the archive, and copies code to where it can run or uses it where the linker put it.
+  It makes nothing. An executable of `--native=only` has this one.
+- `vela_jit::Jit` looks there first, and compiles the rest with Cranelift.
+
+A function that is not in the archive is the dispatch loop's in such an executable.
+
+### Seeing what is left
+
+- `VELA_JIT_COUNT=1` prints at the end how often the loop was needed, by reason and instruction, and which
+  instructions were done by themselves because no machine code goes on at them.
+- `VELA_JIT=only-strict` ends the process with code 70 the first time, and names the instruction and its place.
+
+### What is missing
+
+- Each part that still answers `Not` for something leaves that to the loop; the two settings above name it.
+- WebAssembly: the modules among the program's files are compiled when it is built. One made from other bytes is
+  compiled while the program runs, and in an executable without a compiler it is a `CompileError`.
+
+### Without a compiler
+
+An executable of `--native=only --link-whole` can be without Cranelift.
+
+- `compile` is a feature of `vela-jit`, `vela` and `vela-runtime`, on by default. Without it there is what finds and
+  runs code made ahead of time. It turns on `wasm-compile` of `vela-node`, which is wasmtime's `cranelift`.
+- The calls of the C functions of native modules are made when the program is built, and are in its object.
+- Make the second runtime library, and put it beside `libvela_runtime.a` as `libvela_runtime_only.a`:
+  `cargo build --release -p vela-runtime --no-default-features --target-dir target/only`.
+  `--native=only --link-whole` takes it when it is there, and the full one otherwise.
+
 ## Not there yet
 
 - Functions have no names to give: `Program::regions` does not say which function a region is.

@@ -11,10 +11,24 @@ const {
 /** A test of a value's kind, as `util.types` has them. */
 export type TypeCheck = (value: unknown) => boolean;
 
-/** Node's `require('internal/crypto/keys')`, the part these use. */
-interface InternalCryptoKeys {
+/** A KeyObject's or CryptoKey's native key handle. */
+interface KeyHandle {
+  equals(other: KeyHandle | undefined): boolean;
+}
+
+/** What `internal/crypto/keys` gives when it loads. */
+export interface CryptoKeys {
   isKeyObject(obj: unknown): boolean;
   isCryptoKey(obj: unknown): boolean;
+  getKeyObjectHandle(key: object): KeyHandle;
+  getKeyObjectType(key: object): string;
+  getCryptoKeyHandle(key: object): KeyHandle;
+  getCryptoKeyType(key: object): string;
+  getCryptoKeyExtractable(key: object): boolean;
+  getCryptoKeyAlgorithm(key: object): unknown;
+  getCryptoKeyUsagesMask(key: object): number;
+  getCryptoKeySecondaryHandle(key: object): KeyHandle | undefined;
+  getCryptoKeySeedData(key: object): unknown;
 }
 
 function isDataView(value: unknown): value is DataView {
@@ -107,19 +121,21 @@ const {
 
 const isArrayBufferView: (value: unknown) => value is ArrayBufferView = ArrayBufferIsView;
 
-let isCryptoKeyFn: TypeCheck | undefined;
-let isKeyObjectFn: TypeCheck | undefined;
+// Vela: Node loads `internal/crypto/keys` to ask it. Before it is loaded there is no key.
+let cryptoKeys: CryptoKeys | undefined;
+export function setCryptoKeys(keys: CryptoKeys): void {
+  cryptoKeys = keys;
+}
+export function loadedCryptoKeys(): CryptoKeys | undefined {
+  return cryptoKeys;
+}
 
 function isKeyObject(obj: unknown): boolean {
   if (!process.versions.openssl) {
     return false;
   }
 
-  if (!isKeyObjectFn) {
-    ({ isKeyObject: isKeyObjectFn } = require('node:internal/crypto/keys') as InternalCryptoKeys);
-  }
-
-  return isKeyObjectFn(obj);
+  return cryptoKeys !== undefined && cryptoKeys.isKeyObject(obj);
 }
 
 function isCryptoKey(obj: unknown): boolean {
@@ -127,11 +143,7 @@ function isCryptoKey(obj: unknown): boolean {
     return false;
   }
 
-  if (!isCryptoKeyFn) {
-    ({ isCryptoKey: isCryptoKeyFn } = require('node:internal/crypto/keys') as InternalCryptoKeys);
-  }
-
-  return isCryptoKeyFn(obj);
+  return cryptoKeys !== undefined && cryptoKeys.isCryptoKey(obj);
 }
 
 /** `util.types`: Node's `module.exports` of this module. */

@@ -39,7 +39,8 @@ fn main() {
     walk(&own, &mut files);
     walk(&lib, &mut files);
     walk(&host, &mut files);
-    let mut table = String::from("&[\n");
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    let mut table = format!("pub static SOURCES: [(&str, vela_vm::Packed); {}] = [\n", files.len() + 1);
     let mut known = String::from("&[\n");
     // The CommonJS loader is the compiler's: every module it links shares it.
     let loader = Path::new(env!("CARGO_MANIFEST_DIR")).join("../vela-front/src/commonjs/loader.ts");
@@ -88,7 +89,7 @@ fn main() {
     );
     // The bootstrap's last step, once the table is there: Node's main mode (the REPL).
     lookup.push_str("\nstartMain();\n");
-    for path in files {
+    for (at, path) in files.into_iter().enumerate() {
         println!("cargo:rerun-if-changed={}", path.display());
         let name = named(&path);
         let mut text = std::fs::read_to_string(&path).unwrap();
@@ -103,11 +104,13 @@ fn main() {
         };
         text = format!("{text}\n{last}");
         writeln!(known, "    {:?},", facts::SourceFacts::of(&text)).unwrap();
-        writeln!(table, r#"    ("{name}", concat!(include_str!({:?}), "\n", {last:?})),"#, path.display().to_string()).unwrap();
+        // Few programs read one, and together they are 7 MB.
+        let packed = out.join(format!("{at}.zst"));
+        std::fs::write(&packed, vela_sys::compress::zstd::pack(text.as_bytes()).unwrap()).unwrap();
+        writeln!(table, r#"    ("{name}", vela_vm::Packed::new(include_bytes!({packed:?}), {}, vela_sys::compress::zstd::unpack)),"#, text.len()).unwrap();
     }
-    table.push(']');
+    table.push_str("];\n");
     known.push(']');
-    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     std::fs::write(out.join("sources.rs"), table).unwrap();
     std::fs::write(out.join("vela.d.ts"), declared).unwrap();
     std::fs::write(out.join("facts.rs"), known).unwrap();

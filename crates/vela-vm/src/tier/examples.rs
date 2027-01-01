@@ -245,7 +245,8 @@ impl Vm {
     #[cold]
     #[inline(never)]
     pub(super) fn warm_tight(&mut self, program: &Program, pc: usize, base: usize) {
-        if self.tier.is_none() {
+        // Without the dispatch loop nothing goes on where a guess was wrong, yet.
+        if self.tier.as_ref().is_none_or(|tier| tier.when.is_only()) {
             return;
         }
         self.meet(program, pc, base);

@@ -23,7 +23,6 @@ import {
   FRAME_PORT_MESSAGE,
   FRAME_UNCOMPILED,
   FrameSplitter,
-  ParentFrames,
   startupNodeOptions,
   told,
   ownEnvironment,
@@ -223,6 +222,8 @@ class MessageDeserializer extends Deserializer {
     const kind = this.readUint32();
     if (kind === HOST_KEY_OBJECT) return keys().keyObjectOf(this.readValue() as KeyParts);
     if (kind === HOST_CRYPTO_KEY) {
+      // What asks whether a value is a key asks that module.
+      keys();
       return createKey(...this.readValue() as CryptoKeyParts);
     }
     if (kind === HOST_CERTIFICATE) return certificates().certificateOf(this.readValue() as Uint8Array[]);
@@ -439,6 +440,36 @@ class PortLinks {
     this.#write = null;
     this.#held = [];
     sinks.forEach((sink) => sink.closed());
+  }
+}
+
+/** Reads what the parent sends on the worker's channel, once told to start. */
+class ParentFrames {
+  #frames: FrameSplitter;
+  #onEnd: () => void;
+  #started = false;
+
+  /** `onEnd` hears that the parent closed its end. */
+  constructor(onFrame: (kind: number, body: Buffer) => void, onEnd: () => void) {
+    this.#frames = new FrameSplitter(onFrame);
+    this.#onEnd = onEnd;
+  }
+
+  start(): void {
+    if (this.#started) return;
+    this.#started = true;
+    const { Socket } = require('node:net') as typeof import('node:net');
+    const socket = new Socket({ fd: Number(told.__VELA_CHANNEL_FD), readable: true, writable: false });
+    socket.on('data', (chunk: Buffer) => this.#frames.push(chunk));
+    socket.on('end', this.#onEnd);
+    socket.on('error', this.#onEnd);
+    // The ports keep the thread running, not the read.
+    socket.unref();
+  }
+
+  /** Reads what is there, without waiting. */
+  drain(): void {
+    drainFrames(Number(told.__VELA_CHANNEL_FD), 0, this.#frames);
   }
 }
 

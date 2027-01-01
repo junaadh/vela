@@ -23,6 +23,7 @@ import {
 import {
   customInspectSymbol,
   getConstructorOf,
+  loadFor,
   removeColors,
   kEnumerableProperty,
   kEmptyObject,
@@ -1454,10 +1455,12 @@ function resolveObjectURL(url: unknown): Blob | undefined {
   }
 }
 
+const loadCrypto = loadFor(['createObjectURL'], () => require('node:crypto'));
+
 function installObjectURLMethods(): void {
   function createObjectURL(obj: unknown): string {
     if (!isBlob(obj)) throw new ERR_INVALID_ARG_TYPE('obj', 'Blob', obj);
-    const key = `nodedata:${require('node:crypto').randomUUID()}`;
+    const key = `nodedata:${loadCrypto().randomUUID()}`;
     objectURLs.set(key, obj);
     return `blob:${key}`;
   }

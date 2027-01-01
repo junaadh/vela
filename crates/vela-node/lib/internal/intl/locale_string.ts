@@ -1,6 +1,7 @@
 // Number.prototype.toLocaleString, BigInt.prototype.toLocaleString, and what the prelude's Date
 // methods and String.prototype.localeCompare ask when given locales or options. They load Intl
 // only when called, and do not read globalThis.Intl.
+import { loadFor } from 'node:internal/util';
 import { isDate } from 'node:internal/util/types';
 
 const {
@@ -19,6 +20,23 @@ declare function __vela_native(
   name: 'numberFormat', value: number, least: number, most: number, percent: number, grouped: boolean,
 ): string | undefined;
 
+// No code of the library calls these for a program, so one that names none of them is without Intl.
+const loadIntl = loadFor(['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString'], () => require('node:internal/intl') as {
+  numberToLocaleString(value: number, locales: unknown, options: unknown): string;
+  bigintToLocaleString(value: bigint, locales: unknown, options: unknown): string;
+  dateToLocaleString(
+    kind: 'toLocaleString' | 'toLocaleDateString' | 'toLocaleTimeString',
+    date: unknown,
+    locales: unknown,
+    options: unknown,
+  ): string;
+});
+const loadCollator = loadFor(['localeCompare'], () => require('node:internal/intl/collator') as {
+  localeComparer(locales: unknown, options: unknown): (a: string, b: string) => number;
+});
+const loadCommon = loadFor(['toTemporalInstant'], () => require('node:internal/intl/common') as typeof import('node:internal/intl/common'));
+const loadTemporal = loadFor(['toTemporalInstant'], () => require('node:internal/temporal') as typeof import('node:internal/temporal'));
+
 const numberLocale = {
   toLocaleString(this: unknown, locales?: unknown, options?: unknown): string {
     let value: number;
@@ -34,10 +52,7 @@ const numberLocale = {
       const text = __vela_native('numberFormat', value, 0, 3, 0, true);
       if (text !== undefined) return text;
     }
-    const intl = require('node:internal/intl') as {
-      numberToLocaleString(value: number, locales: unknown, options: unknown): string;
-    };
-    return intl.numberToLocaleString(value, locales, options);
+    return loadIntl().numberToLocaleString(value, locales, options);
   },
 };
 const bigintLocale = {
@@ -51,10 +66,7 @@ const bigintLocale = {
         throw new TypeError("BigInt.prototype.toLocaleString requires that 'this' be a BigInt");
       }
     }
-    const intl = require('node:internal/intl') as {
-      bigintToLocaleString(value: bigint, locales: unknown, options: unknown): string;
-    };
-    return intl.bigintToLocaleString(value, locales, options);
+    return loadIntl().bigintToLocaleString(value, locales, options);
   },
 };
 ObjectDefineProperty(Number.prototype, 'toLocaleString', {
@@ -85,15 +97,7 @@ const dateLocale = {
     locales: unknown,
     options: unknown,
   ): string {
-    const intl = require('node:internal/intl') as {
-      dateToLocaleString(
-        kind: 'toLocaleString' | 'toLocaleDateString' | 'toLocaleTimeString',
-        date: unknown,
-        locales: unknown,
-        options: unknown,
-      ): string;
-    };
-    return intl.dateToLocaleString(kind, date, locales, options);
+    return loadIntl().dateToLocaleString(kind, date, locales, options);
   },
 };
 __vela_native('setIntrinsic', 112, dateLocale.format);
@@ -101,10 +105,10 @@ __vela_native('setIntrinsic', 112, dateLocale.format);
 const dateTemporal = {
   instant(date: unknown): object {
     if (!isDate(date)) {
-      const { receiverText } = require('node:internal/intl/common') as typeof import('node:internal/intl/common');
+      const { receiverText } = loadCommon();
       throw new TypeError('Method Date.prototype.toTemporalInstant called on incompatible receiver ' + receiverText(date));
     }
-    return (require('node:internal/temporal') as typeof import('node:internal/temporal')).instantOfDate(date);
+    return loadTemporal().instantOfDate(date);
   },
 };
 __vela_native('setIntrinsic', 118, dateTemporal.instant);
@@ -137,10 +141,7 @@ const stringLocale = {
   compare(left: string, right: string, locales: unknown, options: unknown): number {
     // A sort asks with the same locale each time.
     if (options === undefined && lastCompare !== undefined && locales === lastLocales) return lastCompare(left, right);
-    const collator = require('node:internal/intl/collator') as {
-      localeComparer(locales: unknown, options: unknown): (a: string, b: string) => number;
-    };
-    const compare = collator.localeComparer(locales, options);
+    const compare = loadCollator().localeComparer(locales, options);
     if (options === undefined && typeof locales === 'string') {
       lastLocales = locales;
       lastCompare = compare;

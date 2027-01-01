@@ -266,6 +266,11 @@ fn a_program_that_is_not_all_machine_code_can_be_refused() {
     std::fs::write(dir.join("main.ts"), "const body = process.argv[2]!;\nnew Function('x', body);").unwrap();
     let said = text(&vela(&dir, &["build", "main.ts", "-o", "tool", "--native=only"]).stderr);
     assert!(said.contains("warning: a function made from text at") && said.contains("main.ts:2:"), "{said}");
+    // WebAssembly is no reason: the code of its modules is made with the rest.
+    std::fs::write(dir.join("add.wasm"), b"\0asm\x01\0\0\0").unwrap();
+    std::fs::write(dir.join("main.ts"), "import * as add from './add.wasm';\nconsole.log(add);").unwrap();
+    let said = text(&vela(&dir, &["build", "main.ts", "-o", "tool", "--native=only"]).stderr);
+    assert!(!said.contains("WebAssembly"), "{said}");
 }
 
 #[test]

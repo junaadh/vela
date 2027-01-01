@@ -98,6 +98,7 @@ import {
 import {
   isWindows,
   getLazy,
+  loadFor,
 } from 'node:internal/util';
 import { codes } from 'node:internal/errors';
 import {
@@ -109,9 +110,13 @@ import {
   relative as relativeOfAbsolute,
 } from 'vela:node/path';
 
-const lazyMatchGlobPattern = getLazy((): (path: string, pattern: string, windows: boolean) => boolean => {
-  return (require('node:internal/fs/glob') as typeof import('node:internal/fs/glob')).matchGlobPattern;
-});
+// What builds a program matches its files by it.
+const lazyMatchGlobPattern = getLazy(loadFor(
+  ['matchesGlob', 'vela:build', 'vela:build_run', 'vela:build_workspace'],
+  (): (path: string, pattern: string, windows: boolean) => boolean => {
+    return (require('node:internal/fs/glob') as typeof import('node:internal/fs/glob')).matchGlobPattern;
+  },
+));
 
 function isPathSeparator(code: number): boolean {
   return code === CHAR_FORWARD_SLASH || code === CHAR_BACKWARD_SLASH;

@@ -7,6 +7,12 @@ license = "MIT"
 # Node's built-in modules for Vela: Node's own JavaScript (lib/, MIT) ported to typed
 # TypeScript, its native bindings replaced by host functions in Rust.
 
+[features]
+default = ["wasm-compile"]
+# WebAssembly is compiled while the program runs, by the Cranelift of wasmtime. Without it wasmtime
+# only runs modules that were compiled before.
+wasm-compile = ["wasmtime/cranelift", "wasmtime/parallel-compilation"]
+
 [dependencies]
 vela-vm = { path = "../vela-vm", default-features = false }
 vela-host = { path = "../vela-host" }
@@ -19,7 +25,7 @@ libc = "0.2"
 url = "2.5"
 idna = "1.1"
 # WebAssembly. Pinned: `src/wasm.rs` nests calls into one store.
-wasmtime = { version = "=52.0.1", default-features = false, features = ["runtime", "std", "cranelift", "async", "gc", "gc-drc", "threads", "parallel-compilation", "debug"] }
+wasmtime = { version = "=52.0.1", default-features = false, features = ["runtime", "std", "async", "gc", "gc-drc", "threads", "debug"] }
 wasmparser = "0.264"
 stacker = "0.1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
@@ -53,6 +59,7 @@ sha3 = { version = "0.10", features = ["oid"] }
 
 # The declarations of Vela's own modules are cut from their sources (types.rs).
 [build-dependencies]
+vela-sys = { path = "../vela-sys" }
 swc_common = "28"
 swc_ecma_ast = "31"
 swc_ecma_parser = { version = "48.1", default-features = false, features = ["typescript", "stacker"] }

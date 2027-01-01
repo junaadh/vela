@@ -1050,8 +1050,13 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         // `embeddable_object` did.
         #[cfg(feature = "jit")]
         unsafe {
-            if !rt.linked_native(vela::Jit::asked()) {
-                rt.embedded_native(vela::Jit::asked(), application.native)
+            let jit = if application.only { vela::Jit::built_only() } else { vela::Jit::asked() };
+            // Also when its code is not for this Vela: none is made instead.
+            if application.only {
+                rt.set_jit(jit);
+            }
+            if !rt.linked_native(jit) {
+                rt.embedded_native(jit, application.native)
             }
         };
     }

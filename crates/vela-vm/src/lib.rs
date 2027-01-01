@@ -65,7 +65,7 @@ use load::{FuncInfo, Insn, target};
 pub use load::StackFrame;
 /// An arbitrary-precision integer: what a JavaScript BigInt crosses as.
 pub use num_bigint::BigInt;
-pub use vela_ir::NATIVES_SYNTAX;
+pub use vela_ir::{HostText, NATIVES_SYNTAX, Packed};
 pub use value::{Wide, run_while, utf8_text};
 /// `std::time::Instant`, or on WebAssembly the host's clock.
 pub use vela_sys::clock::Instant;
@@ -740,14 +740,20 @@ impl Base {
     /// It as bytes, for [Base::from_bytes] in the same build of Vela: how the prelude,
     /// lowered when Vela is built, is embedded in it.
     pub fn to_bytes(&self) -> Vec<u8> {
+        self.to_bytes_beside(&[])
+    }
+
+    /// [Base::to_bytes] without the source texts that `texts` has, by any name: for
+    /// [Base::from_bytes_beside] with the same ones.
+    pub fn to_bytes_beside(&self, texts: &[&Packed]) -> Vec<u8> {
         let mut out = snapshot::Writer::default();
         out.out.extend_from_slice(SNAPSHOT_MAGIC);
         if self.lowered.lazy.is_some() {
             let mut whole = self.lowered.clone();
             whole.read_whole().expect("bytes that read once read whole");
-            whole.put(&mut out);
+            whole.put(&mut out, texts);
         } else {
-            self.lowered.put(&mut out);
+            self.lowered.put(&mut out, texts);
         }
         out.out
     }
@@ -756,8 +762,13 @@ impl Base {
     /// read now: each function's code is read from `bytes` when it first runs, the debug
     /// tables when a trace needs them.
     pub fn from_bytes(bytes: &'static [u8]) -> Option<Self> {
+        Self::from_bytes_beside(bytes, &[])
+    }
+
+    /// What [Base::to_bytes_beside] wrote, given the same `texts`.
+    pub fn from_bytes_beside(bytes: &'static [u8], texts: &[&'static Packed]) -> Option<Self> {
         let mut input = snapshot::Reader { input: bytes.strip_prefix(SNAPSHOT_MAGIC)? };
-        let lowered = load::Lowered::get(&mut input)?;
+        let lowered = load::Lowered::get(&mut input, texts)?;
         input.input.is_empty().then_some(Self { lowered })
     }
 
@@ -768,7 +779,7 @@ impl Base {
 }
 
 /// What a [Base::to_bytes] snapshot starts with.
-const SNAPSHOT_MAGIC: &[u8] = b"vela-base\x06";
+const SNAPSHOT_MAGIC: &[u8] = b"vela-base\x07";
 
 impl Program {
     /// Keeps `value` with the program, for the host.
@@ -857,11 +868,16 @@ impl Program {
     #[cold]
     #[inline(never)]
     pub(crate) fn read_function_at(&self, pc: usize) -> Result<(), RunError> {
+        self.read_function(self.base_func_at(pc)?)
+    }
+
+    /// The number of the base's function holding `pc`.
+    pub(crate) fn base_func_at(&self, pc: usize) -> Result<u32, RunError> {
         let lazy = self.lazy.as_ref().ok_or(UNREADABLE)?;
         // The base's functions are in code order.
         let base = &self.funcs[..(lazy.functions as usize).min(self.funcs.len())];
         let func = base.partition_point(|info| info.get().entry as usize <= pc).checked_sub(1).ok_or(UNREADABLE)?;
-        self.read_function(func as u32)
+        Ok(func as u32)
     }
 
     /// Reads function `func`'s code from the bytes the base came from.
@@ -2227,7 +2243,8 @@ fn refuses_symbol(code: f64, a: Val) -> bool {
 pub(crate) enum Exit {
     /// The outermost function returned
     Return(Val),
-    /// Stopped before an instruction the threaded interpreter handles: continue there.
+    /// Stopped before an instruction the threaded interpreter handles, or after the one that was
+    /// asked for: continue there.
     #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
     Handback { pc: usize, base: usize, top: usize },
 }
@@ -4385,7 +4402,11 @@ impl Vm {
         }
         let entry = info.entry as usize;
         if matches!(program.code.get(entry).map(Cell::get), Some(Insn::Undecoded {})) {
-            program.read_function_at(entry)?;
+            // The call of one that was left out says so.
+            if self.library_has(program, entry)? == Some(false) {
+                return Ok(false);
+            }
+            self.read_to_run(program, entry)?;
         }
         let code = &program.code;
         let mut pc = entry;
@@ -5898,7 +5919,7 @@ impl Vm {
         let mut base = base;
         let mut steps = 0;
         let result = loop {
-            match self.run_from::<_, COUNT, false>(
+            match self.run_from::<_, COUNT, false, false>(
                 program, host, limits, pc, base, top, &mut steps,
             ) {
                 Ok(Exit::Return(val)) => break Ok(val),
@@ -8921,7 +8942,7 @@ impl Vm {
 
     #[inline(always)]
     #[allow(clippy::too_many_arguments)]
-    fn run_from<H: Host, const COUNT: bool, const HANDBACK: bool>(
+    fn run_from<H: Host, const COUNT: bool, const HANDBACK: bool, const ONE: bool>(
         &mut self,
         program: &Program,
         host: &H,
@@ -9024,10 +9045,15 @@ impl Vm {
             }};
         }
 
+        // With `ONE`, whether that one is done.
+        let mut done = false;
         loop {
             // Between instructions every value is in a register: a safe point.
             if self.heap.due() {
                 self.collect_heap(pool, top, limits.heap_bytes)?;
+            }
+            if ONE && std::mem::replace(&mut done, true) {
+                return Ok(Exit::Handback { pc, base, top });
             }
             #[cfg(feature = "threaded")]
             if HANDBACK
@@ -9050,8 +9076,12 @@ impl Vm {
                 Insn::Loop { .. } => unreachable!("`Program::real` gives what it stands for"),
                 // First run of a function read lazily: its code, then it.
                 Insn::Undecoded {} => {
-                    program.read_function_at(here)?;
+                    self.read_to_run(program, here)?;
                     pc = here;
+                    // It has machine code, which is for the other interpreter to enter.
+                    if HANDBACK && matches!(code[here].get(), Insn::Loop { .. }) {
+                        return Ok(Exit::Handback { pc, base, top });
+                    }
                 }
                 // What `array.map(f)` and its kin called has returned.
                 Insn::EachNext { kind: u16::MAX } => (pc, base, top) = self.iter_catch(program, host, limits, base)?,
@@ -9885,7 +9915,8 @@ impl Vm {
                                 self.heap.stop_waiting();
                                 break Err(RunError::Interrupted);
                             }
-                            Err(RunError::Fault(Fault::StillWaits)) => {}
+                            // Who asked for one instruction has the host do that, and asks again.
+                            Err(RunError::Fault(Fault::StillWaits)) if !(ONE && host.asked()) => {}
                             value => break value,
                         }
                     };

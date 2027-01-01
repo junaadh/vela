@@ -221,6 +221,7 @@ fn write_node(config: &Config) -> Result<(PathBuf, String), String> {
         extension: config.extension,
         quiet: config.quiet,
         mounts: config.mounts,
+        only: false,
         main: &config.main,
         source: &main,
         options: config.options.iter().map(String::as_str).collect(),
@@ -228,6 +229,7 @@ fn write_node(config: &Config) -> Result<(PathBuf, String), String> {
         files,
         code: &[],
         native: &[],
+        wasm: Vec::new(),
     };
     base.write(&application, Path::new(&config.output))?;
     Ok((executable, config.output.clone()))

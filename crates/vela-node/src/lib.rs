@@ -50,6 +50,8 @@ mod tls_session;
 mod tls_verify;
 mod url;
 mod wasm;
+#[cfg(feature = "wasm-compile")]
+pub use wasm::precompile as precompile_webassembly;
 mod width;
 mod zlib;
 
@@ -194,10 +196,11 @@ fn write_fd(fd: f64, bytes: &[u8]) -> Result<(), Throw> {
 /// What editors and `tsc` know Vela's own modules by (types.rs).
 pub const TYPES: &str = include_str!(concat!(env!("OUT_DIR"), "/vela.d.ts"));
 
-/// The ported modules: `(name, source)`.
-pub const SOURCES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/sources.rs"));
+// `SOURCES`, the ported modules: `(name, source)`. A static is in the executable once, a constant
+// once in each part of the code that names it.
+include!(concat!(env!("OUT_DIR"), "/sources.rs"));
 /// What the build found in the text of each.
-const FACTS: &[SourceFacts] = include!(concat!(env!("OUT_DIR"), "/facts.rs"));
+static FACTS: &[SourceFacts] = include!(concat!(env!("OUT_DIR"), "/facts.rs"));
 
 /// Node's name for the platform this runs on (`process.platform`).
 pub fn platform() -> &'static str {
@@ -288,8 +291,8 @@ pub fn registry() -> Registry {
 pub fn install(registry: &mut Registry) {
     started();
     reached(Milestone::V8Start);
-    for (&(name, source), &facts) in SOURCES.iter().zip(FACTS) {
-        registry.add_known_source(name, source, facts);
+    for ((name, source), &facts) in SOURCES.iter().zip(FACTS) {
+        registry.add_known_source(*name, vela_vm::HostText::Packed(source), facts);
     }
     registry
         .module("vela:node/process")
@@ -943,7 +946,7 @@ mod tests {
     #[test]
     fn the_build_knows_the_sources() {
         assert_eq!(SOURCES.len(), FACTS.len());
-        for (&(name, source), &facts) in SOURCES.iter().zip(FACTS) {
+        for ((name, source), &facts) in SOURCES.iter().zip(FACTS) {
             assert_eq!(SourceFacts::of(source), facts, "{name}");
         }
     }

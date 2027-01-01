@@ -3,7 +3,8 @@
 //! A Mach-O file has a segment for it, made empty when Vela is linked. The segment is the last
 //! before the link data, which moves back as it grows, and the file is signed again, so it is one
 //! that `codesign` takes. The system maps it with the program. Other formats let bytes follow the
-//! program: there the application comes last, then its length and a mark.
+//! program: there the application comes last, then its length and a mark, and it is mapped when the
+//! program starts.
 
 /// SHA-256, which the caller has: this crate has no cryptography.
 pub type Sha256 = fn(&[u8]) -> [u8; 32];
@@ -14,6 +15,8 @@ const EMPTY: [u8; 16] = *b"VELA-SEA-NOTHING";
 const MARK: [u8; 16] = *b"\0VELA-SEA-AT-END";
 const SEGMENT: &str = "__VELA";
 const SECTION: &str = "__sea";
+/// An application after a program starts at a multiple of this, as its contents do in it.
+const ALIGNED: usize = 16;
 /// Segments start at a multiple of this: the largest page of a Mac.
 const PAGE: usize = 16384;
 
@@ -49,21 +52,59 @@ mod place {
 
 #[cfg(not(target_os = "macos"))]
 mod place {
+    use std::fs::File;
     use std::io::{Read, Seek, SeekFrom};
+    use std::os::fd::AsRawFd;
+
+    /// This name is of the file that runs, also when another has been put in its place.
+    #[cfg(target_os = "linux")]
+    fn program() -> Option<File> {
+        File::open("/proc/self/exe").ok()
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn program() -> Option<File> {
+        File::open(std::env::current_exe().ok()?).ok()
+    }
 
     pub fn payload() -> Option<&'static [u8]> {
-        let mut program = std::fs::File::open(std::env::current_exe().ok()?).ok()?;
+        let mut program = program()?;
         let mut end = [0; 24];
-        program.seek(SeekFrom::End(-24)).ok()?;
+        let last = program.seek(SeekFrom::End(-24)).ok()?;
         program.read_exact(&mut end).ok()?;
         let length = u64::from_le_bytes(end[..8].try_into().ok()?);
         if end[8..] != super::MARK {
             return None;
         }
-        program.seek(SeekFrom::End(-24 - i64::try_from(length).ok()?)).ok()?;
+        let start = last.checked_sub(length)?;
+        if let Some(bytes) = mapped(&program, start, usize::try_from(length).ok()?) {
+            return Some(bytes);
+        }
+        program.seek(SeekFrom::Start(start)).ok()?;
         let mut bytes = Vec::new();
         program.take(length).read_to_end(&mut bytes).ok()?;
         Some(bytes.leak())
+    }
+
+    /// The bytes of `program` from `start` on, of which the system reads what is used. `None` where
+    /// it cannot, or where they would not be as aligned as [super::append] has them.
+    fn mapped(program: &File, start: u64, length: usize) -> Option<&'static [u8]> {
+        // SAFETY: it only reads a configuration value.
+        let page = u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).ok().filter(|&page| page > 0)?;
+        let before = (start % page) as usize;
+        if !start.is_multiple_of(super::ALIGNED as u64) {
+            return None;
+        }
+        let size = length.checked_add(before)?;
+        let from = libc::off_t::try_from(start - before as u64).ok()?;
+        // SAFETY: a new private mapping, which replaces none.
+        let memory = unsafe { libc::mmap(std::ptr::null_mut(), size, libc::PROT_READ, libc::MAP_PRIVATE, program.as_raw_fd(), from) };
+        if memory == libc::MAP_FAILED {
+            return None;
+        }
+        // SAFETY: the file has these bytes, they stay mapped for as long as the process runs, and the
+        // system lets nobody write to a program that is running.
+        Some(unsafe { std::slice::from_raw_parts(memory.cast::<u8>().add(before), length) })
     }
 }
 
@@ -87,6 +128,7 @@ fn append(mut executable: Vec<u8>, payload: &[u8], format: &str) -> Result<Vec<u
     if executable.ends_with(&MARK) {
         return Err(format!("the {format} executable already has an application"));
     }
+    executable.resize(executable.len().next_multiple_of(ALIGNED), 0);
     executable.extend_from_slice(payload);
     executable.extend_from_slice(&(payload.len() as u64).to_le_bytes());
     executable.extend_from_slice(&MARK);
@@ -279,7 +321,7 @@ mod tests {
     #[test]
     fn other_formats_hold_it_at_the_end() {
         let made = attach(b"\x7fELF and more".to_vec(), b"payload", "app", |_| [0; 32]).unwrap();
-        assert!(made.starts_with(b"\x7fELF and morepayload\x07\0\0\0\0\0\0\0") && made.ends_with(&MARK));
+        assert!(made.starts_with(b"\x7fELF and more\0\0\0payload\x07\0\0\0\0\0\0\0") && made.ends_with(&MARK));
         assert_eq!(attach(made, b"payload", "app", |_| [0; 32]).unwrap_err(), "the ELF executable already has an application");
         assert_eq!(attach(b"#!/bin/sh".to_vec(), b"", "app", |_| [0; 32]).unwrap_err(), "Executable must be a supported format: ELF, PE, or Mach-O");
         assert_eq!(attach(b"\xcf\xfa\xed\xfe".to_vec(), b"", "app", |_| [0; 32]).unwrap_err(), BROKEN);

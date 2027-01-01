@@ -115,6 +115,9 @@ pub(super) struct Parts {
     pub arguments: Vec<String>,
     /// The functions that JavaScript calls.
     pub functions: Vec<String>,
+    /// How they are called: the code for that is made with the program's, when it is linked whole.
+    #[serde(default)]
+    pub signatures: Vec<Signature>,
 }
 
 pub(super) const PARTS: &str = "link.json";
@@ -510,7 +513,8 @@ fn check(
         let said = error.to_string();
         let mut text = said.clone();
         for signature in signatures {
-            if said.contains(&format!("'{}'", signature.name)) {
+            // GCC has other quotes where the locale is one of UTF-8.
+            if said.contains(&format!("'{}'", signature.name)) || said.contains(&format!("‘{}’", signature.name)) {
                 let _ = write!(text, "\n{}:{} says `{}`", types.display(), signature.line, declared(signature));
             }
         }
@@ -697,13 +701,19 @@ pub fn build(module: &Module, root: &Path, folder: &Path, types: &Path, signatur
     }
     linked.extend(link.args.iter().map(OsString::from));
     objects.extend(link.objects.iter().map(|object| root.join(object)));
-    // Where its own frameworks are is in the flags.
-    let searched = flags.iter().filter(|flag| flag.as_encoded_bytes().starts_with(b"-F"));
+    // Where its own frameworks are is in the flags, and on Linux whether the objects are only whole
+    // after the link, which Apple's linker sees by itself.
+    let linking = |flag: &&OsString| {
+        let flag = flag.as_encoded_bytes();
+        flag.starts_with(b"-F") || !MACOS && flag.starts_with(b"-flto")
+    };
+    let searched = flags.iter().filter(linking);
     let parts = Parts {
         library: name.clone(),
         objects: objects.clone(),
         arguments: searched.chain(&linked).map(|argument| argument.clone().into_string()).collect::<Result<_, _>>().map_err(|argument| format!("not UTF-8: {}", argument.display()))?,
         functions: signatures.iter().map(|signature| signature.name.clone()).collect(),
+        signatures: signatures.to_vec(),
     };
 
     let mut arguments = flags;
@@ -717,6 +727,9 @@ pub fn build(module: &Module, root: &Path, folder: &Path, types: &Path, signatur
     } else {
         arguments.push(format!("-Wl,-soname,{name}").into());
         arguments.push("-Wl,--no-undefined".into());
+        // Its calls of its own functions stay in it, as on macOS, whatever the program has by their
+        // names.
+        arguments.push("-Wl,-Bsymbolic".into());
         arguments.extend(["-Xlinker", "--version-script", "-Xlinker"].map(OsString::from));
         arguments.push(exports.clone().into());
     }
@@ -727,6 +740,10 @@ pub fn build(module: &Module, root: &Path, folder: &Path, types: &Path, signatur
         arguments.push(if MACOS { "-Wl,-x,-S" } else { "-Wl,-s" }.into());
     }
     arguments.extend(linked);
+    if !MACOS {
+        // macOS has the functions of <math.h> in the library that everything is linked with.
+        arguments.push("-lm".into());
+    }
 
     let missing = |names: Vec<&Signature>, said: &str| -> Error {
         let mut text = said.to_owned();

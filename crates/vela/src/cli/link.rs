@@ -7,9 +7,20 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use vela::Error;
+use vela_ir::ffi::Signature;
 
 const MACOS: bool = cfg!(target_os = "macos");
 const LIBRARY: &str = "libvela_runtime.a";
+/// The one without a compiler, which `--native=only` takes if it is there.
+const ONLY: &str = "libvela_runtime_only.a";
+
+/// What others find in an executable on Linux: addons Node-API and libuv's functions, and Vela the
+/// program's machine code and modules. The rest stays hidden: what is seen there is taken by an
+/// addon before its own of the same name, as of SQLite or zlib.
+const SEEN: &str = "napi_*; node_api_*; uv_*; vela_*;";
+
+/// What addons ask of the executable they are loaded into, as `build.rs` has Vela's own export it.
+const EXPORTS: &str = include_str!("../../exports.txt");
 
 /// A C library of the program, and its name.
 pub(super) struct Module {
@@ -18,6 +29,11 @@ pub(super) struct Module {
 }
 
 impl Module {
+    /// How JavaScript calls its functions.
+    pub(super) fn signatures(&self) -> &[Signature] {
+        &self.parts.signatures
+    }
+
     /// The one whose library `file` is, if it is that of a native module.
     pub(super) fn of(file: &Path) -> Result<Option<Self>, Error> {
         let Some(folder) = file.parent() else { return Ok(None) };
@@ -33,16 +49,18 @@ impl Module {
     }
 }
 
-/// `$VELA_RUNTIME_LIBRARY`, or the one installed with this `vela`.
-fn runtime_library() -> Result<PathBuf, Error> {
+/// `$VELA_RUNTIME_LIBRARY`, or the one installed with this `vela`: for `only` that without a
+/// compiler, where it is installed.
+pub(super) fn runtime_library(only: bool) -> Result<PathBuf, Error> {
     if let Some(named) = std::env::var_os("VELA_RUNTIME_LIBRARY") {
         let named = PathBuf::from(named);
         return if named.is_file() { Ok(named) } else { Err(format!("no file {}, which VELA_RUNTIME_LIBRARY names", named.display()).into()) };
     }
     let vela = std::env::current_exe()?.canonicalize()?;
     let folder = vela.parent().unwrap_or(Path::new("/"));
-    let places = [folder.join("../lib").join(LIBRARY), folder.join(LIBRARY)];
-    places.into_iter().find(|place| place.is_file()).ok_or_else(|| {
+    let names = [only.then_some(ONLY), Some(LIBRARY)];
+    let mut places = names.into_iter().flatten().flat_map(|name| [folder.join("../lib").join(name), folder.join(name)]);
+    places.find(|place| place.is_file()).ok_or_else(|| {
         format!(
             "a link of the whole program needs {LIBRARY}, which is not beside {}: make it with `cargo build --release -p vela-runtime`, or name it in VELA_RUNTIME_LIBRARY",
             vela.display()
@@ -95,24 +113,30 @@ fn distinct(modules: &[Module]) -> Result<(), Error> {
 }
 
 /// Links a `vela` in `folder` with `object`, the program's machine code, and `modules` in it.
-pub(super) fn link(modules: &[Module], object: Option<&[u8]>, folder: &Path) -> Result<PathBuf, Error> {
-    let library = runtime_library()?;
+pub(super) fn link(runtime: PathBuf, modules: &[Module], object: Option<&[u8]>, folder: &Path) -> Result<PathBuf, Error> {
     distinct(modules)?;
     let compiler = Compiler::find(&std::env::current_dir()?)?;
     let underscore = if MACOS { "_" } else { "" };
     let asked = |symbol: &str| OsString::from(format!("-Wl,-u,{underscore}{symbol}"));
     let executable = folder.join("vela");
+    // What is found by its name while the program runs: the rest is not exported, so that what
+    // nothing uses is left out.
+    let mut exported = String::from(EXPORTS);
+    let mut export = |symbol: &str| exported.extend([underscore, symbol, "\n"]);
     let mut arguments: Vec<OsString> = vec!["-o".into(), executable.clone().into()];
     if let Some(object) = object {
         let file = folder.join("program.o");
         std::fs::write(&file, object)?;
         arguments.push(file.into());
         arguments.push(asked(vela_sys::native_table::TABLE));
+        export(vela_sys::native_table::TABLE);
     }
     // By which the program finds a module's functions here and not in its file.
     if !modules.is_empty() {
         let source = folder.join("modules.c");
-        let markers: String = modules.iter().map(|module| format!("const char {} = 1;\n", crate::linked_marker(&module.name))).collect();
+        let markers: Vec<String> = modules.iter().map(|module| crate::linked_marker(&module.name)).collect();
+        markers.iter().for_each(|marker| export(marker));
+        let markers: String = markers.iter().map(|marker| format!("const char {marker} = 1;\n")).collect();
         std::fs::write(&source, markers)?;
         arguments.push(source.into());
     }
@@ -127,13 +151,34 @@ pub(super) fn link(modules: &[Module], object: Option<&[u8]>, folder: &Path) -> 
         }
         // Asked for, so that they are taken from a static library and are not stripped.
         arguments.extend(module.parts.functions.iter().map(|function| asked(function)));
+        module.parts.functions.iter().for_each(|function| export(function));
     }
-    arguments.extend(modules.iter().flat_map(|module| module.parts.arguments.iter().map(OsString::from)));
-    arguments.push(library.into());
+    let mut scripts: Vec<&str> = Vec::new();
+    for argument in modules.iter().flat_map(|module| &module.parts.arguments) {
+        // The linker takes a script once, which two modules may name.
+        if argument.starts_with("-Wl,-T,") {
+            if scripts.contains(&argument.as_str()) {
+                continue;
+            }
+            scripts.push(argument);
+        }
+        arguments.push(argument.into());
+    }
+    arguments.push(runtime.into());
     let system: &[&str] = if MACOS {
-        &["-liconv", "-Wl,-export_dynamic", "-Wl,-dead_strip"]
+        let file = folder.join("exports.txt");
+        std::fs::write(&file, exported)?;
+        // In two arguments: a comma in the path would end it.
+        arguments.extend(["-Xlinker".into(), "-exported_symbols_list".into(), "-Xlinker".into(), file.into()]);
+        // `-x`: no names of functions that are not exported, which only a debugger shows.
+        &["-liconv", "-Wl,-dead_strip", "-Wl,-x"]
     } else {
-        &["-rdynamic", "-Wl,--gc-sections", "-ldl", "-lpthread", "-lm", "-lrt"]
+        let seen = folder.join("seen");
+        let functions: String = modules.iter().flat_map(|module| &module.parts.functions).map(|function| format!(" {function};")).collect();
+        std::fs::write(&seen, format!("{{ {SEEN}{functions} }};\n"))?;
+        arguments.extend(["-Xlinker", "--dynamic-list", "-Xlinker"].map(OsString::from));
+        arguments.push(seen.into());
+        &["-Wl,--gc-sections", "-ldl", "-lpthread", "-lm", "-lrt"]
     };
     arguments.extend(system.iter().map(OsString::from));
     compiler.run(&arguments).map_err(|error| format!("the link of the whole program failed:\n{error}"))?;

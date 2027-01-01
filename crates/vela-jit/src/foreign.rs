@@ -1,24 +1,19 @@
 //! Calls of C functions: for each signature a small function that takes its arguments from memory and
 //! passes them as the system's C compiler would.
 
+use crate::archive::names_of_calls;
+use crate::library::{Code, Way};
 use crate::{ALIGNED, Codegen, Processor};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::types::{F32, F64, I8, I16, I32, I64};
 use cranelift_codegen::ir::{AbiParam, Block, InstBuilder, MemFlagsData, Signature as Convention, TrapCode, Type as Machine, Value};
 use cranelift_codegen::isa::CallConv;
 use cranelift_frontend::FunctionBuilder;
-use std::collections::HashMap;
-use std::ffi::c_void;
-use std::ptr::NonNull;
+use std::collections::{HashMap, HashSet};
 use vela_ir::ffi::{Signature, Type};
 use vela_sys::executable::Executable;
-use vela_sys::library::{Library, in_process};
 use vela_vm::Quick;
 use vela_vm::tier::bits;
-
-/// The C function, and its arguments: a word each, a number in the low bits. It gives the result as
-/// a word, integers with their sign and floating point in its bits.
-type Thunk = unsafe extern "C" fn(*const c_void, *const u64) -> u64;
 
 /// How C passes it. Integers narrower than a register are extended by who gives them on Apple's
 /// systems, and by who takes them elsewhere.
@@ -259,115 +254,42 @@ impl Codegen {
     }
 }
 
-struct Function {
-    address: NonNull<c_void>,
-    thunk: Thunk,
-    quick: Option<vela_vm::QuickCode>,
-    parameters: usize,
-}
-
-/// The functions of a C library, to call.
-pub struct Functions {
-    functions: Box<[Function]>,
-    _code: Option<Executable>,
-}
-
-impl Functions {
-    /// Those of `signatures` in the library at `path`, in order. The error is a text for the program.
-    ///
-    /// # Safety
-    ///
-    /// Each function in the library has the type its signature says, and the library may be loaded.
-    pub unsafe fn load(path: &str, signatures: &[Signature]) -> Result<Self, String> {
-        // SAFETY: the caller's.
-        let library = unsafe { Library::open(path) }?;
-        // SAFETY: the caller's.
-        unsafe { Self::found(path, signatures, |name| library.symbol(name)) }
-    }
-
-    /// Those of `signatures` that were linked into this executable.
-    ///
-    /// # Safety
-    ///
-    /// Each function has the type its signature says.
-    pub unsafe fn linked(signatures: &[Signature]) -> Result<Self, String> {
-        // SAFETY: the caller's.
-        unsafe { Self::found("the executable", signatures, in_process) }
-    }
-
-    /// # Safety
-    ///
-    /// What `symbol` gives for a signature's name is a function of that type.
-    unsafe fn found(place: &str, signatures: &[Signature], symbol: impl Fn(&str) -> Option<NonNull<c_void>>) -> Result<Self, String> {
-        let mut codegen = Codegen::new(Processor::This).ok_or("C functions cannot be called on this processor")?;
-        let mut code = Vec::new();
-        let mut add = |bytes: Vec<u8>| {
-            code.resize(code.len().next_multiple_of(ALIGNED), 0);
-            code.extend(&bytes);
-            code.len() - bytes.len()
-        };
-        // Those that are called the same way share their code.
-        let mut starts = HashMap::new();
-        let mut found = Vec::with_capacity(signatures.len());
+impl Codegen {
+    /// The code that calls of C functions with `signatures` take, each way once, with what
+    /// [crate::Archive::of_parts] finds it by.
+    pub fn calls(&mut self, signatures: &[Signature]) -> Vec<([u8; 16], Vec<u8>)> {
+        let mut done = HashSet::new();
+        let mut all = Vec::new();
         for signature in signatures {
-            let address = symbol(&signature.name).ok_or_else(|| format!("{place} has no function {}", signature.name))?;
-            let way = (signature.parameters.iter().map(|parameter| &parameter.of).collect::<Vec<_>>(), &signature.result);
-            let places = match starts.get(&way) {
-                Some(&places) => places,
-                None => {
-                    let thunk = codegen.foreign(signature).ok_or_else(|| format!("{} cannot be called", signature.name))?;
-                    let places = (add(thunk), codegen.foreign_quick(signature).map(&mut add));
-                    starts.insert(way, places);
-                    places
-                }
-            };
-            found.push((address, places, signature.parameters.len()));
+            let way = Way::of(signature);
+            let [thunk, quick] = names_of_calls(&way);
+            if !done.insert(way) {
+                continue;
+            }
+            all.extend(self.foreign(signature).map(|code| (thunk, code)));
+            all.extend(self.foreign_quick(signature).map(|code| (quick, code)));
         }
-        if found.is_empty() {
-            return Ok(Self { functions: Box::default(), _code: None });
-        }
-        let code = Executable::new(&code).map_err(|error| format!("no memory for code: {error}"))?;
-        let functions = found
-            .into_iter()
-            // SAFETY: `foreign` and `foreign_quick` made functions of these types, which are at these
-            // places for as long as `_code` is kept.
-            .map(|(address, (thunk, quick), parameters)| unsafe {
-                Function {
-                    address,
-                    thunk: std::mem::transmute::<*const u8, Thunk>(code.as_ptr().add(thunk)),
-                    quick: quick.map(|quick| std::mem::transmute::<*const u8, vela_vm::QuickCode>(code.as_ptr().add(quick))),
-                    parameters,
-                }
-            })
-            .collect();
-        Ok(Self { functions, _code: Some(code) })
+        all
     }
+}
 
-    /// What does a call of function `at` with numbers and booleans alone, if its signature has no more.
-    ///
-    /// # Safety
-    ///
-    /// `self` is kept for as long as that is used, and the function does not call JavaScript.
-    pub unsafe fn quick(&self, at: usize) -> Option<Quick> {
-        let function = &self.functions[at];
-        // SAFETY: `foreign_quick` wrote it as asked; the rest is the caller's.
-        function.quick.map(|code| unsafe { Quick::new(code, function.address.as_ptr()) })
+/// Makes the code of each of `missing`, all in one place, and says in `codes` where it is.
+pub(crate) fn make(missing: &[(&Way, &Signature)], codes: &mut HashMap<Way, Code>) -> Result<Executable, String> {
+    let mut codegen = Codegen::new(Processor::This).ok_or("C functions cannot be called on this processor")?;
+    let mut all = Vec::new();
+    let mut add = |bytes: Vec<u8>| {
+        all.resize(all.len().next_multiple_of(ALIGNED), 0);
+        all.extend(&bytes);
+        all.len() - bytes.len()
+    };
+    let mut starts = Vec::with_capacity(missing.len());
+    for (way, signature) in missing {
+        let thunk = codegen.foreign(signature).ok_or_else(|| format!("{} cannot be called", signature.name))?;
+        starts.push((*way, add(thunk), codegen.foreign_quick(signature).map(&mut add)));
     }
-
-    /// Calls function `at`, with a word for each parameter.
-    ///
-    /// # Safety
-    ///
-    /// The words are what C takes for the parameters' types: a pointer among them is good for what the
-    /// function does with it.
-    ///
-    /// # Panics
-    ///
-    /// With fewer words than there are parameters.
-    pub unsafe fn call(&self, at: usize, words: &[u64]) -> u64 {
-        let function = &self.functions[at];
-        assert!(words.len() >= function.parameters, "an argument is missing");
-        // SAFETY: the thunk is for this function's signature and reads that many words; the rest is the caller's.
-        unsafe { (function.thunk)(function.address.as_ptr(), words.as_ptr()) }
-    }
+    let memory = Executable::new(&all).map_err(|error| format!("no memory for code: {error}"))?;
+    // SAFETY: inside the memory, which has all of the code.
+    let at = |start: usize| unsafe { memory.as_ptr().add(start) };
+    codes.extend(starts.into_iter().map(|(way, thunk, quick)| (way.clone(), Code { thunk: at(thunk), quick: quick.map(at) })));
+    Ok(memory)
 }

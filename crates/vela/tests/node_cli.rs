@@ -849,6 +849,20 @@ fn a_worker_ends_when_nothing_listens() {
     assert_eq!(output.status.code(), Some(0));
 }
 
+/// What WebAssembly can reach and what a call gives, of a module compiled while the program runs
+/// and of one whose code an executable has. The expected output is Node's.
+#[test]
+fn wasm_keeps_to_its_sandbox() {
+    let expected = include_str!("fixtures/wasm_sandbox.txt");
+    file_agrees("wasm_sandbox/main.cjs", expected);
+    let app = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("wasm_sandbox_app");
+    let built = vela().args(["build", "--native", "tests/fixtures/wasm_sandbox/main.cjs", "-o"]).arg(&app).output().unwrap();
+    assert!(built.status.success(), "{built:?}");
+    assert!(String::from_utf8_lossy(&built.stdout).contains("1 WebAssembly modules as machine code"), "{built:?}");
+    let output = Command::new(&app).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{output:?}");
+}
+
 #[test]
 fn wasm_growth_detaches_cached_views() {
     let out = vela()
@@ -3888,6 +3902,12 @@ fn sqlite_can_be_taken_away() {
 #[test]
 fn a_default_parameter_spreads() {
     fixture_agrees("default_parameter_spread", include_str!("fixtures/default_parameter_spread.txt"));
+}
+
+/// A key that Web Crypto made is known as one before the program loads `node:crypto` by itself.
+#[test]
+fn a_web_crypto_key_is_known_as_one() {
+    file_agrees("web_crypto_key_kind.cjs", include_str!("fixtures/web_crypto_key_kind.txt"));
 }
 
 /// `-c` and `--check` check the syntax in the library, after what `--require` names. The expected output is Node's.

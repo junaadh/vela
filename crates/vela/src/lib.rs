@@ -80,6 +80,10 @@ pub mod prelude {
 }
 mod event_loop;
 pub use event_loop::{Job, Poll, Run};
+#[cfg(feature = "compile")]
+mod native_library;
+#[cfg(feature = "compile")]
+pub use native_library::NativeLibrary;
 
 pub type Error = Box<dyn std::error::Error>;
 
@@ -118,6 +122,9 @@ pub struct Rt {
     exit_code: std::cell::Cell<Option<i32>>,
     /// The thread writing compiled code, or removing what is old (see [Rt::cache_code]).
     writing: RefCell<Option<std::thread::JoinHandle<()>>>,
+    /// The code made ahead of time, which `vela:foreign` calls C functions with.
+    #[cfg(feature = "ffi")]
+    calls: foreign::Calls,
 }
 
 impl Default for Rt {
@@ -664,6 +671,10 @@ pub enum Jit {
     Always,
     /// A hot loop, if its code was made ahead of time ([Rt::embedded_native]). None is made here.
     Ahead,
+    /// Every function before it first runs, for a program that runs without the interpreter's
+    /// dispatch loop: `strict` ends the process where that is still needed. With `ahead` only code
+    /// that was made ahead of time is run, and none is made here.
+    Only { strict: bool, ahead: bool },
 }
 
 /// What a runtime starts with: `--jitless` sets it.
@@ -672,15 +683,24 @@ pub static JITLESS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 
 #[cfg(feature = "jit")]
 impl Jit {
-    /// What `--jitless` or `VELA_JIT` says, the latter for comparing them: `0`, `ahead` or `always`.
+    /// What `--jitless` or `VELA_JIT` says, the latter for comparing them: `0`, `ahead`, `always`,
+    /// `only` or `only-strict`.
     pub fn asked() -> Self {
         match std::env::var("VELA_JIT").as_deref() {
             _ if JITLESS.load(std::sync::atomic::Ordering::Relaxed) => Jit::Off,
             Ok("0") => Jit::Off,
             Ok("always") => Jit::Always,
             Ok("ahead") => Jit::Ahead,
+            Ok("only") => Jit::Only { strict: false, ahead: false },
+            Ok("only-strict") => Jit::Only { strict: true, ahead: false },
             _ => Jit::Hot,
         }
+    }
+
+    /// How an executable that was built with `--native=only` runs, whatever [Jit::asked] says: that
+    /// only adds `strict`.
+    pub fn built_only() -> Self {
+        Jit::Only { strict: matches!(Self::asked(), Jit::Only { strict: true, .. }), ahead: true }
     }
 }
 
@@ -706,11 +726,13 @@ impl Rt {
             sources: RefCell::default(),
             exit_code: std::cell::Cell::new(None),
             writing: RefCell::default(),
+            #[cfg(feature = "ffi")]
+            calls: Default::default(),
         };
         #[cfg(feature = "napi")]
         rt.register_addons();
         #[cfg(feature = "ffi")]
-        foreign::register(&mut rt.host);
+        foreign::register(&mut rt.host, rt.calls.clone());
         #[cfg(feature = "node")]
         vela_node::install(&mut rt.host);
         rt.register_eval();
@@ -722,15 +744,33 @@ impl Rt {
     /// When loops become machine code from now on.
     #[cfg(feature = "jit")]
     pub fn set_jit(&self, jit: Jit) {
-        self.set_compiler(jit, vela_jit::Jit::default());
+        self.set_compiler(jit, None);
     }
 
     #[cfg(feature = "jit")]
-    fn set_compiler(&self, jit: Jit, compiler: vela_jit::Jit) {
+    fn set_compiler(&self, jit: Jit, archive: Option<vela_jit::Archive>) {
+        let archive = archive.map(std::rc::Rc::new);
+        // It also has the code for the calls of C functions.
+        #[cfg(feature = "ffi")]
+        if let Some(archive) = &archive {
+            // The first stays: an executable has one.
+            let _ = self.calls.set(archive.clone());
+        }
         use vela_vm::tier::{Compiler, When};
-        let compiler = if jit == Jit::Ahead { compiler.only_archive() } else { compiler };
-        let when = if jit == Jit::Always { When::Always } else { When::Hot };
-        let compiler = (jit != Jit::Off).then(|| Box::new(compiler) as Box<dyn Compiler>);
+        let when = match jit {
+            Jit::Always => When::Always,
+            Jit::Only { strict, .. } => When::Only { strict },
+            Jit::Off | Jit::Hot | Jit::Ahead => When::Hot,
+        };
+        let compiler: Option<Box<dyn Compiler>> = match jit {
+            Jit::Off => None,
+            Jit::Ahead | Jit::Only { ahead: true, .. } => Some(Box::new(vela_jit::Ahead::new(archive))),
+            #[cfg(feature = "compile")]
+            Jit::Hot | Jit::Always | Jit::Only { ahead: false, .. } => Some(Box::new(vela_jit::Jit::new(archive))),
+            // Without a compiler there is only what was made ahead of time.
+            #[cfg(not(feature = "compile"))]
+            Jit::Hot | Jit::Always | Jit::Only { ahead: false, .. } => Some(Box::new(vela_jit::Ahead::new(archive))),
+        };
         self.vm.borrow_mut().set_compiler(compiler, when);
     }
 
@@ -744,7 +784,7 @@ impl Rt {
     pub unsafe fn embedded_native(&self, jit: Jit, archive: &'static [u8]) {
         // SAFETY: the caller's.
         if let Some(archive) = unsafe { vela_jit::Archive::read(archive) } {
-            self.set_compiler(jit, vela_jit::Jit::with_archive(archive));
+            self.set_compiler(jit, Some(archive));
         }
     }
 
@@ -763,7 +803,7 @@ impl Rt {
             let Some(table) = (unsafe { vela_sys::native_table::Table::at(table.as_ptr().cast()) }) else { return false };
             // SAFETY: the caller's.
             if let Some(archive) = unsafe { vela_jit::Archive::of_parts(table.stamp(), table.stubs(), table.iter()) } {
-                self.set_compiler(jit, vela_jit::Jit::with_archive(archive));
+                self.set_compiler(jit, Some(archive));
                 return true;
             }
         }
@@ -774,15 +814,22 @@ impl Rt {
 
     /// The machine code of the functions and loops in the programs whose main files are `roots`, or
     /// that load them with `require`, and how many that is. What is of Vela's own library is not in
-    /// it.
-    #[cfg(feature = "jit")]
+    /// it ([Rt::native_library]).
+    #[cfg(feature = "compile")]
     pub fn embeddable_native(&self, roots: &[PathBuf]) -> Option<(Vec<u8>, usize)> {
-        vela_jit::Archive::build(&self.regions_of(roots))
+        self.embeddable_native_with(roots, &NativeLibrary::default(), &[])
     }
 
-    /// [Rt::embeddable_native] as an object file for a linker, whose table [Rt::linked_native] reads.
-    #[cfg(feature = "jit")]
-    pub fn embeddable_object(&self, roots: &[PathBuf]) -> Option<(Vec<u8>, usize)> {
+    /// [Rt::embeddable_native] with the code of `library`.
+    /// With it is the code for calls of C functions with `signatures`.
+    #[cfg(feature = "compile")]
+    pub fn embeddable_native_with(&self, roots: &[PathBuf], library: &NativeLibrary, signatures: &[vela_ir::ffi::Signature]) -> Option<(Vec<u8>, usize)> {
+        vela_jit::Archive::build_with(&self.regions_of(roots), &library.functions, signatures)
+    }
+
+    /// [Rt::embeddable_native_with] as an object file for a linker, whose table [Rt::linked_native] reads.
+    #[cfg(feature = "compile")]
+    pub fn embeddable_object(&self, roots: &[PathBuf], library: &NativeLibrary, signatures: &[vela_ir::ffi::Signature]) -> Option<(Vec<u8>, usize)> {
         let mut codegen = vela_jit::Codegen::new(vela_jit::Processor::Any)?;
         let stamp = vela_jit::stamp();
         let mut writer = vela_object::Writer::new(vela_object::Target::host()?, stamp.as_bytes(), &codegen.stubs()?);
@@ -793,11 +840,18 @@ impl Rt {
                 writer.add(&format!("{kind}{at}"), vela_jit::name_of(region), &code);
             }
         }
-        let count = writer.len();
+        for (at, (found_by, code)) in library.functions.iter().enumerate() {
+            writer.add(&format!("library{at}"), *found_by, code);
+        }
+        // The last of the library's is the list of them.
+        let count = writer.len() - usize::from(!library.functions.is_empty());
+        for (at, (found_by, code)) in codegen.calls(signatures).iter().enumerate() {
+            writer.add(&format!("call{at}"), *found_by, code);
+        }
         Some((writer.finish().ok()?, count))
     }
 
-    #[cfg(feature = "jit")]
+    #[cfg(feature = "compile")]
     fn regions_of(&self, roots: &[PathBuf]) -> Vec<vela_vm::tier::Region> {
         let mut regions = Vec::new();
         for root in roots {
@@ -819,17 +873,24 @@ impl Rt {
         let module = self.compile(main)?.into_module();
         let asked = vela_front::asked::asked(graph, &self.loader_config());
         use vela_ir::reach::Start;
-        let globals: std::collections::BTreeSet<String> = asked.globals.union(&asked.names).cloned().collect();
+        let mut globals: std::collections::BTreeSet<String> = asked.globals.union(&asked.names).cloned().collect();
         let globals_known = !asked.any_global() && !asked.loose_this;
         // A child process and `process.execve` start this program again with options of their own.
         let again = asked.any_module() || ["node:child_process", "node:cluster"].iter().any(|&name| asked.modules.contains(name)) || globals.contains("execve");
         let mut starts = Vec::new();
+        // Any executable can be started with a channel, and finds its files by `node:fs`.
+        starts.extend([Start::Channel, Start::ClusterWorker, Start::Files]);
         // A worker runs code, with options of its own as well.
-        if asked.modules.contains("node:worker_threads") || !globals_known || globals.contains("Worker") {
-            starts.extend([Start::Evaluated, Start::EvalGlobals, Start::WebWorker, Start::FrozenIntrinsics]);
+        let works = asked.modules.contains("node:worker_threads") || !globals_known || globals.contains("Worker");
+        if works {
+            starts.extend([Start::Worker, Start::Evaluated, Start::EvalGlobals, Start::WebWorker, Start::FrozenIntrinsics]);
         }
         if self.loader_config().frozen_intrinsics {
             starts.push(Start::FrozenIntrinsics);
+        }
+        // Other options, and what other starts run, come to more than the program names.
+        if again || works || asked.computed {
+            globals.insert(vela_ir::reach::ANY_NAME.into());
         }
         let reached = vela_ir::reach::reachable(&module, &vela_ir::reach::Asked {
             modules: (!asked.any_module()).then_some(&asked.modules),
@@ -842,6 +903,9 @@ impl Rt {
     /// What compiled code leaves to the interpreter in the program of `graph`.
     #[cfg(feature = "jit")]
     pub fn left_out(&mut self, graph: &vela_front::graph::Graph) -> Result<ProgramLeftOut, Error> {
+        // As such a program has its functions ([vela_vm::Vm::set_compiler]): also those get code
+        // that the interpreter would do better, and are long.
+        vela_vm::tier::enter_everywhere(true);
         let Reach { module, reached, asked } = self.reach(graph)?;
         let modules = &graph.modules;
         // What Vela made of no file has no place.
@@ -1285,7 +1349,7 @@ impl Rt {
 
     /// A module given as TypeScript source (see [`Registry::add_source`]): it sees the
     /// prelude's internals, `primordials` among them, as Node's own library does.
-    pub fn add_source(&mut self, name: impl Into<String>, text: impl Into<std::borrow::Cow<'static, str>>) {
+    pub fn add_source(&mut self, name: impl Into<String>, text: impl Into<vela_vm::HostText>) {
         self.host.add_source(name, text);
     }
 
@@ -1328,7 +1392,7 @@ impl Rt {
         let compiled = compiled.whole()?;
         let mut program = if !compiled.prelude {
             return Ok(Program::new(compiled.module)?);
-        } else if let Some(base) = vela_vm::Base::from_bytes(PRELUDE_BASE) {
+        } else if let Some(base) = embedded_base() {
             // A base of its own, read from the embedded bytes (little is read up front):
             // nothing to copy.
             Program::link_owned(base, compiled.module)?
@@ -1348,7 +1412,7 @@ impl Rt {
     /// [Rt::link] and [Rt::run_program] for a program that runs once: a function is lowered
     /// when it is first called.
     pub fn run_compiled(&self, compiled: vela_front::Compiled) -> Result<Value, Error> {
-        let Some(base) = vela_vm::Base::from_bytes(PRELUDE_BASE).filter(|_| compiled.prelude) else {
+        let Some(base) = embedded_base().filter(|_| compiled.prelude) else {
             return self.run_program(&self.link(compiled)?, vela_front::ENTRY);
         };
         let (mut program, waiting) = Program::link_waiting(base, compiled.module, compiled.late)?;
@@ -1527,6 +1591,12 @@ impl Rt {
         // For seeing whether code that was made ahead of time is run.
         #[cfg(feature = "jit")]
         if std::env::var_os("VELA_JIT_COUNT").is_some() {
+            for (count, what) in self.vm.borrow().left_to_loop() {
+                eprintln!("vela: {count} times the interpreter for {what}");
+            }
+            for (count, what) in self.vm.borrow().done_alone() {
+                eprintln!("vela: {count} times without machine code: {what}");
+            }
             eprintln!("vela: {} functions and loops had machine code", program.native_functions() + program.native_loops());
         }
         result
@@ -1603,12 +1673,22 @@ fn write_ran(file: &Path, program: &Program) {
 }
 
 /// The prelude as Vela's build compiled it (see build.rs): what programs compile against,
-/// and its bytecode.
-const PRELUDE_META: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/prelude.meta"));
-const PRELUDE_BASE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/prelude.base"));
+/// and its bytecode. Statics, each of which is in the executable once.
+static PRELUDE_META: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/prelude.meta"));
+static PRELUDE_BASE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/prelude.base"));
 /// Node's library as the build compiled it (with the `node` feature; else empty): its
 /// bytecode is in `PRELUDE_BASE`.
-const LIBRARY_META: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/library.meta"));
+static LIBRARY_META: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/library.meta"));
+
+/// [PRELUDE_BASE] read, whose functions' source texts are in the prelude's and the library's
+/// sources: in the order build.rs gave them.
+fn embedded_base() -> Option<vela_vm::Base> {
+    #[allow(unused_mut)]
+    let mut texts = vec![vela_front::prelude_source()];
+    #[cfg(feature = "node")]
+    texts.extend(vela_node::SOURCES.iter().map(|(_, text)| text));
+    vela_vm::Base::from_bytes_beside(PRELUDE_BASE, &texts)
+}
 
 /// Makes the prelude Vela's build compiled the one programs compile against, once per
 /// process.

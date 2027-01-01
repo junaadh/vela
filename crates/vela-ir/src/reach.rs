@@ -4,7 +4,8 @@
 //! walks the IR from where a program starts and follows every function it can name. The
 //! only edges left out are the lazy entries of Node's bootstrap: the table of built-in
 //! modules that `require` reads, the globals that load their module when first read, and
-//! what runs only for one way of starting (`defineStart`).
+//! what runs only for one way of starting (`defineStart`); what the library loads only for a
+//! program that holds a name (`loadFor`); and the getters of exports nothing reads ([exports]).
 //!
 //! In the program's own code any property name or string may read a global. Vela's library
 //! holds the names of all of them, so there only a read of the global object counts
@@ -14,8 +15,16 @@ use crate::{Case, Function, Module, Op, Reg, Terminator};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::collections::BTreeSet;
 
+mod exports;
+
+use exports::Exports;
+
 /// The file of Node's bootstrap, which holds the lazy entries.
 const BOOTSTRAP: &str = "node:internal/bootstrap/node";
+
+/// Stands for all names in [Asked::globals]: the program reads properties by names that cannot be
+/// told, so what the library loads only for some names is not left out.
+pub const ANY_NAME: &str = "*";
 
 /// A way a program can start besides running its main file, as the bootstrap's `defineStart`
 /// names it.
@@ -41,11 +50,19 @@ pub enum Start {
     EvalGlobals,
     /// `--frozen-intrinsics`.
     FrozenIntrinsics,
+    /// A worker.
+    Worker,
+    /// By a program that keeps a channel to it (`NODE_CHANNEL_FD`), as `child_process.fork` does.
+    Channel,
+    /// By the primary of a cluster.
+    ClusterWorker,
+    /// As an executable whose files `node:fs` finds.
+    Files,
 }
 
 impl Start {
     /// All of them.
-    pub const ALL: [Start; 10] = [
+    pub const ALL: [Start; 14] = [
         Start::Repl,
         Start::Embedding,
         Start::Check,
@@ -56,6 +73,10 @@ impl Start {
         Start::Evaluated,
         Start::EvalGlobals,
         Start::FrozenIntrinsics,
+        Start::Worker,
+        Start::Channel,
+        Start::ClusterWorker,
+        Start::Files,
     ];
 
     /// The name the bootstrap defines it by.
@@ -71,6 +92,10 @@ impl Start {
             Start::Evaluated => "evaluated",
             Start::EvalGlobals => "evalGlobals",
             Start::FrozenIntrinsics => "frozenIntrinsics",
+            Start::Worker => "worker",
+            Start::Channel => "channel",
+            Start::ClusterWorker => "clusterWorker",
+            Start::Files => "files",
         }
     }
 }
@@ -153,8 +178,13 @@ pub fn reachable(module: &Module, asked: &Asked) -> Reached {
         left: Vec::new(),
         mentioned: HashSet::default(),
         lazy: HashMap::default(),
+        loads: HashMap::default(),
         stub: false,
         global: GlobalObject::of(module),
+        exports: Exports::of(module),
+        read: HashSet::default(),
+        whole: HashSet::default(),
+        getters: HashMap::default(),
     };
     for (index, function) in functions.iter().enumerate() {
         if function.name.starts_with('@') || !of_library(&function.name) {
@@ -314,8 +344,17 @@ struct Walk<'a> {
     mentioned: HashSet<Vec<u16>>,
     /// Loaders of lazy globals not yet reached, by the name of each global they define.
     lazy: HashMap<Vec<u16>, Vec<usize>>,
+    /// What `loadFor` holds back, by each of the names it is for.
+    loads: HashMap<Vec<u16>, Vec<usize>>,
     stub: bool,
     global: GlobalObject,
+    exports: Exports,
+    /// The exports read by name: the slot of the object, and the name.
+    read: HashSet<(u32, &'a [u16])>,
+    /// The slots of the objects of exports that all can be read of.
+    whole: HashSet<u32>,
+    /// Getters of exports not yet read, by the slot of their object.
+    getters: HashMap<u32, Vec<(&'a [u16], usize)>>,
 }
 
 impl<'a> Walk<'a> {
@@ -333,12 +372,54 @@ impl<'a> Walk<'a> {
 
     /// The program holds `name`, so a lazy global of that name may be read.
     fn mention(&mut self, name: Vec<u16>) {
-        if let Some(loaders) = self.lazy.remove(&name) {
-            for index in loaders {
+        let held = if is_named(&name, ANY_NAME) { Some(self.loads.drain().flat_map(|(_, loaders)| loaders).collect()) } else { self.loads.remove(&name) };
+        for index in self.lazy.remove(&name).into_iter().chain(held).flatten() {
+            self.reach(index);
+        }
+        self.mentioned.insert(name);
+    }
+
+    /// The function named `name` loads what only a program with one of `names` comes to.
+    fn load_for(&mut self, name: &str, names: Vec<Vec<u16>>) {
+        let Some(&index) = self.by_name.get(name) else { return };
+        let any = self.asked.globals.is_none() || self.mentioned.iter().any(|name| is_named(name, ANY_NAME));
+        if any || names.iter().any(|name| self.mentioned.contains(name)) {
+            self.reach(index);
+            return;
+        }
+        for name in names {
+            self.loads.entry(name).or_default().push(index);
+        }
+    }
+
+    /// Follows the getters that what `function` does with objects of exports runs.
+    fn read_exports(&mut self, function: &'a Function) {
+        for exports::Use { of, name } in self.exports.uses(function) {
+            let run = match name {
+                _ if self.whole.contains(&of) => continue,
+                None => {
+                    self.whole.insert(of);
+                    self.getters.remove(&of).unwrap_or_default()
+                }
+                Some(name) => {
+                    if !self.read.insert((of, name)) {
+                        continue;
+                    }
+                    self.getters.get_mut(&of).map(|held| held.extract_if(.., |(held, _)| *held == name).collect()).unwrap_or_default()
+                }
+            };
+            for (_, index) in run {
                 self.reach(index);
             }
         }
-        self.mentioned.insert(name);
+    }
+
+    /// Whether `function` is the `loadFor` of `node:internal/util`.
+    fn is_load_for(&self, function: &str) -> bool {
+        self.by_name.get(function).is_some_and(|&index| {
+            let function = &self.functions[index];
+            function.file == "node:internal/util" && function.js_name == "loadFor"
+        })
     }
 
     /// The function named `name` loads the globals `names` when one is first read.
@@ -408,8 +489,11 @@ impl<'a> Walk<'a> {
                 self.mention(name.to_vec());
             }
         }
+        self.read_exports(function);
         let bootstrap = function.file == BOOTSTRAP;
+        let library = of_library(&function.name);
         let program = of_program(&function.name);
+        let getters = if library { self.exports.getters(function) } else { HashMap::default() };
         for block in &function.blocks {
             // What the block's registers hold, as far as the lazy entries need it. Registers
             // are local to a block, so one passed on to another is followed as any other.
@@ -421,7 +505,7 @@ impl<'a> Walk<'a> {
                 let dst = instruction.dst;
                 match &instruction.op {
                     Op::Closure { function, .. } => {
-                        if bootstrap {
+                        if library {
                             closures.insert(dst, function.as_str());
                         } else {
                             self.follow(function);
@@ -438,6 +522,15 @@ impl<'a> Walk<'a> {
                             && let Some(load) = closures.remove(load)
                         {
                             self.lazy_global(load, names.into_iter().map(<[u16]>::to_vec).collect());
+                        }
+                        if library
+                            && let [names, load] = args.as_slice()
+                            && self.is_load_for(function)
+                            && let Some(items) = arrays.get(names)
+                            && let Some(names) = items.iter().map(|item| strings.get(item).copied()).collect::<Option<Vec<_>>>()
+                            && let Some(load) = closures.remove(load)
+                        {
+                            self.load_for(load, names.into_iter().map(<[u16]>::to_vec).collect());
                         }
                         // `defineGlobalLoad(name, load)` and `defineStart(name, run)`.
                         if bootstrap
@@ -470,6 +563,16 @@ impl<'a> Walk<'a> {
                             if self.asks_module(&String::from_utf16_lossy(key)) {
                                 self.follow(entry);
                             }
+                        }
+                    }
+                    Op::Native { name, args } if name == "defineAccessor" => {
+                        if let Some(getter) = args.get(2)
+                            && let Some(&(of, name)) = getters.get(getter)
+                            && !self.whole.contains(&of)
+                            && !self.read.contains(&(of, name))
+                            && let Some(&index) = closures.remove(getter).and_then(|getter| self.by_name.get(getter))
+                        {
+                            self.getters.entry(of).or_default().push((name, index));
                         }
                     }
                     Op::ConstString(text) => {

@@ -1,7 +1,7 @@
 //! Persistent execution for the command-line editor.
 use super::*;
 use vela_front::lint::repl::{Declarations, ExportBinding, Scope};
-use vela_vm::{Base, Inspection, Interactive};
+use vela_vm::{Inspection, Interactive};
 
 #[cfg(feature = "node")]
 const FORMATTER: &str = r#"
@@ -45,7 +45,7 @@ impl Session {
     pub fn new() -> Result<Self, Error> {
         let rt = Rt::new();
         rt.host.run_work(true);
-        let mut code = Interactive::new(Base::from_bytes(PRELUDE_BASE).ok_or("unreadable prelude")?);
+        let mut code = Interactive::new(embedded_base().ok_or("unreadable prelude")?);
         #[cfg(feature = "node")]
         let bootstrap = format!("{FORMATTER}\nlet _, _error;");
         #[cfg(not(feature = "node"))]

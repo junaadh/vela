@@ -1,0 +1,57 @@
+exports load,store,loadFar,grow,size,indirect,forever,div,rem,add64,f32,f64,pair,callF,callG,unreachable,memory
+imports m.f,m.g
+missing import throws LinkError WebAssembly.Instance(): Import #0 "m" "f": function import requires a callable
+store undefined
+load 42
+load last 0
+load past throws RuntimeError memory access out of bounds
+load negative throws RuntimeError memory access out of bounds
+store past throws RuntimeError memory access out of bounds
+load guard throws RuntimeError memory access out of bounds
+load guard end throws RuntimeError memory access out of bounds
+after traps 42
+grow in wasm 1
+detached 0,131072,false
+load grown 0
+grow from js 2
+detached too 0,196608
+grow too far -1
+size 3
+indirect true
+indirect wrong type throws RuntimeError function signature mismatch
+indirect null throws RuntimeError function signature mismatch
+indirect past throws RuntimeError table index is out of bounds
+indirect negative throws RuntimeError table index is out of bounds
+forever throws RangeError Maximum call stack size exceeded
+after forever 42
+divide throws RuntimeError divide by zero
+overflow throws RuntimeError divide result unrepresentable
+remainder throws RuntimeError remainder by zero
+unreachable throws RuntimeError unreachable
+stack of a trap true
+i32 of values [42,0,0,2,10,-2,0]
+valueOf
+valueOf 8
+symbol throws TypeError Cannot convert a Symbol value to a number
+bigint as i32 throws TypeError Cannot convert a BigInt value to a number
+i64 [3n,-9223372036854775808n,4n]
+number as i64 throws TypeError Cannot convert 1 to a BigInt
+f32 [0.10000000149011612,-0,NaN,Infinity,NaN]
+f64 [0.1,-0,NaN,2.5,0,4]
+two results [2,1]
+two results of values [0,1]
+length and name [1,2,2,6]
+result valueOf
+import result 2
+import string 7
+import bigint throws TypeError Cannot convert a BigInt value to a number
+import nothing NaN
+import -0 -0
+import throws true
+trap through import throws RuntimeError memory access out of bounds
+nested 6
+recursion through imports throws RangeError Maximum call stack size exceeded
+after recursion 5
+from bytes 0
+valid [true,false]
+cut short throws CompileError WebAssembly.Module(): section (code 1, "Type") extends past end of the module (length 44, remaining bytes 30) @+8

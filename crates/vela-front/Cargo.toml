@@ -34,3 +34,7 @@ swc_ecma_transforms_react = "58"
 swc_ecma_parser = { version = "48.1", default-features = false, features = ["typescript", "stacker"] }
 postcard = { version = "1", default-features = false, features = ["use-std"] }
 serde = { version = "1", features = ["derive"] }
+
+# The prelude is packed when it is built (build.rs).
+[build-dependencies]
+vela-sys = { path = "../vela-sys" }

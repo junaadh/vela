@@ -234,7 +234,7 @@ mod platform {
 
 #[cfg(target_os = "linux")]
 mod platform {
-    use super::dispatch;
+    use super::{dispatch, reactor};
     use std::io;
 
     pub(super) fn create() -> io::Result<i32> {
@@ -244,25 +244,39 @@ mod platform {
     }
 
     pub(super) fn register(ep: i32, fd: i32, is_write: bool) -> io::Result<()> {
-        let mut ev = libc::epoll_event {
-            events: (libc::EPOLLONESHOT
-                | if is_write { libc::EPOLLOUT } else { libc::EPOLLIN }) as u32,
-            u64: ((fd as u64) << 1) | u64::from(is_write),
-        };
-        // SAFETY: `ep` is valid and `ev` is initialized.
-        let r = unsafe { libc::epoll_ctl(ep, libc::EPOLL_CTL_MOD, fd, &raw mut ev) };
-        if r == 0 {
+        match arm(ep, fd) {
+            // A file is always ready, and `epoll` takes none. Not called here: the caller may
+            // hold what the callback wants.
+            Err(error) if error.raw_os_error() == Some(libc::EPERM) => {
+                std::thread::Builder::new().name("ready".into()).spawn(move || dispatch(fd, is_write)).map(drop)
+            }
+            armed => armed,
+        }
+    }
+
+    /// Has the queue tell of `fd` once, when it is ready for anything that is waited for. It has
+    /// one entry for a descriptor: reading and writing share it.
+    fn arm(ep: i32, fd: i32) -> io::Result<()> {
+        // Held until the kernel is told, so that what it is told last is all there is.
+        let waiters = reactor()?.waiters.lock().unwrap_or_else(|p| p.into_inner());
+        let mut events = 0;
+        for (is_write, event) in [(false, libc::EPOLLIN), (true, libc::EPOLLOUT)] {
+            events |= if waiters.contains_key(&(fd, is_write)) { event } else { 0 };
+        }
+        if events == 0 {
             return Ok(());
         }
-        let err = io::Error::last_os_error();
-        if err.raw_os_error() == Some(libc::ENOENT) {
-            let r2 = unsafe { libc::epoll_ctl(ep, libc::EPOLL_CTL_ADD, fd, &raw mut ev) };
-            if r2 == 0 {
-                return Ok(());
-            }
-            return Err(io::Error::last_os_error());
+        let mut ev = libc::epoll_event { events: (events | libc::EPOLLONESHOT) as u32, u64: fd as u64 };
+        // SAFETY: `ep` is valid and `ev` is initialized.
+        if unsafe { libc::epoll_ctl(ep, libc::EPOLL_CTL_MOD, fd, &raw mut ev) } == 0 {
+            return Ok(());
         }
-        Err(err)
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() != Some(libc::ENOENT) {
+            return Err(error);
+        }
+        // SAFETY: as above.
+        if unsafe { libc::epoll_ctl(ep, libc::EPOLL_CTL_ADD, fd, &raw mut ev) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
     }
 
     pub(super) fn deregister(ep: i32, fd: i32) {
@@ -283,9 +297,15 @@ mod platform {
                 continue;
             }
             for ev in &events[..n as usize] {
-                let fd = (ev.u64 >> 1) as i32;
-                let is_write = (ev.u64 & 1) != 0;
-                dispatch(fd, is_write);
+                let (fd, events) = (ev.u64 as i32, ev.events as i32);
+                let ended = events & (libc::EPOLLERR | libc::EPOLLHUP) != 0;
+                for (is_write, event) in [(false, libc::EPOLLIN), (true, libc::EPOLLOUT)] {
+                    if ended || events & event != 0 {
+                        dispatch(fd, is_write);
+                    }
+                }
+                // For the other one, which the event has ended too.
+                let _ = arm(ep, fd);
             }
         }
     }

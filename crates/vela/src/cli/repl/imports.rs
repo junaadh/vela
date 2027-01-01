@@ -13,9 +13,9 @@ pub(super) fn complete(
     let mut start = before.len() - prefix.len();
     if prefix.starts_with("node:") {
         #[cfg(feature = "node")]
-        for &(name, _) in vela_node::SOURCES {
+        for (name, _) in &vela_node::SOURCES {
             if name.starts_with(prefix) && !name.starts_with("node:internal/") {
-                names.push(name.to_owned());
+                names.push((*name).to_owned());
             }
         }
     } else if (prefix.starts_with("./") || prefix.starts_with("../"))

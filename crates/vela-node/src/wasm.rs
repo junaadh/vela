@@ -8,6 +8,7 @@ mod store;
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
+use std::mem::MaybeUninit;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 use vela_host::{Registry, Resolver, Threads, Typed};
@@ -20,7 +21,7 @@ use wasmtime::{
     AsContext, AsContextMut, Config, Engine, ExnRef, ExnRefPre, ExnType, Extern, ExternRef, ExternType, Func, FuncType,
     Global, GlobalType, HeapType, ImportType, Instance, Memory, MemoryType, Module,
     Mutability, OwnedRooted, Ref, RefType, RootScope, Rooted, SharedMemory, Store, Table, TableType, Tag, TagType,
-    ThrownException, Trap, Val, ValType, WasmBacktrace,
+    ThrownException, Trap, Val, ValRaw, ValType, WasmBacktrace,
 };
 
 /// The most pages a memory can have, as V8 has it.
@@ -57,21 +58,58 @@ struct WasmTrap;
 /// On a `WebAssembly.Exception`: the exception.
 struct WasmException(OwnedRooted<ExnRef>);
 
+/// How modules are compiled and run, by the program and by what builds one.
+fn config() -> Config {
+    let mut config = Config::new();
+    config
+        .wasm_exceptions(true)
+        .wasm_gc(true)
+        .wasm_function_references(true)
+        .wasm_tail_call(true)
+        .wasm_threads(true)
+        .shared_memory(true)
+        .max_wasm_stack(WASM_STACK)
+        .with_host_memory(Arc::new(Memories));
+    config
+}
+
 fn engine() -> &'static Engine {
     static ENGINE: OnceLock<Engine> = OnceLock::new();
-    ENGINE.get_or_init(|| {
-        let mut config = Config::new();
-        config
-            .wasm_exceptions(true)
-            .wasm_gc(true)
-            .wasm_function_references(true)
-            .wasm_tail_call(true)
-            .wasm_threads(true)
-            .shared_memory(true)
-            .max_wasm_stack(WASM_STACK)
-            .with_host_memory(Arc::new(Memories));
-        Engine::new(&config).expect("wasmtime runs on this machine")
-    })
+    ENGINE.get_or_init(|| Engine::new(&config()).expect("wasmtime runs on this machine"))
+}
+
+/// The machine code of module `bytes` for an executable, and what it is found by there: none for
+/// bytes that are no module, which the program is told when it compiles them. It is for any
+/// processor of this kind, not only for this one.
+#[cfg(feature = "wasm-compile")]
+pub fn precompile(bytes: &[u8]) -> Option<([u8; 32], Vec<u8>)> {
+    static ENGINE: OnceLock<Option<Engine>> = OnceLock::new();
+    let engine = ENGINE.get_or_init(|| {
+        let mut config = config();
+        let system = match std::env::consts::OS {
+            "macos" => "apple-darwin",
+            "linux" => "unknown-linux-gnu",
+            "windows" => "pc-windows-msvc",
+            _ => return None,
+        };
+        // A target that is named has none of this processor's own features.
+        config.target(&format!("{}-{system}", std::env::consts::ARCH)).ok()?;
+        Engine::new(&config).ok()
+    });
+    let code = engine.as_ref()?.precompile_module(bytes).ok()?;
+    Some((crate::sha256(bytes), code))
+}
+
+/// The module of `bytes`, if this executable was built with its machine code.
+fn ahead(bytes: &[u8]) -> Option<Module> {
+    let application = vela_sys::embedded::application().ok().flatten()?;
+    if application.wasm.is_empty() {
+        return None;
+    }
+    let hash = crate::sha256(bytes);
+    let &(_, code) = application.wasm.iter().find(|(of, _)| *of == hash)?;
+    // One that does not load is compiled as if it were not there.
+    store::deserialize(engine(), code).ok()
 }
 
 struct Compiled {
@@ -425,8 +463,14 @@ fn function(cx: &mut Cx<'_>, state: &State, store: impl AsContext, func: Func, n
     let name = name.map(|name| name.to_string()).unwrap_or_default();
     let vm = state.vm;
     let types = params.clone();
+    let numbers = Numbers::of(&ty);
     let made = cx.new_method(&name, params.len() as u32, move |cx: &mut Cx<'_>, call: Invocation| {
         let state = state_of(vm).ok_or_else(incompatible)?;
+        if let Some(numbers) = &numbers
+            && let Some(made) = invoke_numbers(cx, &state, func, numbers, call.args)?
+        {
+            return Ok(made);
+        }
         invoke(cx, &state, func, &types, results, call.args)
     })?;
     let made = made.value();
@@ -434,6 +478,117 @@ fn function(cx: &mut Cx<'_>, state: &State, store: impl AsContext, func: Func, n
     let root = cx.root(made)?;
     state.functions.borrow_mut().insert(raw, root);
     Ok(made)
+}
+
+/// A type of a value that is a number to the host: it needs no store.
+#[derive(Clone, Copy)]
+enum Number {
+    I32,
+    I64,
+    F32,
+    F64,
+}
+
+impl Number {
+    fn of(ty: ValType) -> Option<Self> {
+        match ty {
+            ValType::I32 => Some(Self::I32),
+            ValType::I64 => Some(Self::I64),
+            ValType::F32 => Some(Self::F32),
+            ValType::F64 => Some(Self::F64),
+            ValType::V128 | ValType::Ref(_) => None,
+        }
+    }
+
+    /// `value` as this type, where no JavaScript has to run and nothing is to be thrown: as
+    /// [quick] has it.
+    fn from_js(self, cx: &Cx<'_>, value: JsValue) -> Result<Option<ValRaw>, Throw> {
+        if let Self::I64 = self {
+            return Ok(cx.bigint_bits(value)?.map(|bits| ValRaw::i64(bits as i64)));
+        }
+        let number = match cx.as_number(value)? {
+            Some(n) => n,
+            None => match cx.kind(value)? {
+                Kind::Undefined => f64::NAN,
+                Kind::Null => 0.0,
+                _ => match cx.as_bool(value)? {
+                    Some(b) => f64::from(b),
+                    None => return Ok(None),
+                },
+            },
+        };
+        Ok(Some(match self {
+            Self::I32 => ValRaw::i32(to_int32(number)),
+            Self::F32 => ValRaw::f32((number as f32).to_bits()),
+            _ => ValRaw::f64(number.to_bits()),
+        }))
+    }
+
+    fn to_js(self, cx: &mut Cx<'_>, value: ValRaw) -> JsValue {
+        match self {
+            Self::I32 => cx.number(f64::from(value.get_i32())),
+            Self::I64 => cx.bigint_from(value.get_i64()),
+            Self::F32 => cx.number(f64::from(f32::from_bits(value.get_f32()))),
+            Self::F64 => cx.number(f64::from_bits(value.get_f64())),
+        }
+    }
+}
+
+/// The most parameters [Numbers] has room for.
+const FEW: usize = 8;
+
+/// The type of a function of at most [FEW] numbers that gives one or none, looked at once: a call
+/// of it allocates nothing.
+struct Numbers {
+    params: [Number; FEW],
+    count: usize,
+    result: Option<Number>,
+}
+
+impl Numbers {
+    fn of(ty: &FuncType) -> Option<Self> {
+        let (count, results) = (ty.params().len(), ty.results().len());
+        if count > FEW || results > 1 {
+            return None;
+        }
+        let mut params = [Number::I32; FEW];
+        for (place, ty) in params.iter_mut().zip(ty.params()) {
+            *place = Number::of(ty)?;
+        }
+        let result = match ty.results().next() {
+            Some(ty) => Some(Number::of(ty)?),
+            None => None,
+        };
+        Some(Self { params, count, result })
+    }
+}
+
+/// [invoke] of a function of numbers: `None`, with nothing done, for arguments that are not.
+fn invoke_numbers(cx: &mut Cx<'_>, state: &State, func: Func, numbers: &Numbers, args: Arguments) -> Result<Option<JsValue>, Throw> {
+    enough_stack()?;
+    let mut values = [ValRaw::i32(0); FEW];
+    for (index, (value, of)) in values.iter_mut().zip(&numbers.params[..numbers.count]).enumerate() {
+        let given = cx.argument(args, index)?;
+        let Some(made) = of.from_js(cx, given)? else { return Ok(None) };
+        *value = made;
+    }
+    let room = numbers.count.max(usize::from(numbers.result.is_some()));
+    let result = state.calls.enter(cx, || store::call_numbers(state.store(), &func, &mut values[..room]));
+    match result {
+        Ok(()) => {
+            state.settle(cx)?;
+            let made = match numbers.result {
+                Some(of) => of.to_js(cx, values[0]),
+                None => cx.undefined(),
+            };
+            state.forget(cx);
+            Ok(Some(made))
+        }
+        Err(error) => {
+            let mut scope = RootScope::new(state.store());
+            Err(thrown(cx, state, scope.as_context_mut(), error))
+        }
+    }
 }
 
 /// Calls `func` from JavaScript.
@@ -621,11 +776,64 @@ fn raise(cx: &mut Cx<'_>, state: &State, mut store: wasmtime::StoreContextMut<'_
     }
 }
 
+/// A call of an imported JavaScript function of numbers. The parameters are in `values`, which
+/// gets the result.
+fn import_numbers(
+    cx: &mut Cx<'_>,
+    state: &State,
+    callee: Root,
+    numbers: &Numbers,
+    values: &mut [MaybeUninit<ValRaw>],
+) -> Result<(), Throw> {
+    state.settle(cx)?;
+    for (index, (of, value)) in numbers.params[..numbers.count].iter().zip(values.iter()).enumerate() {
+        // SAFETY: wasmtime wrote each parameter.
+        let value = of.to_js(cx, unsafe { value.assume_init() });
+        cx.pass(index, value)?;
+    }
+    let callee = cx.rooted(callee)?;
+    let undefined = cx.undefined();
+    let made = cx.call_passed(callee, undefined, numbers.count)?;
+    let (Some(of), Some(place)) = (numbers.result, values.first_mut()) else { return Ok(()) };
+    let value = match of.from_js(cx, made)? {
+        Some(value) => value,
+        // `valueOf` runs, or it is the wrong kind of value.
+        None => {
+            let ty = match of {
+                Number::I32 => ValType::I32,
+                Number::I64 => ValType::I64,
+                Number::F32 => ValType::F32,
+                Number::F64 => ValType::F64,
+            };
+            let value = coerced(cx, state, state.store(), &[made], std::slice::from_ref(&ty))?.remove(0);
+            match value {
+                Val::I32(n) => ValRaw::i32(n),
+                Val::I64(n) => ValRaw::i64(n),
+                Val::F32(bits) => ValRaw::f32(bits),
+                Val::F64(bits) => ValRaw::f64(bits),
+                _ => return Err(incompatible()),
+            }
+        }
+    };
+    place.write(value);
+    Ok(())
+}
+
 /// A function that calls JavaScript function `value`, for an import of type `ty`.
 fn import_function(cx: &mut Cx<'_>, state: &State, value: JsValue, ty: &FuncType) -> Result<Func, Throw> {
     let callee = cx.root(value)?;
     let vm = state.vm;
     let results: Vec<ValType> = ty.results().collect();
+    if let Some(numbers) = Numbers::of(ty) {
+        return Ok(store::host_numbers(state.store(), ty.clone(), move |mut caller, values| {
+            let state = state_of(vm).ok_or_else(|| wasmtime::Error::msg("the VM is gone"))?;
+            let called = state.calls.with(|cx| {
+                import_numbers(cx, &state, callee, &numbers, values)
+                    .map_err(|throw| raise(cx, &state, caller.as_context_mut(), throw))
+            });
+            called.unwrap_or_else(|| Err(wasmtime::Error::msg("WebAssembly code ran outside a call")))
+        }));
+    }
     Ok(Func::new(state.store(), ty.clone(), move |mut caller, params, out| {
         let state = state_of(vm).ok_or_else(|| wasmtime::Error::msg("the VM is gone"))?;
         let called = state.calls.with(|cx| {
@@ -931,7 +1139,17 @@ fn setup(cx: &mut Cx, coerce: JsValue, trap: JsValue, exception: JsValue, list: 
 
 /// Compiles on any thread; the error is `CompileError`'s message.
 fn compile(bytes: Vec<u8>) -> Result<Compiled, String> {
-    match Module::new(engine(), &bytes) {
+    if let Some(module) = ahead(&bytes) {
+        return Ok(Compiled { module, bytes });
+    }
+    #[cfg(feature = "wasm-compile")]
+    let made = Module::new(engine(), &bytes);
+    // What is wrong with a module is said as ever; one that is right has no code here.
+    #[cfg(not(feature = "wasm-compile"))]
+    let made: wasmtime::Result<Module> = Module::validate(engine(), &bytes).and_then(|()| {
+        Err(wasmtime::Error::msg("this executable has no compiler, and was not built with the code of this module"))
+    });
+    match made {
         Ok(module) => Ok(Compiled { module, bytes }),
         Err(error) => Err(compile_error(&bytes, &error)),
     }
@@ -1265,4 +1483,19 @@ pub(crate) fn install(registry: &mut Registry) {
         Ok::<_, vela_host::RegistrationError>(())
     })();
     result.expect("vela:node/wasm installs");
+}
+
+#[cfg(all(test, feature = "wasm-compile"))]
+mod tests {
+    use super::*;
+
+    /// Code made ahead of time loads in the engine that runs programs, and what is no module
+    /// has none.
+    #[test]
+    fn code_made_ahead_loads() {
+        let (_, code) = precompile(b"\0asm\x01\0\0\0").unwrap();
+        let module = store::deserialize(engine(), code.leak()).unwrap();
+        assert_eq!(module.imports().len(), 0);
+        assert!(precompile(b"\0asm").is_none());
+    }
 }

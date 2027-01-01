@@ -30,6 +30,8 @@ import {
   isUint8Array,
   isWeakMap,
   isWeakSet,
+  loadedCryptoKeys,
+  type CryptoKeys,
 } from 'node:internal/util/types';
 import { compare } from 'vela:node/buffer_binding';
 
@@ -127,30 +129,10 @@ const {
   SKIP_SYMBOLS,
 } = constants;
 
-/** A KeyObject's or CryptoKey's native key handle. */
-interface KeyHandle {
-  equals(other: KeyHandle | undefined): boolean;
-}
-
-/** Node's `require('internal/crypto/keys')`, the part this module uses. */
-interface InternalCryptoKeys {
-  getKeyObjectHandle(key: object): KeyHandle;
-  getKeyObjectType(key: object): string;
-  getCryptoKeyHandle(key: object): KeyHandle;
-  getCryptoKeyType(key: object): string;
-  getCryptoKeyExtractable(key: object): boolean;
-  getCryptoKeyAlgorithm(key: object): unknown;
-  getCryptoKeyUsagesMask(key: object): number;
-  getCryptoKeySecondaryHandle(key: object): KeyHandle | undefined;
-  getCryptoKeySeedData(key: object): unknown;
-}
-
 // Vela: Node keeps the functions in variables it fills from the module the first time a key
-// is compared; here the module is kept, and read from.
-let cryptoKeys: InternalCryptoKeys | undefined;
-function lazyCryptoKeys(): InternalCryptoKeys {
-  cryptoKeys ??= require('node:internal/crypto/keys') as InternalCryptoKeys;
-  return cryptoKeys;
+// is compared; here they are read from what the module gave when it loaded, as it has for any key.
+function lazyCryptoKeys(): CryptoKeys {
+  return loadedCryptoKeys()!;
 }
 
 const kStrict = 2;

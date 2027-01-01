@@ -443,15 +443,38 @@ mod epoll {
             }
         }
 
-        pub(super) fn watch_child(&self, _: &mut Poller, pid: i32) -> io::Result<()> {
+        /// A descriptor that is ready once child `pid` has ended.
+        fn end_of(pid: i32) -> io::Result<OwnedFd> {
             // SAFETY: a new descriptor, which nothing else owns.
-            let child = unsafe {
+            unsafe {
                 let fd = libc::syscall(libc::SYS_pidfd_open, pid, 0) as i32;
-                if fd < 0 {
-                    return Err(io::Error::last_os_error());
+                if fd >= 0 {
+                    return Ok(OwnedFd::from_raw_fd(fd));
                 }
-                OwnedFd::from_raw_fd(fd)
+            }
+            let error = io::Error::last_os_error();
+            if !matches!(error.raw_os_error(), Some(libc::ENOSYS | libc::EPERM)) {
+                return Err(error);
+            }
+            // Linux before 5.3, and some sandboxes, have no such descriptor: a thread waits, and
+            // closes its end of a pipe. How the child ended stays to be asked.
+            let (ended, open) = io::pipe()?;
+            let wait = move || {
+                // SAFETY: all zeros is a valid value, and the call fills the one it is given.
+                while unsafe {
+                    let mut info: libc::siginfo_t = std::mem::zeroed();
+                    libc::waitid(libc::P_PID, pid as libc::id_t, &raw mut info, libc::WEXITED | libc::WNOWAIT)
+                } != 0
+                    && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted
+                {}
+                drop(open);
             };
+            std::thread::Builder::new().name("child-wait".into()).stack_size(64 * 1024).spawn(wait)?;
+            Ok(ended.into())
+        }
+
+        pub(super) fn watch_child(&self, _: &mut Poller, pid: i32) -> io::Result<()> {
+            let child = Self::end_of(pid)?;
             let data = (pid as u64) << PID_SHIFT | CHILD | child.as_raw_fd() as u64;
             self.control(libc::EPOLL_CTL_ADD, child.as_raw_fd(), libc::EPOLLIN as u32, data)?;
             // The wait that reports it closes it.
@@ -471,9 +494,10 @@ mod epoll {
         }
 
         pub(super) fn wait(&self, poller: &mut Poller, timeout: Option<Duration>) {
+            let mut files = Vec::new();
             for fd in std::mem::take(&mut poller.changed) {
                 let interest = &mut poller.interests[fd as usize];
-                if interest.wanted == interest.known {
+                if interest.wanted == interest.known || files.contains(&fd) {
                     continue;
                 }
                 let operation = match (interest.known, interest.wanted) {
@@ -487,11 +511,19 @@ mod epoll {
                 }
                 interest.known = interest.wanted;
                 let wanted = interest.wanted;
-                if self.control(operation, fd, events, fd as u64).is_err() && wanted != 0 {
+                if let Err(error) = self.control(operation, fd, events, fd as u64)
+                    && wanted != 0
+                {
+                    // A file is always ready, and `epoll` takes none: the next wait tells of it again.
+                    if error.raw_os_error() == Some(libc::EPERM) {
+                        poller.interests[fd as usize].known = 0;
+                        files.push(fd);
+                    }
                     // Using the descriptor tells why.
                     poller.report(fd, wanted);
                 }
             }
+            poller.changed.extend(files);
             // Rounded up: a wait that ends early only comes back.
             let timeout =
                 poller.lasts(timeout).map_or(-1, |left| left.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32);

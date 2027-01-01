@@ -56,6 +56,7 @@ import {
 } from 'node:internal/streams/add-abort-signal';
 import destroyImpl from 'node:internal/streams/destroy';
 import { kOnConstructed, type WebStreamLike } from 'node:internal/streams/utils';
+import { loadFor } from 'node:internal/util';
 
 /** A Web Streams `{ readable, writable }` pair. */
 export interface ReadableWritablePair {
@@ -257,9 +258,14 @@ ObjectDefineProperties(Duplex.prototype, {
 let webStreamsAdapters: WebStreamsAdaptersModule | undefined;
 
 // Lazy to avoid circular references
+// `Duplex.from`, and `compose` and `pipeline` by it, ask `fromWeb` too.
+const loadWebStreams = loadFor(
+  ['toWeb', 'fromWeb', 'from', 'compose', 'pipeline'],
+  () => require('node:internal/webstreams/adapters') as WebStreamsAdaptersModule,
+);
 function lazyWebStreams(): WebStreamsAdaptersModule {
   if (webStreamsAdapters === undefined)
-    webStreamsAdapters = require('node:internal/webstreams/adapters') as WebStreamsAdaptersModule;
+    webStreamsAdapters = loadWebStreams();
   return webStreamsAdapters;
 }
 
@@ -274,9 +280,13 @@ Duplex.toWeb = function(duplex: Duplex, options?: Record<string, unknown>): Read
 };
 
 let duplexify: DuplexifyModule['default'] | undefined;
+const loadDuplexify = loadFor(
+  // The test and benchmark runners compose the reporters, which may be functions.
+  ['from', 'compose', 'pipeline', 'node:test', 'node:bench'],
+  () => (require('node:internal/streams/duplexify') as DuplexifyModule).default);
 
 Duplex.from = function(body: unknown): Duplex {
-  duplexify ??= (require('node:internal/streams/duplexify') as DuplexifyModule).default;
+  duplexify ??= loadDuplexify();
   return duplexify(body, 'body');
 };
 

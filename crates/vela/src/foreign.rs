@@ -2,15 +2,19 @@
 //! a `.d.ts` call. The arguments are checked and made C's here; the call is machine code of its own
 //! ([vela_jit::Functions]).
 
+use std::cell::OnceCell;
 use std::ffi::{CStr, CString};
 use std::rc::Rc;
 use vela_host::{At, coded_error, expected, located};
 use vela_host::{Cx, ElementKind, ErrorKind, FromJs, Invocation, JsValue, Object, Registry, Throw};
 use vela_ir::ffi::{Element, Signature, Type};
 use crate::linked_marker;
-use vela_jit::Functions;
+use vela_jit::{Archive, Functions};
 use vela_sys::library::in_process;
 use vela_vm::{BigInt, Quick};
+
+/// Where the code made ahead of time is once the runtime has it.
+pub(crate) type Calls = Rc<OnceCell<Rc<Archive>>>;
 
 /// What JavaScript has of a C pointer: an object that carries it.
 struct Pointer {
@@ -219,7 +223,7 @@ fn call(cx: &mut Cx<'_>, functions: &Functions, at: usize, name: &str, converted
 
 /// An object with the functions of a C library, whose `signatures` are JSON: from this
 /// executable if the one called `name` is linked into it, else from the file at `path`.
-fn load(cx: &mut Cx<'_>, path: &str, signatures: &str, name: Option<&str>) -> Result<Object, Throw> {
+fn load(cx: &mut Cx<'_>, path: &str, signatures: &str, name: Option<&str>, archive: Option<&Archive>) -> Result<Object, Throw> {
     #[cfg(feature = "node")]
     {
         let nothing = cx.undefined();
@@ -228,7 +232,7 @@ fn load(cx: &mut Cx<'_>, path: &str, signatures: &str, name: Option<&str>) -> Re
     let signatures: Vec<Signature> = serde_json::from_str(signatures).map_err(|error| Throw::type_error(format!("not C signatures: {error}")))?;
     // SAFETY: `vela build` had the C compiler check the signatures against the library's header.
     let functions = unsafe {
-        if name.is_some_and(|name| in_process(&linked_marker(name)).is_some()) { Functions::linked(&signatures) } else { Functions::load(path, &signatures) }
+        if name.is_some_and(|name| in_process(&linked_marker(name)).is_some()) { Functions::linked(&signatures, archive) } else { Functions::load(path, &signatures, archive) }
     }
     .map_err(|why| coded_error(cx, ErrorKind::Error, &why, "ERR_DLOPEN_FAILED"))?;
     let functions = Rc::new(functions);
@@ -253,8 +257,8 @@ fn load(cx: &mut Cx<'_>, path: &str, signatures: &str, name: Option<&str>) -> Re
 }
 
 /// Adds `vela:foreign`.
-pub(crate) fn register(host: &mut Registry) {
+pub(crate) fn register(host: &mut Registry, calls: Calls) {
     host.module("vela:foreign")
-        .function("load", |cx: &mut Cx, path: String, signatures: String, name: Option<String>| load(cx, &path, &signatures, name.as_deref()).map(|exports| exports.value()))
+        .function("load", move |cx: &mut Cx, path: String, signatures: String, name: Option<String>| load(cx, &path, &signatures, name.as_deref(), calls.get().map(|archive| &**archive)).map(|exports| exports.value()))
         .expect("vela:foreign registers once");
 }

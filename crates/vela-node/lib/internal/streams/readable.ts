@@ -70,6 +70,7 @@ import {
 } from 'node:internal/streams/add-abort-signal';
 import { eos } from 'node:internal/streams/end-of-stream';
 import { getOptionValue } from 'node:internal/options';
+import { loadFor } from 'node:internal/util';
 import { debuglog } from 'node:internal/util/debuglog';
 import destroyImpl, {
   errorOrDestroy,
@@ -356,6 +357,7 @@ interface WebStreamsAdaptersModule {
 
 type IterClassicModule = typeof import('node:internal/streams/iter/classic');
 type IterTypesModule = typeof import('node:internal/streams/iter/types');
+const loadIterClassic = loadFor(['--experimental-stream-iter'], () => require('node:internal/streams/iter/classic') as IterClassicModule);
 
 // TODO(benjamingr) it is likely slower to do it this way than with free functions
 function makeBitMapDescriptor(bit: number): PropertyDescriptor {
@@ -2460,9 +2462,14 @@ Readable.from = function(iterable: unknown, opts?: ReadableOptions): Readable {
 let webStreamsAdapters: WebStreamsAdaptersModule | undefined;
 
 // Lazy to avoid circular references
+// `Duplex.from`, and `compose` and `pipeline` by it, ask `fromWeb` too.
+const loadWebStreams = loadFor(
+  ['toWeb', 'fromWeb', 'from', 'compose', 'pipeline'],
+  () => require('node:internal/webstreams/adapters') as WebStreamsAdaptersModule,
+);
 function lazyWebStreams(): WebStreamsAdaptersModule {
   if (webStreamsAdapters === undefined)
-    webStreamsAdapters = require('node:internal/webstreams/adapters') as WebStreamsAdaptersModule;
+    webStreamsAdapters = loadWebStreams();
   return webStreamsAdapters;
 }
 
@@ -2504,7 +2511,7 @@ Readable.wrap = function(src: WrapSource, options?: ReadableOptions): Readable {
       ({
         createBatchedAsyncIterator,
         normalizeBatch,
-      } = require('node:internal/streams/iter/classic') as IterClassicModule);
+      } = loadIterClassic());
       ({ kValidatedSource } = require('node:internal/streams/iter/types') as IterTypesModule);
     }
     const state = this._readableState;

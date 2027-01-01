@@ -5,11 +5,16 @@ edition.workspace = true
 license = "MIT"
 description = "Vela's functions and hot loops as machine code, made while a program runs or ahead of time"
 
+[features]
+default = ["compile"]
+# All that makes machine code. Without it there is what finds and runs code that was made ahead of time.
+compile = ["dep:cranelift-codegen", "dep:cranelift-frontend", "dep:cranelift-native"]
+
 [dependencies]
 # Those of wasmtime (vela-node), so that there is one Cranelift.
-cranelift-codegen = { version = "=0.139.1", default-features = false, features = ["std", "host-arch"] }
-cranelift-frontend = { version = "=0.139.1", default-features = false, features = ["std"] }
-cranelift-native = { version = "=0.139.1", default-features = false, features = ["std"] }
+cranelift-codegen = { version = "=0.139.1", default-features = false, features = ["std", "host-arch"], optional = true }
+cranelift-frontend = { version = "=0.139.1", default-features = false, features = ["std"], optional = true }
+cranelift-native = { version = "=0.139.1", default-features = false, features = ["std"], optional = true }
 # As in vela-vm: names the code made ahead of time.
 foldhash = "0.2"
 vela-ir = { path = "../vela-ir" }

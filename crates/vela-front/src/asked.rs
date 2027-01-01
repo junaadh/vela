@@ -28,6 +28,9 @@ pub struct Asked {
     /// Whether the `this` of a sloppy function is used, which is the global object in a plain
     /// call.
     pub loose_this: bool,
+    /// Whether a property is read by a name that cannot be told from the code, and may not be a
+    /// number: it may be the name of any method.
+    pub computed: bool,
     /// Why it could ask for anything. Empty when it is all known.
     pub unknown: Vec<Unknown>,
 }
@@ -308,6 +311,7 @@ impl Walk<'_> {
                 values: HashMap::default(),
                 texts: HashMap::default(),
                 symbols: HashSet::default(),
+                numbers: HashSet::default(),
                 assigned: HashSet::default(),
                 declared: HashMap::default(),
                 function_names: HashSet::default(),
@@ -606,6 +610,8 @@ struct Reader<'a, 'w> {
     texts: HashMap<ast::Id, String>,
     /// The `const`s that are a symbol.
     symbols: HashSet<ast::Id>,
+    /// The variables that only ever hold numbers.
+    numbers: HashSet<ast::Id>,
     /// The variables that something writes after their declaration.
     assigned: HashSet<ast::Id>,
     /// How often each variable is declared.
@@ -695,6 +701,10 @@ struct Writes<'r, 'a, 'w> {
     keys: HashSet<ast::Id>,
     /// Those given anything else.
     others: HashSet<ast::Id>,
+    /// What each variable is given that may or may not be a number.
+    given: Vec<(ast::Id, Box<ast::Expr>)>,
+    /// Those given what is no expression: a parameter, a name in a pattern, `for ... of`.
+    unnumbered: HashSet<ast::Id>,
 }
 
 impl Writes<'_, '_, '_> {
@@ -702,11 +712,13 @@ impl Writes<'_, '_, '_> {
         let odd = |text: String| text.starts_with("__") || self.reader.is_odd(&text);
         let key = self.reader.is_symbol(value) || self.reader.is_unnameable(value) || self.reader.text(value).is_some_and(odd);
         if key { &mut self.keys } else { &mut self.others }.insert(name.to_id());
+        self.given.push((name.to_id(), Box::new(value.clone())));
     }
 
     fn written(&mut self, name: &ast::Ident) {
         self.reader.assigned.insert(name.to_id());
         self.others.insert(name.to_id());
+        self.unnumbered.insert(name.to_id());
     }
 }
 
@@ -727,13 +739,16 @@ impl Visit for Writes<'_, '_, '_> {
     fn visit_param(&mut self, param: &ast::Param) {
         if let ast::Pat::Ident(name) = &param.pat {
             self.others.insert(name.to_id());
+            self.unnumbered.insert(name.to_id());
         }
         param.visit_children_with(self);
     }
 
     fn visit_var_declarator(&mut self, declarator: &ast::VarDeclarator) {
-        if let (ast::Pat::Ident(name), Some(init)) = (&declarator.name, &declarator.init) {
-            self.given(name, init);
+        match (&declarator.name, &declarator.init) {
+            (ast::Pat::Ident(name), Some(init)) => self.given(name, init),
+            (ast::Pat::Ident(_), None) => {}
+            (pattern, _) => pattern.visit_with(&mut Unnumbered(self)),
         }
         declarator.visit_children_with(self);
     }
@@ -746,6 +761,10 @@ impl Visit for Writes<'_, '_, '_> {
                     self.given(name, &assign.right);
                 } else {
                     self.others.insert(name.to_id());
+                    // Of the compound ones, the others give a number whatever they are given.
+                    if matches!(assign.op, ast::AssignOp::AddAssign | ast::AssignOp::OrAssign | ast::AssignOp::AndAssign | ast::AssignOp::NullishAssign) {
+                        self.given.push((name.to_id(), assign.right.clone()));
+                    }
                 }
             }
             ast::AssignTarget::Pat(pattern) => pattern.visit_with(&mut Targets(self)),
@@ -767,10 +786,21 @@ impl Visit for Writes<'_, '_, '_> {
     }
 
     fn visit_update_expr(&mut self, update: &ast::UpdateExpr) {
+        // It leaves a number.
         if let ast::Expr::Ident(name) = unwrapped(&update.arg) {
-            self.written(name);
+            self.reader.assigned.insert(name.to_id());
+            self.others.insert(name.to_id());
         }
         update.visit_children_with(self);
+    }
+}
+
+/// The names a declaration's pattern binds, which get what is not known.
+struct Unnumbered<'s, 'r, 'a, 'w>(&'s mut Writes<'r, 'a, 'w>);
+
+impl Visit for Unnumbered<'_, '_, '_, '_> {
+    fn visit_binding_ident(&mut self, name: &ast::BindingIdent) {
+        self.0.unnumbered.insert(name.to_id());
     }
 }
 
@@ -783,10 +813,22 @@ fn is_meta(expr: &ast::Expr, name: &str) -> bool {
 
 impl Reader<'_, '_> {
     fn read(&mut self, module: &ast::Module, map: &SourceMap) {
-        let mut writes = Writes { reader: self, keys: HashSet::default(), others: HashSet::default() };
+        let mut writes = Writes { reader: self, keys: HashSet::default(), others: HashSet::default(), given: Vec::new(), unnumbered: HashSet::default() };
         module.visit_with(&mut writes);
         // A variable that only ever holds symbols and names nothing built in has.
-        let Writes { keys, others, .. } = writes;
+        let Writes { keys, others, given, unnumbered, .. } = writes;
+        // A variable holds numbers when all that it is given is one: each is taken for such until
+        // something that it is given says otherwise.
+        self.numbers = given.iter().map(|(id, _)| id).filter(|id| !unnumbered.contains(id)).cloned().collect();
+        loop {
+            let other: Vec<ast::Id> = given.iter().filter(|(id, value)| self.numbers.contains(id) && !self.is_number(value)).map(|(id, _)| id.clone()).collect();
+            if other.is_empty() {
+                break;
+            }
+            for id in other {
+                self.numbers.remove(&id);
+            }
+        }
         self.symbols.extend(keys.difference(&others).filter(|id| self.declared.get(id) == Some(&1)).cloned());
         // A variable can be given another one's value that is found after it.
         loop {
@@ -950,6 +992,55 @@ impl Reader<'_, '_> {
                     || self.is_unnameable(&sum.left)
             }
             _ => false,
+        }
+    }
+
+    /// Whether `expr` surely is a number, as an index of an array is.
+    fn is_number(&self, expr: &ast::Expr) -> bool {
+        use ast::BinaryOp as Op;
+        match unwrapped(expr) {
+            ast::Expr::Lit(ast::Lit::Num(_)) => true,
+            ast::Expr::Ident(name) => self.numbers.contains(&name.to_id()),
+            ast::Expr::Update(_) => true,
+            ast::Expr::Unary(unary) => matches!(unary.op, ast::UnaryOp::Minus | ast::UnaryOp::Plus | ast::UnaryOp::Tilde),
+            ast::Expr::Bin(bin) => match bin.op {
+                Op::Sub | Op::Mul | Op::Div | Op::Mod | Op::Exp | Op::BitAnd | Op::BitOr | Op::BitXor | Op::LShift | Op::RShift | Op::ZeroFillRShift => true,
+                Op::Add | Op::LogicalOr | Op::LogicalAnd | Op::NullishCoalescing => self.is_number(&bin.left) && self.is_number(&bin.right),
+                _ => false,
+            },
+            ast::Expr::Cond(cond) => self.is_number(&cond.cons) && self.is_number(&cond.alt),
+            ast::Expr::Seq(sequence) => sequence.exprs.last().is_some_and(|last| self.is_number(last)),
+            ast::Expr::Assign(assign) => assign.op == ast::AssignOp::Assign && self.is_number(&assign.right),
+            ast::Expr::Call(call) => {
+                let ast::Callee::Expr(callee) = &call.callee else { return false };
+                match unwrapped(callee) {
+                    ast::Expr::Ident(name) => self.is_free(name) && matches!(&*name.sym, "Number" | "parseInt" | "parseFloat"),
+                    ast::Expr::Member(member) => matches!(unwrapped(&member.obj), ast::Expr::Ident(object) if self.is_free(object) && object.sym == "Math"),
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// A property is read by the value of `key`.
+    fn read_by(&mut self, key: &ast::Expr) {
+        if self.is_number(key) || self.is_symbol(key) || self.is_unnameable(key) {
+            return;
+        }
+        match self.text(key) {
+            // One that is put together is not among the strings of the program.
+            Some(name) => {
+                self.walk.asked.names.insert(name);
+            }
+            None => match unwrapped(key) {
+                ast::Expr::Lit(_) => {}
+                ast::Expr::Cond(cond) => {
+                    self.read_by(&cond.cons);
+                    self.read_by(&cond.alt);
+                }
+                _ => self.walk.asked.computed = true,
+            },
         }
     }
 
@@ -1444,6 +1535,9 @@ impl Reader<'_, '_> {
         if !read {
             return;
         }
+        if let ast::MemberProp::Computed(computed) = &member.prop {
+            self.read_by(&computed.expr);
+        }
         // In sloppy code `this` can be the global object.
         if !self.strict && matches!(unwrapped(&member.obj), ast::Expr::This(_)) {
             if let Some(name) = property.as_ref().filter(|name| !name.is_empty()) {
@@ -1585,6 +1679,12 @@ impl Reader<'_, '_> {
         let value = self.value(callee);
         // By their names, whatever has them: a `module` or `process` passed on.
         let method = as_member(callee).and_then(|member| self.property(&member.prop));
+        // These read a property as `object[key]` does.
+        if (self.is_object_method(callee, "get") || self.is_object_method(callee, "getOwnPropertyDescriptor"))
+            && let Some(key) = call.args.get(1)
+        {
+            self.read_by(&key.expr);
+        }
         // `Function.call(this, text)` is `Function(text)`.
         if let Some(member) = as_member(callee)
             && self.value(&member.obj) == Some(Value::Function)
@@ -1722,6 +1822,13 @@ impl Reader<'_, '_> {
 }
 
 impl Visit for Reader<'_, '_> {
+    fn visit_key_value_pat_prop(&mut self, prop: &ast::KeyValuePatProp) {
+        if let ast::PropName::Computed(computed) = &prop.key {
+            self.read_by(&computed.expr);
+        }
+        prop.visit_children_with(self);
+    }
+
     fn visit_expr(&mut self, expr: &ast::Expr) {
         self.expression(expr, Use::Passed);
     }

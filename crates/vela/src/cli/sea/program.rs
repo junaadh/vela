@@ -58,6 +58,10 @@ pub struct Program {
     #[cfg(feature = "jit")]
     #[arg(long, value_name = "only", num_args = 0..=1, require_equals = true, default_missing_value = "true", hide_possible_values = true, conflicts_with = "runtime")]
     native: Option<Native>,
+    /// With `--native=only`, build also what is not all machine code: the interpreter runs the rest.
+    #[cfg(feature = "jit")]
+    #[arg(long, hide = true)]
+    allow_interpreter: bool,
     /// Link Vela's runtime library, the program's machine code and its C into one executable.
     #[arg(long, conflicts_with = "runtime")]
     link_whole: bool,
@@ -96,11 +100,15 @@ impl Program {
 
     /// Whether the executable refuses code made from text, whatever its options say.
     fn refuses_code(&self) -> bool {
+        self.only() || self.refuse_code_from_text
+    }
+
+    /// Whether the executable runs without the interpreter's dispatch loop.
+    fn only(&self) -> bool {
         #[cfg(feature = "jit")]
-        if self.native == Some(Native::Only) {
-            return true;
-        }
-        self.refuse_code_from_text
+        return self.native == Some(Native::Only);
+        #[cfg(not(feature = "jit"))]
+        false
     }
 
     /// Whether something was said of the one executable that is made of a file.
@@ -208,6 +216,10 @@ fn within(path: &Path, root: &Path) -> Option<String> {
 }
 
 pub fn compile(program: &Program, mut options: Vec<String>, style: Style) -> Result<i32, Error> {
+    #[cfg(feature = "jit")]
+    if program.allow_interpreter && program.native != Some(Native::Only) {
+        return Err("--allow-interpreter is for --native=only".into());
+    }
     let Some(file) = program.file() else {
         if program.says_how() {
             return Err("options such as --output are for a file, `vela build app.ts`: the build file says them of its executables".into());
@@ -272,6 +284,9 @@ pub fn compile(program: &Program, mut options: Vec<String>, style: Style) -> Res
         eprintln!("{}\n", render(&**problem, style));
     }
 
+    // How many functions have no machine code for all they do: the program's, and the library's.
+    #[cfg(feature = "jit")]
+    let mut interpreted = (0, 0);
     #[cfg(feature = "jit")]
     if program.native == Some(Native::Only) {
         let left = rt.left_out(&graph)?;
@@ -295,7 +310,8 @@ pub fn compile(program: &Program, mut options: Vec<String>, style: Style) -> Res
                 eprintln!("warning: a call of Function at {}:{}:{} is not compiled ahead, and throws an EvalError with --native=only\n  make the code in a step of the build file, and import it\n", path.display(), place.line, place.column);
             }
         }
-        if !left.functions.is_empty() || left.library > 0 {
+        interpreted = (left.functions.len(), left.library);
+        if interpreted != (0, 0) && !program.allow_interpreter {
             return Err(format!("--native=only: {} is not built, as not all of it has machine code\n\n{}", output.display(), crate::cli::left_out(&left)).into());
         }
     }
@@ -340,36 +356,80 @@ pub fn compile(program: &Program, mut options: Vec<String>, style: Style) -> Res
         kind: Kind::Program,
         extension: Extension::None,
         mounts: true,
+        only: program.only(),
         main: &main,
         options: options.iter().map(String::as_str).collect(),
         files,
         ..Default::default()
     };
+    // Looked for first: without it nothing need be compiled.
+    let runtime = match program.link_whole {
+        true => Some(link::runtime_library(program.only())?),
+        false => None,
+    };
+    let signatures: Vec<_> = linked.iter().flat_map(|module| module.signatures().iter().cloned()).collect();
     let code = match program.runtime {
         // Its compiled code would be another's.
         Some(_) => Code::default(),
-        None => compiled(&application, &modules, loader, program.native(), program.link_whole)?,
+        None => {
+            // Only such a program has no other way to run the library: its code is much more than the rest.
+            #[cfg(feature = "compile")]
+            let library = if program.native == Some(Native::Only) { rt.native_library(&graph)? } else { Library::default() };
+            #[cfg(not(feature = "compile"))]
+            let library = Library::default();
+            compiled(&application, &modules, loader, program.native(), program.link_whole, &library, &signatures)?
+        }
     };
     application.code = &code.bytecode;
     application.native = &code.native;
+    // The machine code of each WebAssembly module among the files. Another runtime's is its own.
+    let mut modules_ahead = Vec::new();
+    #[cfg(all(feature = "compile", feature = "node"))]
+    if program.native() && program.runtime.is_none() {
+        for (_, content) in contents.iter().filter(|(_, content)| content.starts_with(b"\0asm")) {
+            if let Some((hash, code)) = vela_node::precompile_webassembly(content)
+                && !modules_ahead.iter().any(|(other, _)| *other == hash)
+            {
+                modules_ahead.push((hash, code));
+            }
+        }
+    }
+    application.wasm = modules_ahead.iter().map(|(hash, code): &([u8; 32], Vec<u8>)| (&hash[..], &code[..])).collect();
+    // Only an executable that is linked whole can be without a compiler.
+    if program.only() && program.link_whole {
+        for (file, line, column) in &graph.wasm_made {
+            eprintln!("warning: WebAssembly made at {}:{line}:{column} from bytes that are not a .wasm file of the program is a CompileError in an executable without a compiler\n  import the module, or name its file with --include\n", file.display());
+        }
+    }
     // Kept until the executable is read.
     let folder;
     let executable = match &program.runtime {
         Some(runtime) => runtime.clone(),
-        None if program.link_whole => {
-            folder = tempfile::Builder::new().prefix("vela-link-").tempdir()?;
-            link::link(&linked, code.object.as_deref(), folder.path())?
-        }
-        None => this_executable()?,
+        None => match runtime {
+            Some(runtime) => {
+                folder = tempfile::Builder::new().prefix("vela-link-").tempdir()?;
+                link::link(runtime, &linked, code.object.as_deref(), folder.path())?
+            }
+            None => this_executable()?,
+        },
     };
     let written = Base::read(&executable).and_then(|base| base.write(&application, &output));
     // `--build-sea` says so of itself.
     written.map_err(|problem| problem.trim_start_matches("Error: ").to_owned())?;
     let size: usize = contents.iter().map(|(_, content)| content.len()).sum();
     println!("{}: {} files, {} KiB, and {} KiB of bytecode", output.display(), contents.len(), size.div_ceil(1024), code.bytecode.len().div_ceil(1024));
+    if !modules_ahead.is_empty() {
+        let size: usize = modules_ahead.iter().map(|(_, code)| code.len()).sum();
+        println!("{} WebAssembly modules as machine code, {} KiB", modules_ahead.len(), size.div_ceil(1024));
+    }
     if program.native() {
         let size = code.object.as_ref().map_or(code.native.len(), Vec::len);
         println!("{} functions and loops as machine code, {} KiB", code.loops, size.div_ceil(1024));
+    }
+    #[cfg(feature = "jit")]
+    if program.allow_interpreter {
+        let (own, library) = interpreted;
+        println!("{} functions still need the interpreter: {own} of the program, and {library} of Vela's library", own + library);
     }
     Ok(0)
 }
@@ -383,9 +443,14 @@ struct Code {
     loops: usize,
 }
 
+#[cfg(feature = "compile")]
+type Library = vela::NativeLibrary;
+#[cfg(not(feature = "compile"))]
+type Library = ();
+
 /// The compiled code of `modules`, made where the application will have them, and with `native`
-/// the machine code of their functions and loops: as an object if `whole`.
-fn compiled(application: &Application, modules: &[(PathBuf, bool)], loader: LoaderConfig, native: bool, whole: bool) -> Result<Code, Error> {
+/// the machine code of their functions and loops, and of `library`: as an object if `whole`.
+fn compiled(application: &Application, modules: &[(PathBuf, bool)], loader: LoaderConfig, native: bool, whole: bool, library: &Library, signatures: &[vela_ir::ffi::Signature]) -> Result<Code, Error> {
     // This process makes one application, and what is mounted stays.
     let application = Application::read(application.bytes().leak())?;
     embedded::mount(Tree::new(application.files.iter().copied()));
@@ -396,18 +461,24 @@ fn compiled(application: &Application, modules: &[(PathBuf, bool)], loader: Load
     rt.set_lints(lints);
     let (bytecode, roots) = rt.embeddable_code(modules)?;
     let mut code = Code { bytecode, ..Default::default() };
-    #[cfg(feature = "jit")]
+    #[cfg(feature = "compile")]
     if native {
+        vela_vm::tier::enter_everywhere(application.only);
         const NONE: &str = "--native: there is no machine code for this processor";
         if whole {
-            let (object, loops) = rt.embeddable_object(&roots).ok_or(NONE)?;
+            let (object, loops) = rt.embeddable_object(&roots, library, signatures).ok_or(NONE)?;
             (code.object, code.loops) = (Some(object), loops);
         } else {
-            (code.native, code.loops) = rt.embeddable_native(&roots).ok_or(NONE)?;
+            (code.native, code.loops) = rt.embeddable_native_with(&roots, library, signatures).ok_or(NONE)?;
         }
     }
-    #[cfg(not(feature = "jit"))]
-    let _ = (native, whole, roots, &mut code);
+    #[cfg(not(feature = "compile"))]
+    {
+        let _ = (whole, roots, library, signatures, &mut code);
+        if native {
+            return Err("--native: this executable has no compiler".into());
+        }
+    }
     Ok(code)
 }
 

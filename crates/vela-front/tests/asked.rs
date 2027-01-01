@@ -410,3 +410,25 @@ fn preloads_are_found_from_the_working_directory() {
     let _ = fs::remove_dir_all(&folder);
     assert!(asked.modules.contains("node:dns"), "{:?}", asked.modules);
 }
+
+/// A program that reads a property by a name that cannot be told may come to any method, which
+/// an index of an array, a symbol or a name it has in full does not.
+#[test]
+fn a_property_read_by_a_name_made_as_the_program_runs() {
+    for (test, code, computed) in [
+        ("index", "const a = [1]; for (let i = 0; i < a.length; i++) a[i]; a[0]; a[a.length - 1]; a[Math.floor(1.5)];", false),
+        ("index-while", "let at = 0, sum = 0; const a = [1]; while (at < 1) { sum += a[at]; at += 1; }", false),
+        ("symbol", "const s = Symbol(); ({})[s]; [][Symbol.iterator];", false),
+        ("literal", "const o = {}; o['a']; o[Math.random() ? 'b' : 'c']; const d = 'd'; o[d];", false),
+        ("parameter", "function f(o, k) { return o[k]; }", true),
+        ("joined", "const o = 1; o[process.argv[2] + 'Stream'];", true),
+        ("for-in", "for (const k in Math) Math[k];", true),
+        ("later-text", "let at = 0; [][at]; at = String(at); [][at];", true),
+        ("added-text", "let at = 0; at += process.argv[2]; [][at];", true),
+        ("pattern", "const k = process.argv[2]; const { [k]: v } = {};", true),
+        ("reflect", "Reflect.get({}, process.argv[2]);", true),
+        ("written", "const o = {}; o[process.argv[2]] = 1;", false),
+    ] {
+        assert_eq!(script(test, code).computed, computed, "{code}");
+    }
+}

@@ -15,11 +15,19 @@
 //! constants are values. So the same loop is the same region in every program and run, and
 //! code made of it ahead of time is found by the region itself.
 
+mod fails;
 mod functions;
+mod jobs;
+mod library;
+mod one;
+mod only;
+mod steps;
+pub use one::{enter_everywhere, everywhere};
 pub(crate) use functions::Visit;
 
 pub(crate) use functions::{ENTRY, FIRST, Out};
 pub use functions::{Found, Guess, Guesses, Hint, Inline, moved};
+pub use fails::LARGEST;
 pub use functions::{ABOVE, Asked, Gave, Helpers, LeftOut, Shim, Way, helpers, layout_of_calls, left, ways};
 
 use std::any::Any;
@@ -799,6 +807,9 @@ pub struct Region {
     pub function: Option<Frame>,
     /// The places it is entered at beside its start, in order.
     pub entries: Vec<i32>,
+    /// Those of them that only [enter_everywhere] asks for, in order: the interpreter has no
+    /// `Insn::Loop` there.
+    pub quiet: Vec<i32>,
     /// The slots of its calls' arguments, and where its `Switch`es go.
     pub lists: Vec<u16>,
     pub switches: Vec<Cases>,
@@ -870,8 +881,11 @@ pub struct Seen {
     pub again: bool,
 }
 
-/// The most instructions of a region.
+/// The most instructions of a loop, and of a function that is compiled while the program runs.
 const MOST: usize = 2000;
+/// The most of any function: the rest of one with more is done one instruction at a time. What makes
+/// the code has no room for many more.
+const MOST_OF_ALL: usize = 1 << 14;
 
 impl Region {
     /// It as bytes: regions with the same ones are the same code.
@@ -960,11 +974,13 @@ struct Names<'a> {
     lists: Vec<u16>,
     switches: Vec<Cases>,
     values: Vec<u64>,
+    /// Where `values`, `globals` and `used` have what, once they are long.
+    places: [FastMap<u64, u32>; 3],
 }
 
 impl<'a> Names<'a> {
     fn new(sites: &'a [Site]) -> Self {
-        Self { sites, globals: Vec::new(), used: Vec::new(), whole: false, lists: Vec::new(), switches: Vec::new(), values: Vec::new() }
+        Self { sites, globals: Vec::new(), used: Vec::new(), whole: false, lists: Vec::new(), switches: Vec::new(), values: Vec::new(), places: Default::default() }
     }
 
     fn whole(sites: &'a [Site]) -> Self {
@@ -972,27 +988,38 @@ impl<'a> Names<'a> {
     }
 
     fn value(&mut self, value: u64) -> u32 {
-        place_of(&mut self.values, value)
+        place_of(&mut self.values, &mut self.places[0], value)
     }
 
     fn global(&mut self, cell: u32) -> Variable {
-        Variable::Global(place_of(&mut self.globals, cell))
+        Variable::Global(place_of(&mut self.globals, &mut self.places[1], cell))
     }
 
     /// The object, the property and the place of site number `site`.
     fn site(&mut self, site: u32) -> Option<(u16, u32, u32)> {
         let found = self.sites.get(site as usize)?;
-        Some((found.obj, found.atom, place_of(&mut self.used, site)))
+        Some((found.obj, found.atom, place_of(&mut self.used, &mut self.places[2], site)))
     }
 }
 
-/// Where `item` is in `list`, at the end if it was not there.
-fn place_of<T: PartialEq>(list: &mut Vec<T>, item: T) -> u32 {
-    let at = list.iter().position(|known| *known == item).unwrap_or_else(|| {
+/// Where `item` is in `list`, at the end if it was not there. `places` is the list's own, and has
+/// the first of it, or all.
+fn place_of<T: Copy + Into<u64>>(list: &mut Vec<T>, places: &mut FastMap<u64, u32>, item: T) -> u32 {
+    /// As long as this, looking through it is quicker.
+    const SHORT: usize = 32;
+    let item_bits = item.into();
+    let found = if list.len() <= SHORT {
+        list.iter().position(|&known| known.into() == item_bits).map(|at| at as u32)
+    } else {
+        for (at, &known) in list.iter().enumerate().skip(places.len()) {
+            places.insert(known.into(), at as u32);
+        }
+        places.get(&item_bits).copied()
+    };
+    found.unwrap_or_else(|| {
         list.push(item);
-        list.len() - 1
-    });
-    at as u32
+        list.len() as u32 - 1
+    })
 }
 
 /// `pc` as a place: code is much shorter than an `i32` counts.
@@ -1218,8 +1245,8 @@ pub struct Context {
     pub heap: *mut u8,
     pub vm: *mut u8,
     pub limits: *const u8,
-    /// Where the registers were, when they moved while the code ran: [Context::frame] is among
-    /// those.
+    /// Where the registers were, when they or something else that code reads moved while it ran:
+    /// [Context::frame] is among those.
     pub moved: *mut u64,
     pub program: *const u8,
     pub helpers: *const Helpers,
@@ -1227,6 +1254,8 @@ pub struct Context {
     pub strs: *const u8,
     /// Which heap this is, and since when: [Guesses::world].
     pub world: u64,
+    /// The address on the thread's stack from which on code calls no code.
+    pub lowest: u64,
 }
 
 impl Context {
@@ -1311,6 +1340,12 @@ pub trait Compiler {
     /// Whether there may be any.
     fn has_ahead(&self) -> bool;
 
+    /// When the code made ahead of time has that of Vela's own library: which functions of the base
+    /// it was made for, a bit each by their number. The rest were left out, and do not run.
+    fn library(&self) -> Option<&[u8]> {
+        None
+    }
+
     /// Asks for the code of a function, which [Compiler::finished] gives some time later; with
     /// `now` the next time.
     fn ask(&mut self, asked: Asked, region: Region, now: bool);
@@ -1328,6 +1363,15 @@ pub enum When {
     /// Within a few times round, and their code leaves as soon again: for tests, which then pass
     /// through every way in and out.
     Always,
+    /// Every function before it first runs, and none of their code is given up: for a program that
+    /// runs without the dispatch loop ([only]). `strict`: the process ends where it would need it.
+    Only { strict: bool },
+}
+
+impl When {
+    pub(crate) fn is_only(self) -> bool {
+        matches!(self, When::Only { .. })
+    }
 }
 
 /// The compiler of a [Vm], and when it is asked.
@@ -1340,11 +1384,13 @@ pub(crate) struct Tier {
     sampled: u64,
     /// The functions made whose program was not running since.
     ready: Vec<(Asked, Region, Option<Native>)>,
+    /// With [When::Only], what the dispatch loop was needed for.
+    falls: only::Falls,
 }
 
 impl Tier {
     pub(crate) fn new(compiler: Box<dyn Compiler>, when: When) -> Self {
-        Self { compiler, when, seen: 0, sampled: 0, ready: Vec::new() }
+        Self { compiler, when, seen: 0, sampled: 0, ready: Vec::new(), falls: only::Falls::default() }
     }
 }
 
@@ -1543,6 +1589,9 @@ impl Vm {
     /// Has `compiler` make code of loops, or with `None` leaves all to the interpreter. Loops
     /// that have code already keep it.
     pub fn set_compiler(&mut self, compiler: Option<Box<dyn Compiler>>, when: When) {
+        if when.is_only() {
+            enter_everywhere(true);
+        }
         self.tier = compiler.map(|compiler| Tier::new(compiler, when));
     }
 
@@ -1551,7 +1600,8 @@ impl Vm {
     #[cold]
     #[inline(never)]
     pub(crate) fn warm(&mut self, program: &Program, pc: usize, frame: std::ops::Range<usize>, steps: u64) {
-        let Some(tier) = &mut self.tier else { return };
+        // With [When::Only] loops are part of their functions' code.
+        let Some(tier) = self.tier.as_mut().filter(|tier| !tier.when.is_only()) else { return };
         // All that was spent since, by whatever ran: a loop is met here as often as it is run.
         let left = self.heap.steps.saturating_add(steps);
         let spent = tier.seen.saturating_sub(left);

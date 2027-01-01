@@ -9,7 +9,7 @@ import { AbortError, UVException, codes } from 'node:internal/errors';
 import type { AbortSignal } from 'node:internal/abort_controller';
 import { symbols } from 'node:internal/async_hooks';
 import { getStatsFromBinding, getValidatedPath, type PathLike } from 'node:internal/fs/utils';
-import { getLazy, isMacOS, isWindows, kEmptyObject } from 'node:internal/util';
+import { getLazy, isMacOS, isWindows, kEmptyObject, loadFor } from 'node:internal/util';
 import { isRegExp } from 'node:internal/util/types';
 import {
   validateAbortSignal,
@@ -58,8 +58,8 @@ export const kFSStatWatcherAddOrCleanRef: unique symbol = Symbol('kFSStatWatcher
 type Matcher = (filename: string) => boolean;
 export type IgnoreOption = string | RegExp | Matcher | Array<string | RegExp | Matcher>;
 
-const lazyMinimatch = getLazy(() =>
-  require('node:internal/deps/minimatch/index') as typeof import('node:internal/deps/minimatch/index'));
+const lazyMinimatch = getLazy(loadFor(['watch'], () =>
+  require('node:internal/deps/minimatch/index') as typeof import('node:internal/deps/minimatch/index')));
 
 /**
  * Creates an ignore matcher function from the ignore option.

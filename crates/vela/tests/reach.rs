@@ -259,3 +259,21 @@ fn a_program_s_names_keep_lazy_globals() {
         assert!(!can_read(not, pattern), "{not}");
     }
 }
+
+/// What the library loads through `loadFor` (node:internal/util) is in a program that has one of the
+/// names, that can make one up, or that has a module which calls for it.
+#[test]
+fn what_is_loaded_for_a_name_follows_the_program() {
+    let duplexify = "node:internal/streams/duplexify";
+    let glob = "node:internal/fs/glob";
+    let stream = "require('node:stream'); require('node:fs');";
+    for loads in [duplexify, glob] {
+        assert!(!can_load(stream, loads), "{loads}");
+        // A made-up name can be any method's.
+        assert!(can_load(&format!("{stream} ({{}})[process.argv[2]];"), loads), "{loads}");
+        // The test runner composes its reporters, and finds its files.
+        assert!(can_load("require('node:test').run();", loads), "{loads}");
+    }
+    assert!(can_load("require('node:stream').Duplex.from('x');", duplexify));
+    assert!(can_load("require('node:fs').globSync('x');", glob));
+}

@@ -46,10 +46,10 @@ impl Drop for Unpacked {
     }
 }
 
-/// The file in `folder` that is `content`, written if it was not there.
+/// Makes `folder` if it is not there. An error when another user could write to it: what is kept
+/// there is run.
 #[cfg(unix)]
-fn kept(folder: &Path, name: &str, content: &[u8]) -> io::Result<String> {
-    use std::hash::{DefaultHasher, Hash, Hasher};
+pub fn own_folder(folder: &Path) -> io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
     let about = std::fs::symlink_metadata(folder)?;
@@ -58,6 +58,28 @@ fn kept(folder: &Path, name: &str, content: &[u8]) -> io::Result<String> {
     if !about.is_dir() || about.uid() != user || about.mode() & 0o022 != 0 {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+pub fn own_folder(_: &Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+/// Writes `file`, which is in `folder`, and moves it there whole: another program may be reading it.
+pub fn write_whole(folder: &Path, file: &Path, content: &[u8]) -> io::Result<()> {
+    let made = crate::fs::mkdtemp(&folder.join("new-").to_string_lossy())?;
+    let whole = Path::new(&made).join("whole");
+    let done = std::fs::write(&whole, content).and_then(|()| std::fs::rename(&whole, file));
+    let _ = std::fs::remove_dir_all(&made);
+    done
+}
+
+/// The file in `folder` that is `content`, written if it was not there.
+#[cfg(unix)]
+fn kept(folder: &Path, name: &str, content: &[u8]) -> io::Result<String> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    own_folder(folder)?;
     let mut hasher = DefaultHasher::new();
     content.hash(&mut hasher);
     let file = folder.join(format!("{:016x}-{name}", hasher.finish()));
@@ -66,12 +88,7 @@ fn kept(folder: &Path, name: &str, content: &[u8]) -> io::Result<String> {
     if std::fs::read(&file).is_ok_and(|there| there == content) {
         return Ok(text);
     }
-    // Moved there whole: another program may be loading it.
-    let made = crate::fs::mkdtemp(&folder.join("new-").to_string_lossy())?;
-    let whole = Path::new(&made).join(name);
-    let done = std::fs::write(&whole, content).and_then(|()| std::fs::rename(&whole, &file));
-    let _ = std::fs::remove_dir_all(&made);
-    done.map(|()| text)
+    write_whole(folder, &file, content).map(|()| text)
 }
 
 #[cfg(not(unix))]

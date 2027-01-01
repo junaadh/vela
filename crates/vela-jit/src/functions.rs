@@ -18,6 +18,7 @@ use cranelift_codegen::isa::TargetIsa;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch, Variable as Var};
 use std::collections::{BTreeMap, HashMap};
 use std::mem::offset_of;
+use vela_vm::tier::everywhere;
 use vela_vm::tier::orders::{EQUAL, LOOSE, STRICT};
 use vela_vm::tier::{Arith, Ask, Bitwise, Callee, Cases, Context, Frame, Helpers, Kind, Like, Make, Op, Operand, Region, Runtime, bits, helpers, layout, leaves, left, ways};
 
@@ -375,6 +376,14 @@ impl<'a> Lower<'a> {
             let back = self.blocks[&to];
             self.b.ins().jump(back, &[]);
             self.b.switch_to_block(empty);
+            if everywhere() {
+                let unspent = self.bits(0);
+                let more = self.ask(Stub::Refuel, unspent, unspent, unspent);
+                let leave = self.b.create_block();
+                self.b.set_cold_block(leave);
+                self.b.ins().brif(more, back, &[], leave, &[]);
+                self.b.switch_to_block(leave);
+            }
             let (from, to) = (self.instruction(from), self.instruction(to));
             let from = self.b.ins().iadd_imm_s(from, left::NO_STEPS as i64);
             let from = self.b.ins().ishl_imm_u(from, 32);
@@ -749,14 +758,31 @@ impl<'a> Lower<'a> {
         self.b.ins().iadd_imm_s(self.frame, i64::from(slots) * 8)
     }
 
-    /// Leaves before the instruction at `next`, with all of the one before done, when a collection
-    /// is due.
+    /// Collects before the instruction at `next`, with all of the one before done, when that is due.
     fn collects(&mut self, next: i32) {
         let due = self.load(self.given, offset_of!(Context, due));
+        if !everywhere() {
+            let leave = self.leaves_as(next, left::DUE);
+            let next = self.b.create_block();
+            self.b.ins().brif(due, leave, &[], next, &[]);
+            self.b.switch_to_block(next);
+            return;
+        }
+        let (is_due, on) = (self.b.create_block(), self.b.create_block());
+        self.b.set_cold_block(is_due);
+        self.b.ins().brif(due, is_due, &[], on, &[]);
+        self.b.switch_to_block(is_due);
+        self.collects_now(next, on);
+        self.b.switch_to_block(on);
+    }
+
+    /// Has a collection made before the instruction at `next`, which `on` goes on with, or leaves
+    /// for it.
+    fn collects_now(&mut self, next: i32, on: Block) {
+        let at = self.instruction(next);
+        let leaves = self.ask(Stub::Collect, at, self.frame, at);
         let leave = self.leaves_as(next, left::DUE);
-        let next = self.b.create_block();
-        self.b.ins().brif(due, leave, &[], next, &[]);
-        self.b.switch_to_block(next);
+        self.b.ins().brif(leaves, leave, &[], on, &[]);
     }
 
     fn make(&mut self, from: i32, dst: u16, what: Make, args: (usize, usize)) {
@@ -889,7 +915,23 @@ impl<'a> Lower<'a> {
         };
         let is_done = self.b.ins().icmp_imm_u(IntCC::Equal, constants, entered::DONE as i64);
         let places = self.b.ins().iconst(I64, (i64::from(to) << 32) | i64::from(from as u32));
-        self.b.ins().brif(is_done, next, &[], others, &[BlockArg::Value(constants), BlockArg::Value(places), BlockArg::Value(entry)]);
+        let others_of = |why| [BlockArg::Value(why), BlockArg::Value(places), BlockArg::Value(entry)];
+        if everywhere() {
+            // A collection that is due is made here, and the code goes on.
+            let (rest, due, left) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+            self.cold(rest);
+            self.cold(due);
+            self.b.ins().brif(is_done, next, &[], rest, &[]);
+            self.b.switch_to_block(rest);
+            let is_due = self.b.ins().icmp_imm_u(IntCC::Equal, constants, entered::DUE as i64);
+            self.b.ins().brif(is_due, due, &[], left, &[]);
+            self.b.switch_to_block(due);
+            self.collects_now(to, next);
+            self.b.switch_to_block(left);
+            self.b.ins().jump(others, &others_of(constants));
+        } else {
+            self.b.ins().brif(is_done, next, &[], others, &others_of(constants));
+        }
 
         self.b.switch_to_block(goes);
         let top = self.b.ins().iadd_imm_s(self.frame, i64::from(slots) * 8);
@@ -994,9 +1036,17 @@ impl<'a> Lower<'a> {
                 self.cold(rest);
                 self.b.ins().brif(odd, other, &[], next, &[]);
                 self.b.switch_to_block(other);
-                let (due, failed, leave) = (self.leaves_as(from + 1, left::DUE), self.leaves_as(from, left::FAILED), self.planned(from));
+                let (failed, leave) = (self.leaves_as(from, left::FAILED), self.planned(from));
+                // JavaScript may have run for the host's, and this code be told of things that moved.
+                let collects_here = everywhere() && !matches!(what, Runtime::Host);
+                let due = if collects_here { self.b.create_block() } else { self.leaves_as(from + 1, left::DUE) };
                 let is_it = self.b.ins().icmp_imm_u(IntCC::Equal, odd, helpers::DUE as i64);
                 self.b.ins().brif(is_it, due, &[], rest, &[]);
+                if collects_here {
+                    self.b.set_cold_block(due);
+                    self.b.switch_to_block(due);
+                    self.collects_now(from + 1, next);
+                }
                 self.b.switch_to_block(rest);
                 let is_it = self.b.ins().icmp_imm_u(IntCC::Equal, odd, helpers::FAILED as i64);
                 self.b.ins().brif(is_it, failed, &[], leave, &[]);

@@ -23,6 +23,7 @@ import {
   customInspectSymbol,
   kEmptyObject,
   kEnumerableProperty,
+  loadFor,
 } from 'node:internal/util';
 import { inspect } from 'node:internal/util/inspect';
 import type { InspectOptions } from 'node:internal/util/inspect';
@@ -129,8 +130,14 @@ const kSourceSignals: unique symbol = Symbol('kSourceSignals') as typeof kSource
 const kDependantSignals: unique symbol = Symbol('kDependantSignals') as typeof kDependantSignals;
 const kCloneData: unique symbol = Symbol('kCloneData') as typeof kCloneData;
 
+// A signal is moved only by a message or a clone.
+const loadWorkerIo = loadFor(
+  ['postMessage', 'structuredClone', 'transferList'],
+  () => require('node:internal/worker/io') as typeof import('node:internal/worker/io'),
+);
+
 function lazyMessageChannel(): MessageChannel {
-  const { MessageChannel } = require('node:internal/worker/io') as typeof import('node:internal/worker/io');
+  const { MessageChannel } = loadWorkerIo();
   return ReflectConstruct(MessageChannel, []) as MessageChannel;
 }
 

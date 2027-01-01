@@ -2479,57 +2479,15 @@ const LOADED_ENTRY: usize = 1 << 15;
 /// The host source that sets up `process` and the rest before a program runs.
 const BOOTSTRAP: &str = "node:internal/bootstrap/node";
 
-#[cfg(target_family = "wasm")]
-const PRELUDE_SOURCE: &str = ""; // Compiled when Vela is built, and always there.
-#[cfg(not(target_family = "wasm"))]
-const PRELUDE_SOURCE: &str = concat!(
-    include_str!("builtins/object.ts"),
-    include_str!("builtins/function.ts"),
-    include_str!("builtins/symbol.ts"),
-    include_str!("builtins/iterator.ts"),
-    include_str!("builtins/conversions.ts"),
-    include_str!("builtins/error.ts"),
-    include_str!("builtins/globals.ts"),
-    include_str!("builtins/boolean.ts"),
-    include_str!("builtins/number.ts"),
-    include_str!("builtins/bigint.ts"),
-    include_str!("builtins/math.ts"),
-    include_str!("builtins/string.ts"),
-    include_str!("builtins/array.ts"),
-    include_str!("builtins/map.ts"),
-    include_str!("builtins/set.ts"),
-    include_str!("builtins/weakref.ts"),
-    include_str!("builtins/typedarray.ts"),
-    include_str!("builtins/generator.ts"),
-    include_str!("builtins/promise.ts"),
-    include_str!("builtins/asyncgenerator.ts"),
-    include_str!("builtins/modules.ts"),
-    include_str!("builtins/regexp.ts"),
-    include_str!("builtins/date.ts"),
-    include_str!("builtins/json.ts"),
-    include_str!("builtins/reflect.ts"),
-    include_str!("builtins/disposable.ts"),
-    include_str!("builtins/iterator_helpers.ts"),
-    include_str!("builtins/timers.ts"),
-    include_str!("builtins/global.ts"),
-    include_str!("builtins/versions.ts"),
-    include_str!("builtins/intrinsics.ts"),
-    include_str!("builtins/primordials.ts"),
-    include_str!("builtins/bindings.ts"),
-);
+// `PRELUDE_SOURCE`, the prelude's text, packed: Vela's build compiles it, and a program reads it
+// only to compile it again. `PRELUDE_HOST` is where its own timers, globals and bindings start:
+// what is before them is JavaScript's built-ins. Both are made by build.rs.
+include!(concat!(env!("OUT_DIR"), "/prelude_source.rs"));
 
-/// Where the prelude's own timers, globals and bindings start in [PRELUDE_SOURCE]: what is
-/// before them is JavaScript's built-ins.
-#[cfg(target_family = "wasm")]
-const PRELUDE_HOST: usize = 0;
-#[cfg(not(target_family = "wasm"))]
-const PRELUDE_HOST: usize = PRELUDE_SOURCE.len()
-    - include_str!("builtins/timers.ts").len()
-    - include_str!("builtins/global.ts").len()
-    - include_str!("builtins/versions.ts").len()
-    - include_str!("builtins/intrinsics.ts").len()
-    - include_str!("builtins/primordials.ts").len()
-    - include_str!("builtins/bindings.ts").len();
+/// The prelude's text, which its functions' sources are parts of.
+pub fn prelude_source() -> &'static vela_ir::Packed {
+    &PRELUDE_SOURCE
+}
 
 /// A compiled program and what the lints reported about it.
 #[derive(Debug)]
@@ -2581,7 +2539,7 @@ impl Prelude {
     /// Compiles the prelude.
     pub fn compile() -> Result<Self> {
         let mut compiler = Compiler::default();
-        let mut source = compiler.sources.parse(Path::new("builtins.ts"), PRELUDE_SOURCE.into(), None, false)?;
+        let mut source = compiler.sources.parse(Path::new("builtins.ts"), (&*PRELUDE_SOURCE).into(), None, false)?;
         source.wants_prelude = false;
         let public = public_globals(&source.body);
         let mut unit = compiler.declare(source, PRELUDE.into())?;

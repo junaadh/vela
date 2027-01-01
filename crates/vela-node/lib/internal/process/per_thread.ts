@@ -198,12 +198,12 @@ function velaReallyExit(code: number | string): never {
 
 /** What `--trace-exit` shows (Node's `Environment::Exit`, src/env.cc). */
 function traceExit(code: number): void {
-  const { isMainThread, threadId } = require('node:worker_threads') as typeof import('node:worker_threads');
+  const threadId = (require('node:internal/channel') as typeof import('node:internal/channel')).told.__VELA_WORKER_THREAD_ID;
   const trace: { stack?: string } = {};
   ErrorCaptureStackTrace(trace, velaReallyExit);
   const stack = trace.stack!;
   const frames = stack.indexOf('\n');
-  process._rawDebug('%s', `(node:${process.pid}${isMainThread ? '' : `, thread:${threadId}`}) WARNING: Exited the environment with code ${code}` +
+  process._rawDebug('%s', `(node:${process.pid}${threadId ? `, thread:${threadId}` : ''}) WARNING: Exited the environment with code ${code}` +
     (frames < 0 ? '' : stack.slice(frames)));
 }
 

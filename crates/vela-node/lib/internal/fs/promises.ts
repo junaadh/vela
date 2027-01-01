@@ -75,6 +75,7 @@ import {
   isMacOS,
   isWindows,
   kEmptyObject,
+  loadFor,
   promisify,
 } from 'node:internal/util';
 import { isArrayBufferView } from 'node:internal/util/types';
@@ -200,8 +201,9 @@ interface LazyReadableStreamModule {
 }
 
 let cpPromises: LazyCpModule['cpFn'] | undefined;
+const loadCp = loadFor(['cp'], () => require('node:internal/fs/cp/cp') as LazyCpModule);
 function lazyLoadCpPromises(): LazyCpModule['cpFn'] {
-  return cpPromises ??= (require('node:internal/fs/cp/cp') as LazyCpModule).cpFn;
+  return cpPromises ??= loadCp().cpFn;
 }
 
 let fsStreams: LazyFsStreamsModule | undefined;
@@ -213,13 +215,13 @@ const lazyRimRaf = getLazy(
   () => (require('node:internal/fs/rimraf') as typeof import('node:internal/fs/rimraf')).rimrafPromises,
 );
 
-const lazyReadableStream = getLazy(
-  () => (require('node:internal/webstreams/readablestream') as LazyReadableStreamModule).ReadableStream,
-);
+const loadReadableStream = loadFor(['readableWebStream'], () => require('node:internal/webstreams/readablestream') as LazyReadableStreamModule);
+const lazyReadableStream = getLazy(() => loadReadableStream().ReadableStream);
 
 let readlineInterface: LazyReadlineInterfaceModule['Interface'] | undefined;
+const loadReadline = loadFor(['readLines'], () => require('node:internal/readline/interface') as LazyReadlineInterfaceModule);
 function lazyReadlineInterface(): LazyReadlineInterfaceModule['Interface'] {
-  return readlineInterface ??= (require('node:internal/readline/interface') as LazyReadlineInterfaceModule).Interface;
+  return readlineInterface ??= loadReadline().Interface;
 }
 
 let lazyOpendirFn: ((path: PathLike, options?: unknown) => Promise<unknown>) | undefined;
@@ -598,7 +600,7 @@ class FileHandle extends EventEmitter {
       },
     });
 
-    const { readableStreamCancel } = require('node:internal/webstreams/readablestream') as LazyReadableStreamModule;
+    const { readableStreamCancel } = loadReadableStream();
     this[kRef]();
     this.once('close', () => {
       readableStreamCancel(readable);
@@ -646,7 +648,8 @@ export interface HandleParts {
 }
 
 if (getOptionValue('--experimental-stream-iter')) {
-  const { addIterableMethods } = require('node:internal/fs/iter') as typeof import('node:internal/fs/iter');
+  const loadIter = loadFor(['--experimental-stream-iter'], () => require('node:internal/fs/iter') as typeof import('node:internal/fs/iter'));
+  const { addIterableMethods } = loadIter();
   addIterableMethods(FileHandle, {
     handleErrorFromBinding, kClosePromise, kCloseSync, kFd, kLocked, kRef, kUnref,
   });
@@ -1878,7 +1881,7 @@ async function* _watch(filename: PathLike, options: WatchOptions = kEmptyObject)
   yield* watch(filename, options);
 }
 
-const lazyGlob = getLazy(() => (require('node:internal/fs/glob') as LazyGlobModule).Glob);
+const lazyGlob = getLazy(loadFor(['glob'], () => (require('node:internal/fs/glob') as LazyGlobModule).Glob));
 async function* glob(pattern: unknown, options?: unknown): AsyncGenerator<unknown> {
   const Glob = lazyGlob();
   yield* new Glob(pattern, options).glob();

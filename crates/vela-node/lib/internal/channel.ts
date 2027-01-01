@@ -140,36 +140,6 @@ export class FrameSplitter {
   }
 }
 
-/** Reads what the parent sends on the worker's channel, once told to start. */
-export class ParentFrames {
-  #frames: FrameSplitter;
-  #onEnd: () => void;
-  #started = false;
-
-  /** `onEnd` hears that the parent closed its end. */
-  constructor(onFrame: (kind: number, body: Buffer) => void, onEnd: () => void) {
-    this.#frames = new FrameSplitter(onFrame);
-    this.#onEnd = onEnd;
-  }
-
-  start(): void {
-    if (this.#started) return;
-    this.#started = true;
-    const { Socket } = require('node:net') as typeof import('node:net');
-    const socket = new Socket({ fd: Number(told.__VELA_CHANNEL_FD), readable: true, writable: false });
-    socket.on('data', (chunk: Buffer) => this.#frames.push(chunk));
-    socket.on('end', this.#onEnd);
-    socket.on('error', this.#onEnd);
-    // The ports keep the thread running, not the read.
-    socket.unref();
-  }
-
-  /** Reads what is there, without waiting. */
-  drain(): void {
-    drainFrames(Number(told.__VELA_CHANNEL_FD), 0, this.#frames);
-  }
-}
-
 /** Gives `frames` all that the other side has posted by now, waiting for what is on its way: its sender
  * goes on whatever its program does. `loop` is as `post` takes it. */
 export function drainFrames(fd: number, loop: number, frames: FrameSplitter): void {

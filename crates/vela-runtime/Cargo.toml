@@ -10,5 +10,11 @@ crate-type = ["staticlib"]
 test = false
 doctest = false
 
+[features]
+default = ["compile"]
+# Without it the library has no compiler, for `--native=only --link-whole`.
+compile = ["vela/compile"]
+
 [dependencies]
-vela = { path = "../vela" }
+# vela's own default features, but for `compile`.
+vela = { path = "../vela", default-features = false, features = ["threaded", "cli", "napi", "node", "jit", "ffi"] }

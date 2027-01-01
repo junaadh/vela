@@ -649,6 +649,17 @@ function getLazy<T>(initializer: () => T): () => T {
 }
 
 /**
+ * `load`, which loads what a program comes to only by one of `names`: a property, an import or a
+ * string it has. A program with none of them is built without it (`load_for` in
+ * crates/vela-ir/src/reach.rs), so the names have to be all there are, also where other library
+ * code calls it for the program.
+ */
+function loadFor<T>(_names: readonly string[], load: () => T): () => T {
+  return load;
+}
+export { loadFor };
+
+/**
  * Defines `key` on `obj` as an own data property (writable, enumerable, configurable),
  * whatever setters the prototype chain has.
  */

@@ -3,29 +3,73 @@
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
+/// The files of the prelude, in the order they run. Those from `HOST` on are its own.
+const FILES: &[&str] = &[
+    "object",
+    "function",
+    "symbol",
+    "iterator",
+    "conversions",
+    "error",
+    "globals",
+    "boolean",
+    "number",
+    "bigint",
+    "math",
+    "string",
+    "array",
+    "map",
+    "set",
+    "weakref",
+    "typedarray",
+    "generator",
+    "promise",
+    "asyncgenerator",
+    "modules",
+    "regexp",
+    "date",
+    "json",
+    "reflect",
+    "disposable",
+    "iterator_helpers",
+    "timers",
+    "global",
+    "versions",
+    "intrinsics",
+    "primordials",
+    "bindings",
+];
+const HOST: &str = "timers";
+
 fn main() {
-    let lib = std::fs::read_to_string("src/lib.rs").expect("src/lib.rs");
-    // The prelude is the files `PRELUDE_SOURCE` concatenates, in its order.
-    let start = lib.find("const PRELUDE_SOURCE: &str = concat!(").expect("PRELUDE_SOURCE in src/lib.rs");
-    let end = start + lib[start..].find(");").expect("the end of PRELUDE_SOURCE");
+    let dir = std::env::var("OUT_DIR").expect("OUT_DIR");
     let mut prelude = String::new();
-    for line in lib[start..end].lines() {
-        let Some(path) = line.trim().strip_prefix("include_str!(\"").and_then(|rest| rest.strip_suffix("\"),")) else {
-            continue;
-        };
-        let path = format!("src/{path}");
+    let mut host = 0;
+    for name in FILES {
+        if *name == HOST {
+            host = prelude.len();
+        }
+        let path = format!("src/builtins/{name}.ts");
         prelude.push_str(&std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}")));
     }
-    assert!(!prelude.is_empty(), "no files in PRELUDE_SOURCE");
+    // On WebAssembly it was compiled when Vela was built, and is always there.
+    let packed = if std::env::var("CARGO_CFG_TARGET_FAMILY").is_ok_and(|family| family.split(',').any(|one| one == "wasm")) {
+        "vela_ir::Packed::new(b\"\", 0, |_, _| Some(Vec::new()))".to_owned()
+    } else {
+        let file = format!("{dir}/prelude.zst");
+        std::fs::write(&file, vela_sys::compress::zstd::pack(prelude.as_bytes()).expect("the prelude packs")).expect("OUT_DIR is writable");
+        format!("vela_ir::Packed::new(include_bytes!({file:?}), {}, vela_sys::compress::zstd::unpack)", prelude.len())
+    };
+    let host = if packed.contains("include_bytes") { host } else { 0 };
+    let source = format!("static PRELUDE_SOURCE: vela_ir::Packed = {packed};\nconst PRELUDE_HOST: usize = {host};\n");
+    std::fs::write(format!("{dir}/prelude_source.rs"), source).expect("prelude_source.rs");
     let (globals, methods) = scan_prelude(&prelude);
     let mut out = String::new();
     for (name, names) in [("PRELUDE_GLOBALS", &globals), ("PRELUDE_METHODS", &methods)] {
         let names: Vec<&String> = names.iter().collect();
         writeln!(out, "const {name}: &[&str] = &{names:?};").unwrap();
     }
-    let dir = std::env::var("OUT_DIR").expect("OUT_DIR");
     std::fs::write(format!("{dir}/prelude_names.rs"), out).expect("prelude_names.rs");
-    println!("cargo:rerun-if-changed=src/lib.rs");
     println!("cargo:rerun-if-changed=src/builtins");
 }
 

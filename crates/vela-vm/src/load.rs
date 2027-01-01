@@ -673,6 +673,9 @@ const CODE_ROOM: usize = if cfg!(target_family = "wasm") { 1 << 14 } else { 1 <<
 /// Entries a table of a base read from bytes has room for, for a small program.
 const ROOM: usize = 1 << 12;
 
+/// Stands for the length of a source text that the reader has: which one and its length follow.
+const KNOWN_TEXT: u32 = u32::MAX;
+
 /// What a base read from bytes ([crate::Base::from_bytes]) reads only when it is needed:
 /// a function's code when the function first runs, the debug tables when a trace or an
 /// error's position needs them. Most of the prelude never runs in a given program.
@@ -1290,8 +1293,9 @@ impl Lowered {
 }
 
 impl Lowered {
-    /// Writes it as snapshot bytes. Inline caches are written empty.
-    pub(crate) fn put(&self, out: &mut Writer) {
+    /// Writes it as snapshot bytes. Inline caches are written empty. Of a source text that is
+    /// among `known`, only which one it is.
+    pub(crate) fn put(&self, out: &mut Writer, known: &[&vela_ir::Packed]) {
         assert!(self.lazy.is_none(), "a base read from bytes is written after it is read whole");
         // The code, then where each function's starts in it: read one function at a time.
         assert!(
@@ -1345,10 +1349,18 @@ impl Lowered {
                 texts.push(&source.text);
             }
         }
+        let known: HashMap<&[u8], usize> = known.iter().enumerate().map(|(at, text)| (text.as_bytes(), at)).collect();
         out.len(texts.len());
         for text in &texts {
-            out.len(text.as_bytes().len());
-            out.out.extend_from_slice(text.as_bytes());
+            let text = text.as_bytes();
+            if let Some(&at) = known.get(text) {
+                out.u32(KNOWN_TEXT);
+                out.len(at);
+                out.len(text.len());
+            } else {
+                out.len(text.len());
+                out.out.extend_from_slice(text);
+            }
         }
         // The functions' names go in the pool.
         let mut pool = self.pool.clone();
@@ -1406,8 +1418,8 @@ impl Lowered {
         out.out.extend_from_slice(&tables.out);
     }
 
-    /// Reads what [Self::put] wrote.
-    pub(crate) fn get(input: &mut Reader<'static>) -> Option<Self> {
+    /// Reads what [Self::put] wrote, given the same `known`.
+    pub(crate) fn get(input: &mut Reader<'static>, known: &[&'static vela_ir::Packed]) -> Option<Self> {
         let code_len = input.len()?;
         let code_size = input.len()?;
         let code_bytes = input.bytes(code_size)?;
@@ -1432,9 +1444,14 @@ impl Lowered {
             counting: func[28] & 8 != 0,
         })?;
         // Borrowed: read as text only where a function's source is asked for.
-        let texts: Vec<&'static [u8]> = input.list(|input| {
-            let len = input.len()?;
-            input.bytes(len)
+        let texts: Vec<vela_ir::FileText> = input.list(|input| {
+            match input.u32()? {
+                KNOWN_TEXT => {
+                    let text: &&vela_ir::Packed = known.get(input.len()?)?;
+                    (text.size() == input.len()?).then_some(vela_ir::FileText::Packed(*text))
+                }
+                len => input.bytes(len as usize).map(vela_ir::FileText::Built),
+            }
         })?;
         let meta = input.records::<25, _>(ROOM, |meta| crate::heap::FnMeta {
             name: FnName::Pool(Str { start: word(meta, 0), len: word(meta, 4) }),
@@ -1446,7 +1463,7 @@ impl Lowered {
             realm_bound: meta[24] & 16 != 0,
             sloppy: meta[24] & 32 != 0,
             source: (word(meta, 12) as usize).checked_sub(1).and_then(|text| {
-                let text = vela_ir::FileText::Built(texts.get(text)?);
+                let text = texts.get(text)?.clone();
                 Some(vela_ir::SourceText { text, start: word(meta, 16), end: word(meta, 20) })
             }),
         })?;

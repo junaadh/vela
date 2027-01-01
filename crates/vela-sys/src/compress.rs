@@ -457,6 +457,24 @@ pub mod zstd {
         }
     }
 
+    /// `bytes` as one frame. Level 9: a build script packs with it, whose zstd is not optimized.
+    pub fn pack(bytes: &[u8]) -> Option<Vec<u8>> {
+        // SAFETY: it only looks at the number.
+        let mut out = vec![0; unsafe { z::ZSTD_compressBound(bytes.len()) }];
+        let mut encoder = Encoder::new()?;
+        encoder.set(z::ZSTD_cParameter::ZSTD_c_compressionLevel as i32, 9).ok()?;
+        let step = encoder.run(bytes, &mut out, End::End);
+        out.truncate(step.written);
+        (step.status == Ok(0)).then_some(out)
+    }
+
+    /// What [pack] was given, `len` bytes.
+    pub fn unpack(packed: &[u8], len: usize) -> Option<Vec<u8>> {
+        let mut out = vec![0; len];
+        let step = Decoder::new()?.run(packed, &mut out);
+        (step.status == Ok(0) && step.written == len).then_some(out)
+    }
+
     const _: () = assert!(z::ZSTD_CONTENTSIZE_UNKNOWN as i64 == -1);
 }
 

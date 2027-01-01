@@ -4,7 +4,7 @@
 
 import { Buffer } from 'node:buffer';
 import { codes } from 'node:internal/errors';
-import { isAnyArrayBuffer, isArrayBufferView } from 'node:internal/util/types';
+import { isAnyArrayBuffer, isArrayBufferView, setCryptoKeys } from 'node:internal/util/types';
 import { getDeprecationWarningEmitter } from 'node:internal/util';
 import { isURL } from 'node:internal/url';
 import { addHostClass, addHostClone } from 'node:internal/uncloneable';
@@ -558,6 +558,21 @@ export const getCryptoKeySecondaryHandle = (_key: CryptoKey): KeyObjectHandle | 
 export const getCryptoKeySeedData = (_key: CryptoKey): Uint8Array | undefined => undefined;
 
 export { CryptoKey, isCryptoKey };
+
+/** What tells keys from other values, and compares them: `internal/util/types` and `comparisons` ask it. */
+setCryptoKeys({
+  isKeyObject,
+  isCryptoKey,
+  getKeyObjectHandle,
+  getKeyObjectType,
+  getCryptoKeyHandle,
+  getCryptoKeyType,
+  getCryptoKeyExtractable,
+  getCryptoKeyAlgorithm,
+  getCryptoKeyUsagesMask,
+  getCryptoKeySecondaryHandle,
+  getCryptoKeySeedData,
+});
 
 export default {
   KeyObject,

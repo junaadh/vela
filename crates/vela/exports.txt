@@ -1,0 +1,4 @@
+_napi_*
+_node_api_*
+_uv_*
+_sqlite3*

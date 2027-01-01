@@ -97,7 +97,7 @@ import {
   kOnConstructed,
   type WebStreamLike,
 } from 'node:internal/streams/utils';
-import { assignFunctionName } from 'node:internal/util';
+import { assignFunctionName, loadFor } from 'node:internal/util';
 import type { AbortSignal } from 'node:internal/abort_controller';
 
 interface StreamWithBufferHelpers extends StreamConstructor {
@@ -1442,9 +1442,14 @@ Writable.prototype[EE.captureRejectionSymbol] = function(this: Writable, err: un
 let webStreamsAdapters: WebStreamsAdaptersModule | undefined;
 
 // Lazy to avoid circular references
+// `Duplex.from`, and `compose` and `pipeline` by it, ask `fromWeb` too.
+const loadWebStreams = loadFor(
+  ['toWeb', 'fromWeb', 'from', 'compose', 'pipeline'],
+  () => require('node:internal/webstreams/adapters') as WebStreamsAdaptersModule,
+);
 function lazyWebStreams(): WebStreamsAdaptersModule {
   if (webStreamsAdapters === undefined)
-    webStreamsAdapters = require('node:internal/webstreams/adapters') as WebStreamsAdaptersModule;
+    webStreamsAdapters = loadWebStreams();
   return webStreamsAdapters;
 }
 

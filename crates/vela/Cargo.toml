@@ -20,11 +20,14 @@ name = "test262"
 required-features = ["cli", "node"]
 
 [features]
-default = ["threaded", "cli", "napi", "node", "jit", "ffi"]
+default = ["threaded", "cli", "napi", "node", "jit", "ffi", "compile"]
 threaded = ["vela-vm/threaded"]
-# Machine code for hot loops, while a program runs or ahead of time. The interpreter runs
-# everything else, and all of it without this.
-jit = ["dep:vela-jit", "dep:vela-object", "dep:vela-sys", "threaded"]
+# Machine code for functions and hot loops that was made ahead of time, and with `compile` also
+# while a program runs. The interpreter runs everything else, and all of it without this.
+jit = ["dep:vela-jit", "dep:vela-sys", "threaded"]
+# All that compiles to machine code: Cranelift, which also makes what is ahead of time and that
+# of WebAssembly. An executable of `--native=only` can be without it.
+compile = ["jit", "vela-jit/compile", "dep:vela-object", "vela-node?/wasm-compile"]
 # Prints the commonest instruction pairs when the command line exits.
 pairs = ["vela-vm/pairs"]
 # The `vela` command line.
@@ -48,11 +51,11 @@ vela-ir = { path = "../vela-ir" }
 vela-vm = { path = "../vela-vm", default-features = false }
 vela-front = { path = "../vela-front" }
 vela-host = { path = "../vela-host" }
-vela-jit = { path = "../vela-jit", optional = true }
+vela-jit = { path = "../vela-jit", default-features = false, optional = true }
 vela-macros = { path = "../vela-macros" }
 vela-napi = { path = "../vela-napi", optional = true }
 vela-object = { path = "../vela-object", optional = true }
-vela-node = { path = "../vela-node", optional = true }
+vela-node = { path = "../vela-node", default-features = false, optional = true }
 annotate-snippets = "0.12"
 clap = { version = "4", features = ["derive", "wrap_help"], optional = true }
 clap_complete = { version = "4", optional = true }

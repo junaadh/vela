@@ -2,7 +2,7 @@
 
 import { codes } from 'node:internal/errors';
 import { messaging_clone_symbol, messaging_deserialize_symbol } from 'node:internal/per_context/domexception';
-import { customInspectSymbol, makeEnumerable } from 'node:internal/util';
+import { customInspectSymbol, loadFor, makeEnumerable } from 'node:internal/util';
 import { inspect, type InspectOptionsStylized } from 'node:internal/util/inspect';
 import { isAnyArrayBuffer, isArrayBufferView } from 'node:internal/util/types';
 import { validateDictionary } from 'node:internal/validators';
@@ -75,6 +75,17 @@ interface FsSync {
 function fsSync(): FsSync {
   return require('node:fs') as FsSync;
 }
+
+type ReadableStreamModule = {
+  ReadableStream: new (source: {
+    type?: string;
+    pull?: (controller: { enqueue(chunk: Uint8Array): void; close(): void; error(reason: unknown): void }) => void;
+  }) => unknown;
+};
+const loadReadableStream = loadFor(['stream', 'textStream'], () => require('node:internal/webstreams/readablestream') as ReadableStreamModule);
+const loadTextDecoderStream = loadFor(['textStream'], () => require('node:internal/webstreams/encoding') as {
+  TextDecoderStream: new () => unknown;
+});
 
 function notReadable(): Error {
   return new DOMException('The blob could not be read', 'NotReadableError');
@@ -299,12 +310,7 @@ export class Blob {
 
   stream(): unknown {
     requireBlob(this);
-    const { ReadableStream } = require('node:internal/webstreams/readablestream') as {
-      ReadableStream: new (source: {
-        type?: string;
-        pull?: (controller: { enqueue(chunk: Uint8Array): void; close(): void; error(reason: unknown): void }) => void;
-      }) => unknown;
-    };
+    const { ReadableStream } = loadReadableStream();
     const blob = this;
     const file = this[kBlobFile];
     let index = 0;
@@ -348,9 +354,7 @@ export class Blob {
 
   textStream(): unknown {
     requireBlob(this);
-    const { TextDecoderStream } = require('node:internal/webstreams/encoding') as {
-      TextDecoderStream: new () => unknown;
-    };
+    const { TextDecoderStream } = loadTextDecoderStream();
     const stream = this.stream() as { pipeThrough(transform: unknown): unknown };
     return stream.pipeThrough(new TextDecoderStream());
   }

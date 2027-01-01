@@ -8,7 +8,6 @@
 //! value across turns with [Persistent].
 
 use std::cell::RefCell;
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write;
 use std::marker::PhantomData;
@@ -25,7 +24,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Wake, Waker};
-use vela_vm::Host;
+use vela_vm::{Host, HostText};
 
 /// An Error with `code`, thrown.
 pub fn coded_error(cx: &mut Cx<'_>, kind: ErrorKind, message: &str, code: &str) -> Throw {
@@ -1460,7 +1459,7 @@ pub struct Registry {
     /// Counts runs, so that a completion from an earlier one is told apart.
     run: std::cell::Cell<u32>,
     /// Modules given as source text ([Registry::add_source]), by name.
-    texts: BTreeMap<String, (Cow<'static, str>, SourceFacts)>,
+    texts: BTreeMap<String, (HostText, SourceFacts)>,
 }
 
 impl Default for Registry {
@@ -1947,15 +1946,15 @@ impl Registry {
 
     /// The modules that are TypeScript source, by name: those given as text, and those of
     /// [is_written](Self::is_written).
-    /// Each with the fingerprint of its text. Built-in sources are borrowed (`&'static str`),
+    /// Each with the fingerprint of its text. Built-in sources are borrowed,
     /// so this copies no text.
-    pub fn sources(&self) -> BTreeMap<String, (Cow<'static, str>, u64)> {
+    pub fn sources(&self) -> BTreeMap<String, (HostText, u64)> {
         let given = self.texts.iter().map(|(name, (text, facts))| (name.clone(), (text.clone(), facts.fingerprint)));
         let mut sources: BTreeMap<_, _> = given.collect();
         for name in self.classes.keys().filter(|name| self.is_written(name)) {
             let text = self.written_source(name);
             let fingerprint = SourceFacts::of(&text).fingerprint;
-            sources.insert(name.clone(), (Cow::Owned(text), fingerprint));
+            sources.insert(name.clone(), (text.into(), fingerprint));
         }
         sources
     }
@@ -1993,14 +1992,14 @@ impl Registry {
     /// Module `name` as TypeScript (or JavaScript) source: compiled with the program that
     /// imports or requires it. It may import host modules, and other source modules by
     /// name. Node's built-in modules (`node:path`, ...) are given this way.
-    pub fn add_source(&mut self, name: impl Into<String>, text: impl Into<Cow<'static, str>>) {
-        let text = text.into();
+    pub fn add_source(&mut self, name: impl Into<String>, text: impl Into<HostText>) {
+        let text: HostText = text.into();
         let facts = SourceFacts::of(&text);
         self.add_known_source(name, text, facts);
     }
 
     /// [add_source](Self::add_source) of a text whose `facts` are known, which is not read.
-    pub fn add_known_source(&mut self, name: impl Into<String>, text: impl Into<Cow<'static, str>>, facts: SourceFacts) {
+    pub fn add_known_source(&mut self, name: impl Into<String>, text: impl Into<HostText>, facts: SourceFacts) {
         self.texts.insert(name.into(), (text.into(), facts));
     }
 

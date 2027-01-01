@@ -11,10 +11,11 @@
 //! 4. Memories never move: [Growable] reserves all of the room when it is made.
 
 use std::cell::Cell;
+use std::mem::MaybeUninit;
 use std::ptr::NonNull;
 use std::sync::Arc;
 use vela_sys::region::{Growable, Region};
-use wasmtime::{LinearMemory, Memory, MemoryCreator, MemoryRequest, SharedMemory, Store};
+use wasmtime::{Caller, Engine, Func, FuncType, LinearMemory, Memory, MemoryCreator, MemoryRequest, Module, SharedMemory, Store, ValRaw};
 
 thread_local! {
     static GREW: Cell<bool> = const { Cell::new(false) };
@@ -27,6 +28,35 @@ pub(super) fn grew() -> bool {
 
 pub(super) fn note_growth() {
     GREW.set(true);
+}
+
+/// The module that `code` is, which `vela build` made.
+pub(super) fn deserialize(engine: &Engine, code: &'static [u8]) -> wasmtime::Result<Module> {
+    // SAFETY: `code` is machine code that is run as it is. Its one source is [super::ahead], which
+    // takes it from the list of this executable's own application: our build wrote it there with
+    // `Engine::precompile_module`, and what a program hands over is never looked at here. Who could
+    // write other bytes into the file can write its machine code as well. wasmtime checks that the
+    // version and the settings are those of this one.
+    unsafe { Module::deserialize(engine, code) }
+}
+
+/// [Func::call] of a function whose parameters and results are numbers, with its arguments in
+/// `values`, where its result is left.
+pub(super) fn call_numbers(store: &mut Store<()>, func: &Func, values: &mut [ValRaw]) -> wasmtime::Result<()> {
+    // SAFETY: the caller made `values` of the types that `func` says it has, with room for its
+    // parameters and for its results. No value is a reference, so none has to be of this store.
+    unsafe { func.call_unchecked(store, values) }
+}
+
+/// A function of the host for an import of type `ty`, whose parameters and results are numbers.
+pub(super) fn host_numbers(
+    store: &mut Store<()>,
+    ty: FuncType,
+    call: impl Fn(Caller<'_, ()>, &mut [MaybeUninit<ValRaw>]) -> wasmtime::Result<()> + Send + Sync + 'static,
+) -> Func {
+    // SAFETY: `call` is [super::import_numbers]'s, which reads the parameters and writes the
+    // results as `ty` has them.
+    unsafe { Func::new_unchecked(store, ty, call) }
 }
 
 /// A store that JavaScript called from wasm code can use again.

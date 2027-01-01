@@ -21,13 +21,15 @@ pub struct Graph {
     pub modules: Vec<(PathBuf, bool)>,
     /// What the program asks for and is not there. It may do without.
     pub problems: Vec<Box<CompileError>>,
+    /// Where code makes a WebAssembly module of bytes that it has: the file, line and column.
+    pub wasm_made: Vec<(PathBuf, usize, usize)>,
 }
 
 /// The files of the program with main file `main`, and of `others` that it has as well: files, or
 /// folders with all in them.
 pub fn graph(main: &Path, others: &[PathBuf], loader: &LoaderConfig) -> Result<Graph> {
     let (walked, files) = files::seen(|| -> Result<_> {
-        let mut walk = Walk { loader, files: Files::of(loader), known: HashSet::default(), left: Vec::new(), modules: Vec::new(), problems: Vec::new() };
+        let mut walk = Walk { loader, files: Files::of(loader), known: HashSet::default(), left: Vec::new(), modules: Vec::new(), problems: Vec::new(), wasm_made: Vec::new() };
         // What says which Node it follows, its workspace's `package.json` too. One that is wrong is
         // told of when the program is compiled.
         let _ = crate::target::Target::resolve(main.parent().unwrap_or(Path::new("/")), &Default::default());
@@ -42,10 +44,10 @@ pub fn graph(main: &Path, others: &[PathBuf], loader: &LoaderConfig) -> Result<G
                 walk.problems.push(problem);
             }
         }
-        Ok((walk.modules, walk.problems))
+        Ok((walk.modules, walk.problems, walk.wasm_made))
     });
-    let (modules, problems) = walked?;
-    Ok(Graph { files, modules, problems })
+    let (modules, problems, wasm_made) = walked?;
+    Ok(Graph { files, modules, problems, wasm_made })
 }
 
 struct Walk<'a> {
@@ -56,6 +58,7 @@ struct Walk<'a> {
     left: Vec<PathBuf>,
     modules: Vec<(PathBuf, bool)>,
     problems: Vec<Box<CompileError>>,
+    wasm_made: Vec<(PathBuf, usize, usize)>,
 }
 
 /// Whether a file of this name is code that may ask for others.
@@ -136,6 +139,10 @@ impl Walk<'_> {
         }
         let mut named = Named::default();
         source.body.visit_with(&mut named);
+        for span in &named.wasm {
+            let at = source.map.lookup_char_pos(span.lo);
+            self.wasm_made.push((path.to_owned(), at.line, at.col.0 + 1));
+        }
         for parts in &named.required {
             for specifier in modules::pattern_files(folder, parts) {
                 self.add(folder.join(specifier));
@@ -180,6 +187,16 @@ struct Named {
     found: Vec<(String, bool)>,
     /// What `require(`./commands/${name}.js`)` can name (see [modules::pattern]).
     required: Vec<Vec<String>>,
+    /// The calls that make a module of bytes: `new WebAssembly.Module`, `WebAssembly.compile`
+    /// and `WebAssembly.instantiate`.
+    wasm: Vec<Span>,
+}
+
+/// Whether `expr` is `WebAssembly.name` for one of `names`.
+fn is_wasm(expr: &ast::Expr, names: &[&str]) -> bool {
+    let ast::Expr::Member(member) = expr else { return false };
+    matches!(&*member.obj, ast::Expr::Ident(object) if object.sym == "WebAssembly")
+        && matches!(&member.prop, ast::MemberProp::Ident(prop) if names.iter().any(|name| prop.sym == **name))
 }
 
 /// `import.meta.name`, after [modules::dynamic_imports].
@@ -205,6 +222,9 @@ impl Named {
 
 impl Visit for Named {
     fn visit_new_expr(&mut self, new: &ast::NewExpr) {
+        if is_wasm(&new.callee, &["Module"]) {
+            self.wasm.push(new.span);
+        }
         if let ast::Expr::Ident(class) = &*new.callee
             && class.sym == "URL"
             && let Some([written, base]) = new.args.as_deref()
@@ -219,6 +239,11 @@ impl Visit for Named {
     }
 
     fn visit_call_expr(&mut self, call: &ast::CallExpr) {
+        if let ast::Callee::Expr(callee) = &call.callee
+            && is_wasm(callee, &["compile", "instantiate", "compileStreaming", "instantiateStreaming"])
+        {
+            self.wasm.push(call.span);
+        }
         // `path.join(__dirname, "a", "b")` or `resolve(...)`.
         if let ast::Callee::Expr(callee) = &call.callee
             && let Some(name) = match &**callee {
@@ -262,5 +287,20 @@ impl Visit for Named {
             self.below(rest);
         }
         template.visit_children_with(self);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Where a build warns of a module that is made of bytes.
+    #[test]
+    fn the_places_that_make_a_module_of_bytes_are_found() {
+        let main = std::env::temp_dir().join(format!("vela-graph-wasm-{}.cjs", std::process::id()));
+        std::fs::write(&main, "WebAssembly.compile(x);\n  new WebAssembly.Module(x);\nWebAssembly.validate(x); other.compile(x);\n").unwrap();
+        let found = graph(&main, &[], &LoaderConfig::default()).unwrap().wasm_made;
+        let _ = std::fs::remove_file(&main);
+        assert_eq!(found.iter().map(|&(_, line, column)| (line, column)).collect::<Vec<_>>(), [(1, 1), (2, 3)]);
     }
 }

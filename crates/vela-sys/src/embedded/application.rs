@@ -2,7 +2,7 @@
 //! that reading it touches no more than the index.
 
 /// The first bytes. The number is the format's.
-const MAGIC: &[u8; 8] = b"VELASEA2";
+const MAGIC: &[u8; 8] = b"VELASEA4";
 const DAMAGED: &str = "the application in this executable is damaged";
 
 /// How an application starts.
@@ -47,6 +47,8 @@ pub struct Application<'a> {
     pub quiet: bool,
     /// Whether the files are mounted.
     pub mounts: bool,
+    /// Whether it runs without the interpreter's dispatch loop, in code that was all made ahead.
+    pub only: bool,
     /// The main script's path as it was given; a [Kind::Program]'s in the tree.
     pub main: &'a str,
     /// The text of a main script; a program's is a file.
@@ -59,6 +61,8 @@ pub struct Application<'a> {
     pub code: &'a [u8],
     /// The machine code of its loops, if it was made with that.
     pub native: &'a [u8],
+    /// The machine code of its WebAssembly modules: the hash of each one's bytes, and its code.
+    pub wasm: Vec<(&'a [u8], &'a [u8])>,
 }
 
 struct Writer<'a> {
@@ -137,11 +141,16 @@ impl<'a> Reader<'a> {
 impl<'a> Application<'a> {
     pub fn bytes(&self) -> Vec<u8> {
         let mut out = Writer { index: Vec::new(), contents: Vec::new(), length: 0 };
-        out.index.extend_from_slice(&[self.kind as u8, self.extension as u8, u8::from(self.quiet), u8::from(self.mounts)]);
+        out.index.extend_from_slice(&[self.kind as u8, self.extension as u8, u8::from(self.quiet), u8::from(self.mounts), u8::from(self.only)]);
         out.text(self.main);
         out.content(self.source);
         out.content(self.code);
         out.content(self.native);
+        out.number(self.wasm.len());
+        for (of, code) in &self.wasm {
+            out.content(of);
+            out.content(code);
+        }
         out.number(self.options.len());
         for option in &self.options {
             out.text(option);
@@ -200,16 +209,18 @@ impl<'a> Application<'a> {
             2 => Extension::Cli,
             _ => return None,
         };
-        let (quiet, mounts) = (from.byte()? != 0, from.byte()? != 0);
+        let (quiet, mounts, only) = (from.byte()? != 0, from.byte()? != 0, from.byte()? != 0);
         Some(Self {
             kind,
             extension,
             quiet,
             mounts,
+            only,
             main: from.text()?,
             source: from.content()?,
             code: from.content()?,
             native: from.content()?,
+            wasm: from.list(|from| Some((from.content()?, from.content()?)))?,
             options: from.list(Reader::text)?,
             assets: from.list(|from| Some((from.text()?, from.content()?)))?,
             files: from.list(|from| {
@@ -236,6 +247,7 @@ mod tests {
             extension: Extension::Cli,
             quiet: true,
             mounts: true,
+            only: true,
             main: "src/main.ts",
             source: b"",
             options: vec!["--no-warnings", ""],
@@ -243,6 +255,7 @@ mod tests {
             files: vec![("src/main.ts", File::Content(b"0;")), ("src/link", File::Link("src/main.ts")), ("empty", File::Folder)],
             code: b"some code of an odd length",
             native: b"machine code",
+            wasm: vec![(b"a hash", b"its code")],
         }
     }
 

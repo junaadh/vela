@@ -7,7 +7,8 @@
 //!   Node's library too (`OUT_DIR/library.meta`), its bytecode with the prelude's.
 //! - Native addons (`.node` files) are shared libraries whose `napi_*` symbols are left
 //!   for the program that loads them, as Node exports them. With the `napi` feature,
-//!   Vela's executables export theirs (from `vela-napi`) the same way.
+//!   Vela's executables export theirs (from `vela-napi`) the same way: on macOS those of
+//!   `exports.txt` and no others.
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
@@ -22,12 +23,32 @@ fn main() {
         return;
     }
     let flag = match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
-        Ok("macos" | "ios") => "-Wl,-export_dynamic",
+        Ok("macos" | "ios") => "-Wl,-export_dynamic".to_string(),
         Ok("windows") => return,
-        _ => "-Wl,--export-dynamic",
+        _ => {
+            // Theirs alone: an addon takes what is seen here before its own of the same name, as
+            // of SQLite or zlib.
+            let seen = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR")).join("seen");
+            std::fs::write(&seen, "{ napi_*; node_api_*; uv_*; };\n").expect("OUT_DIR is writable");
+            format!("-Wl,--dynamic-list={}", seen.display())
+        }
     };
+    // No names of functions that are not exported, which only a debugger or a profiler shows, and
+    // are a seventh of the executable. VELA_KEEP_SYMBOLS=1 keeps them, to profile Vela by.
+    println!("cargo:rerun-if-env-changed=VELA_KEEP_SYMBOLS");
+    if std::env::var_os("VELA_KEEP_SYMBOLS").is_none() {
+        println!("cargo:rustc-link-arg-bins=-Wl,-x");
+    }
+    println!("cargo:rerun-if-changed=exports.txt");
+    let macos = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos");
     for kind in ["bins", "tests", "examples"] {
-        println!("cargo:rustc-link-arg-{kind}={flag}");
+        // Exporting everything keeps all that no one calls, and its names.
+        if macos && kind == "bins" {
+            let folder = std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
+            println!("cargo:rustc-link-arg-bins=-Wl,-exported_symbols_list,{folder}/exports.txt");
+        } else {
+            println!("cargo:rustc-link-arg-{kind}={flag}");
+        }
     }
 }
 
@@ -51,9 +72,18 @@ fn precompile_prelude() {
     }
     let base = vela_vm::Base::new(module).unwrap_or_else(|error| panic!("the prelude lowers: {error}"));
     std::fs::write(out.join("prelude.meta"), prelude.to_bytes()).expect("OUT_DIR is writable");
-    std::fs::write(out.join("prelude.base"), base.to_bytes()).expect("OUT_DIR is writable");
+    std::fs::write(out.join("prelude.base"), base.to_bytes_beside(&library_texts())).expect("OUT_DIR is writable");
     let meta = library.map(|library| library.to_bytes()).unwrap_or_default();
     std::fs::write(out.join("library.meta"), meta).expect("OUT_DIR is writable");
+}
+
+/// The sources that are in Vela besides: its bytecode only names them.
+fn library_texts() -> Vec<&'static vela_vm::Packed> {
+    #[allow(unused_mut)]
+    let mut texts = vec![vela_front::prelude_source()];
+    #[cfg(feature = "node")]
+    texts.extend(vela_node::SOURCES.iter().map(|(_, text)| text));
+    texts
 }
 
 /// The options `Rt` compiles with by default: the library is compiled with them.

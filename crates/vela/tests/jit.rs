@@ -255,7 +255,8 @@ fn random_programs_give_what_node_gives() {
     for (fixture, expected) in fixtures {
         // Programs of functions do more each.
         let count = if fixture.contains("calls") { "160" } else { "400" };
-        for mode in ["0", "hot", "always"] {
+        // The last: without the dispatch loop, which ends the process where that is needed.
+        for mode in ["0", "hot", "always", "only-strict"] {
             let mut vela = std::process::Command::new(env!("CARGO_BIN_EXE_vela"));
             let output = vela.args([fixture, "2", count]).env("VELA_JIT", mode).env("VELA_ERRORS", "node").output().unwrap();
             assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{fixture} {mode}: {}", String::from_utf8_lossy(&output.stderr));

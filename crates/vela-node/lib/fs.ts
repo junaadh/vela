@@ -71,6 +71,7 @@ import {
   customPromisifyArgs as kCustomPromisifyArgsSymbol,
   getLazy,
   kEmptyObject,
+  loadFor,
   promisify,
   SideEffectFreeRegExpPrototypeExec,
   defineLazyProperties,
@@ -1713,13 +1714,14 @@ function ftruncateSync(fd: number, len = 0): void {
   binding.ftruncate(fd, len < 0 ? 0 : len);
 }
 
+const loadCp = loadFor(['cp', 'cpSync'], () => {
+  const cp = require('node:internal/fs/cp/cp') as { cpFn: (...args: unknown[]) => Promise<void> };
+  const { callbackify } = require('node:util');
+  cpFn = callbackify(cp.cpFn);
+  ({ cpSyncFn } = require('node:internal/fs/cp/cp-sync') as { cpSyncFn: CpSyncFn });
+});
 function lazyLoadCp(): void {
-  if (cpFn === undefined) {
-    const cp = require('node:internal/fs/cp/cp') as { cpFn: (...args: unknown[]) => Promise<void> };
-    const { callbackify } = require('node:util');
-    cpFn = callbackify(cp.cpFn);
-    ({ cpSyncFn } = require('node:internal/fs/cp/cp-sync') as { cpSyncFn: CpSyncFn });
-  }
+  if (cpFn === undefined) loadCp();
 }
 
 function lazyLoadRimraf(): void {
@@ -4249,7 +4251,11 @@ function createWriteStream(path: PathLike, options?: unknown): object {
   return new Stream(path, options);
 }
 
-const lazyGlob = getLazy(() => (require('node:internal/fs/glob') as { Glob: GlobConstructor }).Glob);
+// What builds a program finds its files by it, and the test and benchmark runners theirs.
+const lazyGlob = getLazy(loadFor(
+  ['glob', 'globSync', 'vela:build', 'vela:build_run', 'vela:build_workspace', 'node:test', 'node:bench'],
+  () => (require('node:internal/fs/glob') as { Glob: GlobConstructor }).Glob,
+));
 
 function glob(pattern: string | string[], options: GlobOptions | GlobCallback | undefined,
               callback?: GlobCallback): void {

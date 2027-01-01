@@ -14,7 +14,7 @@ import { ownEnvironment, told, workerHooks } from 'node:internal/channel';
 import { ErrorPrepareStackTrace, kEnhanceStackBeforeInspector, prepareStackTraceCallback, systemError, UVException } from 'node:internal/errors';
 import { BuiltinModule } from 'node:internal/bootstrap/realm';
 import { credentialSetters } from 'node:internal/bootstrap/switches/does_own_process_state';
-import { defineLazyProperties, isError } from 'node:internal/util';
+import { defineLazyProperties, isError, loadFor } from 'node:internal/util';
 import { cpuUsage, exit, hrtime, hrtimeBigInt, kill, kNoFailure, memoryUsage, reallyExit, resourceUsage, threadCpuUsage } from 'node:internal/process/per_thread';
 import { startListeningIfSignal, stopListeningIfSignal } from 'node:internal/process/signal';
 import { getStderr, getStdout, type StdioStream } from 'node:internal/process/stdio';
@@ -438,6 +438,14 @@ function defineGlobalLoad(name: string, load: () => unknown): void {
   globalLoads[name] = load;
 }
 
+// What a program runs besides its main file, by how it starts: each under the name that what finds
+// the functions a program can run knows it by (crates/vela-ir/src/reach.rs). One that cannot
+// happen is left out with all it loads, so what only one start needs is loaded there.
+const starts: Record<string, () => void> = { __proto__: null } as unknown as Record<string, () => void>;
+function defineStart(name: string, run: () => void): void {
+  starts[name] = run;
+}
+
 // Node's deprecated `process.binding` (realm.js). Vela has no C++ bindings: only
 // `constants`, which packages still read, made of the public modules' constants. Any other
 // name throws what Node throws for a binding it does not have.
@@ -589,9 +597,8 @@ defineValue('addUncaughtExceptionCaptureCallback', function addUncaughtException
 if (env.VELA_BE_VELA && told.__VELA_WORKER_THREAD_ID === undefined) delete process.env.VELA_BE_VELA;
 
 // Node's process/pre_execution.js `setupChildProcessIpcChannel`.
-// The variables are read behind the proxy, which every start would pay for.
-if (env.NODE_CHANNEL_FD && told.__VELA_WORKER_THREAD_ID === undefined) {
-  const fd = NumberParseInt(env.NODE_CHANNEL_FD, 10);
+defineStart('channel', () => {
+  const fd = NumberParseInt(env.NODE_CHANNEL_FD!, 10);
   // Make sure it's not accidentally inherited by child processes.
   delete process.env.NODE_CHANNEL_FD;
 
@@ -599,14 +606,17 @@ if (env.NODE_CHANNEL_FD && told.__VELA_WORKER_THREAD_ID === undefined) {
   delete process.env.NODE_CHANNEL_SERIALIZATION_MODE;
 
   (require('node:child_process') as typeof import('node:child_process'))._forkChild(fd, serializationMode);
-}
+});
+// The variables are read behind the proxy, which every start would pay for.
+if (env.NODE_CHANNEL_FD && told.__VELA_WORKER_THREAD_ID === undefined) starts.channel();
 
 // Node's process/pre_execution.js `initializeClusterIPC`.
-if (env.NODE_UNIQUE_ID && process.argv[1] && told.__VELA_WORKER_THREAD_ID === undefined) {
+defineStart('clusterWorker', () => {
   (require('node:cluster') as typeof import('node:cluster'))._setupWorker!();
   // Make sure it's not accidentally inherited by child processes.
   delete process.env.NODE_UNIQUE_ID;
-}
+});
+if (env.NODE_UNIQUE_ID && process.argv[1] && told.__VELA_WORKER_THREAD_ID === undefined) starts.clusterWorker();
 
 /** `--report-on-signal`, and below `--report-uncaught-exception`, as the host numbers them (`SWITCHES` in src/report.rs). */
 const kReportsOnSignal = 4;
@@ -1452,6 +1462,7 @@ function emitNotices(): void {
 /** The main file was loaded as `import()` does. */
 let mainImported = false;
 const contextify = internalBinding('contextify');
+const loadVm = loadFor(['wrap', 'wrapper'], () => require('node:internal/vm') as typeof import('node:internal/vm'));
 setLoaderHost({
   builtin: (id) => process.getBuiltinModule(id),
   resolve: (request, directory, conditions, from) => {
@@ -1463,7 +1474,7 @@ setLoaderHost({
   cwd: () => process.cwd(),
   read: (filename) => require('node:fs').readFileSync(filename, 'utf8'),
   script: (source, filename) => {
-    const { makeContextifyScript, runScriptInThisContext } = require('node:internal/vm') as typeof import('node:internal/vm');
+    const { makeContextifyScript, runScriptInThisContext } = loadVm();
     const script = makeContextifyScript(
       source, filename, 0, 0, undefined, false, undefined, Symbol(filename),
       (specifier, _, importAttributes) => contextify.importFrom(specifier, importAttributes, filename),
@@ -1534,15 +1545,12 @@ if (getOptionValue('--pending-deprecation')) {
   });
 }
 
-// What a program runs besides its main file, by how it starts: each under the name that what finds
-// the functions a program can run knows it by (crates/vela-ir/src/reach.rs). One that cannot
-// happen is left out with all it loads, so what only one start needs is loaded there.
-const starts: Record<string, () => void> = { __proto__: null } as unknown as Record<string, () => void>;
-function defineStart(name: string, run: () => void): void {
-  starts[name] = run;
-}
 defineStart('repl', () => {
   require('node:internal/main/repl');
+});
+// What the files an executable holds are to `node:fs`.
+defineStart('files', () => {
+  (require('node:internal/vfs/sea') as typeof import('node:internal/vfs/sea')).initSeaVfs();
 });
 defineStart('embedding', () => {
   require('node:internal/main/embedding');
@@ -1697,7 +1705,7 @@ function startMain(): void {
     if (told.__VELA_WORKER_THREAD_ID === undefined && isExperimentalSeaWarningNeeded()) {
       (require('node:internal/util') as typeof import('node:internal/util')).emitExperimentalWarning('Single executable application');
     }
-    (require('node:internal/vfs/sea') as typeof import('node:internal/vfs/sea')).initSeaVfs();
+    starts.files();
   }
   initializePermission();
   emitNotices();
@@ -1758,4 +1766,7 @@ function startMain(): void {
 }
 
 // Its load tells the parent that the worker runs, before the worker's own code does.
-if (told.__VELA_WORKER_THREAD_ID !== undefined) require('node:worker_threads');
+defineStart('worker', () => {
+  require('node:worker_threads');
+});
+if (told.__VELA_WORKER_THREAD_ID !== undefined) starts.worker();

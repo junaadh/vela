@@ -11,6 +11,8 @@
 //! for, is the interpreter's: the code leaves there, and has an entry after it, where the
 //! interpreter finds an `Insn::Loop` again.
 
+use super::only::{Did, Place};
+use super::steps::{collect, refuel};
 use super::*;
 use crate::heap::direct::{Direct, Entry};
 use crate::heap::targets::Target as Known;
@@ -31,13 +33,10 @@ pub use examples::{Found, Guess, Guesses, Hint, Inline, moved};
 pub const ABOVE: usize = 32;
 /// In the number of an `Insn::Loop`: it is the entry of a function's code.
 pub(crate) const ENTRY: u32 = 1 << 31;
-/// How many calls of compiled code are on the machine's stack at most: the interpreter's frames
-/// have no such limit, and code leaves when it is reached.
-const NESTED: usize = 512;
 /// How many calls a generator has room for at least, once its code was called.
-const CALLS_OF_ONE: usize = 8;
+pub(super) const CALLS_OF_ONE: usize = 8;
 /// How many registers a stack has above a frame that code left often at a call.
-const ROOM: usize = ABOVE + 256;
+pub(super) const ROOM: usize = ABOVE + 256;
 /// The same, with [ENTRY]: at a function's first instruction, for when it first runs.
 pub(crate) const FIRST: u32 = 1 << 30;
 /// How often a function is seen where time goes before it is compiled.
@@ -111,7 +110,8 @@ pub mod left {
     pub const YIELDED: u64 = 1;
 }
 
-/// What the code calls. None of these runs JavaScript or collects.
+/// What the code calls. None of these runs JavaScript or collects, but [Helpers::host] and
+/// [Helpers::collect].
 pub type Helper = extern "C" fn(*mut Context, u64, u64, u64) -> u64;
 
 #[repr(C)]
@@ -208,6 +208,12 @@ pub struct Helpers {
     /// A call that [Helpers::call_other] answered [helpers::BODY]: the instruction after it, the
     /// frame, and the slot for the result in the high half. As [Helpers::native] answers.
     pub body: Helper,
+    /// More steps where there are none, and the first says how many of them are still to be spent
+    /// for what asks: 0 when the code has to leave for them.
+    pub refuel: Helper,
+    /// Collects before the instruction that the first says, of the frame at the second: 0 when that
+    /// is done, or the code has to leave.
+    pub collect: Helper,
 }
 
 pub mod helpers {
@@ -226,7 +232,7 @@ pub mod helpers {
     pub const STEPS: u64 = 3;
 }
 
-static HELPERS: Helpers = Helpers { unit_at, length, same, alike, free, truthy, is, property, method, set_property, look_up, call_other, push, getter, construct_super, make, add, rest, element, set_element, construct, constructed, super_property, asks: ASKS, define_property, find_case, try_enter, try_exit, plain_array, spread, step_into, step_over, step_back, step_left, native, host, copy_properties, body };
+static HELPERS: Helpers = Helpers { unit_at, length, same, alike, free, truthy, is, property, method, set_property, look_up, call_other, push, getter, construct_super, make, add, rest, element, set_element, construct, constructed, super_property, asks: ASKS, define_property, find_case, try_enter, try_exit, plain_array, spread, step_into, step_over, step_back, step_left, native, host, copy_properties, body, refuel, collect };
 
 /// In the order of [Ask].
 const ASKS: [Helper; Ask::COUNT] =
@@ -716,7 +722,7 @@ extern "C" fn join(context: *mut Context, a: u64, b: u64, _: u64) -> u64 {
 /// # Safety
 ///
 /// As [heap].
-unsafe fn vm<'a>(context: *mut Context, at: u64) -> Option<&'a mut Vm> {
+pub(super) unsafe fn vm<'a>(context: *mut Context, at: u64) -> Option<&'a mut Vm> {
     // SAFETY: the context is the running code's own, and nothing else has the `Vm` while it runs.
     let (context, vm) = unsafe { (&*context, &mut *(*context).vm.cast::<Vm>()) };
     if context.visiting != 0 {
@@ -829,10 +835,11 @@ fn after_javascript(context: &mut Context, vm: &mut Vm, gave: Result<Val, RunErr
     let (regs, sites) = (vm.regs.as_mut_ptr().cast::<u64>(), vm.sites.as_mut_ptr().cast::<u8>().cast_const());
     let nests = context.deepest - context.depth;
     let stays = regs == context.regs && sites == context.sites && context.inherited == u64::from(vm.heap.proto_indices) && !vm.realms;
-    if regs != context.regs {
+    // Code leaves for any of them: a collection, which the same answer is for, it may stay for.
+    if !stays && context.moved.is_null() {
         context.moved = context.regs;
-        context.regs = regs;
     }
+    context.regs = regs;
     vm.reserve(top + ABOVE);
     context.last_top = regs.wrapping_add(vm.regs.len() - ABOVE);
     context.frames = vm.frames.as_mut_ptr().cast();
@@ -845,7 +852,7 @@ fn after_javascript(context: &mut Context, vm: &mut Vm, gave: Result<Val, RunErr
 }
 
 /// How many slots the frame of the function around instruction `at` has.
-fn frame_of(program: &Program, at: u64) -> usize {
+pub(super) fn frame_of(program: &Program, at: u64) -> usize {
     program.frame_at(at as u32 as usize).expect("it is of a function with code") as usize
 }
 
@@ -932,6 +939,7 @@ fn visit(context: *mut Context, iterator: Val, sent: Val, looped: bool) -> u64 {
         // SAFETY: the constants of code that is there start with the slots of its frame.
         || unsafe { *way.constants } != u64::from(task.top)
         || visits.len() == VISITS
+        || vela_sys::stack::here() as u64 <= context.lowest
         || context.steps == 0
         || context.depth >= context.deepest
         || context.depth + context.below >= context.most
@@ -962,7 +970,7 @@ fn visit(context: *mut Context, iterator: Val, sent: Val, looped: bool) -> u64 {
     });
     let regs: *mut u64 = task.regs.as_mut_ptr().cast();
     context.visiting += 1;
-    // What may still be nested on the machine's stack is what was left of it.
+    // No more than could still be called from the stack before.
     let nests = context.deepest - context.depth - 1;
     context.below += context.depth + 1;
     context.regs = regs;
@@ -1202,10 +1210,13 @@ extern "C" fn look_up(context: *mut Context, callee: u64, _: u64, _: u64) -> u64
 /// # Safety
 ///
 /// As [heap].
-unsafe fn made(context: *mut Context, heap: &mut Heap) {
+pub(super) unsafe fn made(context: *mut Context, heap: &mut Heap) {
     // SAFETY: the context is the running code's own.
     let context = unsafe { &mut *context };
     context.values = heap.slots.data.as_mut_ptr().cast();
+    // Before the first array or object there is no room reserved for them, nor a place to tell.
+    context.arrays = heap.arrays.start_mut().cast();
+    context.objects = heap.objects.start_mut().cast();
     context.captured = heap.captured.data.as_ptr();
     context.chains = heap.chain_counts();
     context.due = heap.due().into();
@@ -1623,7 +1634,7 @@ fn read_by_getter(program: &Program, sites: &[Site], pc: usize, from: i32, names
 
 /// Where the interpreter may go on after the instruction at `pc`, which is left to it: `None` for
 /// one that no code can be around.
-fn after_left(program: &Program, pc: usize) -> Option<Vec<usize>> {
+pub(super) fn after_left(program: &Program, pc: usize) -> Option<Vec<usize>> {
     let to = |offset: i16| target(pc, offset.into());
     Some(match program.insn(pc)? {
         Insn::Undecoded {} => return None,
@@ -1665,23 +1676,32 @@ impl Region {
     /// All of function `info`, but for what is declined: that is left to the interpreter. `declined` says
     /// so of an instruction, or nothing when what the `sites` found is not to count either.
     pub(super) fn of_function(program: &Program, sites: &[Site], info: FuncInfo, declined: impl Fn(usize) -> Option<bool>) -> Option<Self> {
-        if info.forwarding || info.entry == FuncInfo::LATER || info.frame > 1 << 12 {
+        // What calls it has 16 bits for the size of its frame.
+        if info.entry == FuncInfo::LATER || info.frame > u16::MAX.into() {
             return None;
         }
         let start = info.entry as usize;
-        // A constructor that only stores is run without a frame, by looking at its code.
-        if matches!(program.insn(start)?, Insn::This { stores, .. } if stores != crate::load::NO_INIT) {
+        // Where the interpreter runs what code does not, it does these better: one that only passes
+        // its call on leaves at once, and a constructor that only stores is run without a frame.
+        let whole_way = one::everywhere();
+        if !whole_way && (info.forwarding || info.frame > 1 << 12 || only_stores(program.insn(start)?)) {
             return None;
         }
         let mut names = Names::whole(sites);
         let mut found: BTreeMap<usize, Vec<Step>> = BTreeMap::new();
         let mut entries = BTreeSet::new();
+        let mut quiet = BTreeSet::new();
         let mut next = vec![start];
         while let Some(pc) = next.pop() {
             if found.contains_key(&pc) {
                 continue;
             }
             let from = place(pc, start);
+            // There is no room for more: what is not looked at yet is done by itself.
+            if found.len() >= MOST_OF_ALL || entries.len() >= MOST_OF_ALL {
+                found.insert(pc, vec![Step { from, leave: from, op: Op::Leave }]);
+                continue;
+            }
             // A property that is an accessor, as far as is known, is a call.
             let known = declined(pc);
             let gets = known.and_then(|_| read_by_getter(program, sites, pc, from, &mut names));
@@ -1735,12 +1755,18 @@ impl Region {
                     vec![Step { from, leave: from, op }]
                 }
             };
+            if one::everywhere() {
+                let after = one::after_left_alone(program, pc, start, &steps);
+                quiet.extend(&after);
+                next.extend(after);
+            }
             // The interpreter is at a loop's start when that had no steps left.
             for to in steps.iter().flat_map(|step| step.op.targets()).filter(|&to| to <= from) {
                 entries.insert(start.wrapping_add_signed(to as isize));
             }
             found.insert(pc, steps);
-            if found.len() > MOST {
+            // One with more would keep others waiting for long.
+            if !whole_way && found.len() > MOST {
                 return None;
             }
         }
@@ -1750,7 +1776,10 @@ impl Region {
             places.insert(place(pc, start), all.len() as u32);
             all.extend(steps);
         }
-        let entries: Vec<i32> = entries.into_iter().map(|pc| place(pc, start)).collect();
+        let quiet: Vec<i32> = quiet.difference(&entries).map(|&pc| place(pc, start)).collect();
+        let mut entries: Vec<i32> = entries.into_iter().map(|pc| place(pc, start)).collect();
+        entries.extend(&quiet);
+        entries.sort_unstable();
         let mut labels: BTreeSet<i32> = all.iter().flat_map(|step| step.op.targets()).collect();
         labels.extend(names.switches.iter().flat_map(|table| table.cases.iter().map(|&(_, to)| to).chain([table.default])));
         labels.extend(&entries);
@@ -1758,7 +1787,7 @@ impl Region {
         let labels = labels.into_iter().filter_map(|to| Some((to, *places.get(&to)?))).collect();
         // Every slot is in the frame the code is entered with.
         let used = all.iter().flat_map(|step| step.op.sources().chain(step.op.dst())).max().map_or(0, |slot| u32::from(slot) + 1);
-        if used > info.frame || names.lists.len() > MOST || names.lists.iter().any(|&slot| u32::from(slot) >= info.frame) || entries.len() >= usize::from(u16::MAX) - 2 {
+        if used > info.frame || (!one::everywhere() && names.lists.len() > MOST) || names.lists.iter().any(|&slot| u32::from(slot) >= info.frame) || entries.len() >= usize::from(u16::MAX) - 2 {
             return None;
         }
         let function = Frame { params: info.params, captures: info.captures, cleared: info.cleared, slots: info.frame, counting: info.counting };
@@ -1770,6 +1799,7 @@ impl Region {
             sites: names.used,
             function: Some(function),
             entries,
+            quiet,
             lists: names.lists,
             switches: names.switches,
             values: names.values,
@@ -1782,6 +1812,9 @@ impl Region {
     /// before it leaves, also round a loop.
     fn worth(&self, place: i32) -> bool {
         const FEW: u32 = 16;
+        if self.quiet.binary_search(&place).is_ok() {
+            return false;
+        }
         let label = |place: i32| self.labels.binary_search_by_key(&place, |&(place, _)| place).ok().map(|at| self.labels[at].1 as usize);
         // Where there is more to look at, and how many steps that is on.
         let mut next: Vec<(usize, u32)> = label(place).map(|at| (at, 0)).into_iter().collect();
@@ -1807,6 +1840,11 @@ impl Region {
         }
         false
     }
+}
+
+/// Whether `insn`, a function's first, says that it only stores (see [crate::load::stores]).
+fn only_stores(insn: Insn) -> bool {
+    matches!(insn, Insn::This { stores, .. } if stores != crate::load::NO_INIT)
 }
 
 /// What of a function compiled code leaves to the interpreter ([Program::left_out]).
@@ -1945,6 +1983,11 @@ pub(crate) enum Out {
     /// The last frame of the run returned this, and the run is over: a task that it was has ended.
     Last(Val),
     NoSteps { from: usize, to: usize },
+    /// Of [Vm::run_only]: the dispatch loop does the instruction.
+    Alone(usize),
+    /// The same: the run is over, with this, or with `Heap::failed`, which nothing in it catches.
+    Ended(Val),
+    Uncaught,
 }
 
 impl Functions {
@@ -1982,6 +2025,8 @@ impl Functions {
         let start = asked.entry as usize;
         let constants = constants(region);
         let mut made = Made { _native: native, constants, steps: region.steps.len() as u32, tight: None, patched: Vec::new(), ways: Vec::new() };
+        // A `new` without a frame reads the instructions of one that only stores.
+        let is_read = code.get(start).is_some_and(|cell| only_stores(cell.get()));
         let all = region.entries.iter().enumerate().map(|(at, &to)| (to, ways::ENTRIES + at as u64));
         // Its start last: that one is a call's, also when a jump goes there.
         for (to, way) in all.chain([(0, ways::CALL)]) {
@@ -1990,7 +2035,7 @@ impl Functions {
             slot.set(Way { code: body as u64 | way << ways::SHIFT, constants: made.constants.as_ptr() });
             made.ways.push(pc as u32);
             let insn = cell.get();
-            if !matches!(insn, Insn::Loop { .. }) && region.worth(to) && self.patch(cell, 0) {
+            if !is_read && !matches!(insn, Insn::Loop { .. }) && region.worth(to) && self.patch(cell, 0) {
                 made.patched.push((pc as u32, insn));
             }
         }
@@ -2080,8 +2125,7 @@ impl Program {
             // Those that are read when they run, and those run by looking at them.
             let stays = match cell.get() {
                 Insn::Undecoded {} | Insn::Loop { .. } => true,
-                Insn::This { stores, .. } => stores != crate::load::NO_INIT,
-                _ => false,
+                insn => only_stores(insn),
             };
             if !stays && !self.natives.functions.patch(cell, FIRST) {
                 return;
@@ -2141,13 +2185,13 @@ impl Vm {
 
     /// Functions `which` were added to `program`, or it is about to start.
     pub(crate) fn await_first_run(&self, program: &Program, which: std::ops::Range<usize>) {
-        if self.tier.as_ref().is_some_and(|tier| tier.compiler.has_ahead()) {
+        if self.tier.as_ref().is_some_and(|tier| tier.when.is_only() || tier.compiler.has_ahead()) {
             program.await_first_run(which);
         }
     }
 
     /// The function whose first instruction is at `pc` runs for the first time: it gets the code that
-    /// was made for it ahead of time.
+    /// was made for it ahead of time. With [When::Only] it is made now when there is none.
     #[cold]
     #[inline(never)]
     pub(crate) fn first_run(&mut self, program: &Program, pc: usize) {
@@ -2155,13 +2199,37 @@ impl Vm {
         program.code[pc].set(program.known(pc));
         let Some(tier) = &mut self.tier else { return };
         let Some(info) = program.func_at(pc).and_then(|func| program.funcs.get(func as usize)) else { return };
+        let asked = Asked { program: functions.id(), entry: info.get().entry };
+        if tier.when.is_only() {
+            functions.state.borrow_mut().heat.insert(asked.entry, (WARM, 0));
+        }
         // As when it was made: nothing is known of what its sites find.
         let Some(region) = Region::of_function(program, &self.sites, info.get(), |_| None) else { return };
         if let Some(native) = tier.compiler.ahead(&region) {
-            let asked = Asked { program: functions.id(), entry: info.get().entry };
             functions.state.borrow_mut().heat.insert(asked.entry, (WARM, 0));
             functions.install(&program.code, asked, &region, native);
+        } else if tier.when.is_only() {
+            tier.compiler.ask(asked, region, true);
+            tier.put_made(program);
         }
+    }
+
+    /// Has the function around `pc`, which [Vm::run_only] came to, read and compiled if it was not.
+    pub(super) fn code_here(&mut self, program: &Program, pc: usize) -> Result<(), RunError> {
+        if matches!(program.code.get(pc).map(Cell::get), Some(Insn::Undecoded {})) {
+            self.read_to_run(program, pc)?;
+        }
+        let functions = &program.natives.functions;
+        if functions.way(pc).code != 0 {
+            return Ok(());
+        }
+        let Some(info) = program.func_at(pc).and_then(|func| program.funcs.get(func as usize)) else { return Ok(()) };
+        let entry = info.get().entry;
+        let asked = functions.state.borrow().heat.get(&entry).is_some_and(|&(seen, _)| seen >= WARM);
+        if !asked {
+            self.first_run(program, entry as usize);
+        }
+        Ok(())
     }
 
     /// A run at `pc` has just taken more steps: what was compiled since is put in place, and
@@ -2178,18 +2246,7 @@ impl Vm {
         let pc = called.unwrap_or(pc);
         let Some(tier) = &mut self.tier else { return };
         let functions = &program.natives.functions;
-        let id = functions.id();
-        while let Some(done) = tier.compiler.finished() {
-            tier.ready.push(done);
-        }
-        for (asked, region, native) in tier.ready.extract_if(.., |(asked, ..)| asked.program == id) {
-            if let Some(native) = native {
-                match region.guesses {
-                    Some(_) => functions.install_tight(asked, &region, native),
-                    None => functions.install(&program.code, asked, &region, native),
-                }
-            }
-        }
+        tier.put_made(program);
         // A run takes its first steps before any time went into it.
         let left = self.heap.steps.saturating_add(steps);
         let spent = tier.sampled.saturating_sub(left);
@@ -2247,9 +2304,10 @@ impl Vm {
         self.ask_for(program, info.get());
     }
 
-    /// Asks for the code of function `info`, which is gone into often, if nothing did.
+    /// Asks for the code of function `info`, which is gone into often, if nothing did. With
+    /// [When::Only] each gets it where it first runs ([Vm::code_here]).
     fn ask_for(&mut self, program: &Program, info: FuncInfo) {
-        let Some(tier) = &mut self.tier else { return };
+        let Some(tier) = self.tier.as_mut().filter(|tier| !tier.when.is_only()) else { return };
         {
             let mut state = program.natives.functions.state.borrow_mut();
             let (seen, _) = state.heat.entry(info.entry).or_default();
@@ -2267,7 +2325,8 @@ impl Vm {
     #[inline(never)]
     fn decline(&mut self, program: &Program, pc: usize) {
         let functions = &program.natives.functions;
-        let Some(tier) = &mut self.tier else { return };
+        // With [When::Only] all code stays as it is.
+        let Some(tier) = self.tier.as_mut().filter(|tier| !tier.when.is_only()) else { return };
         let Some(info) = program.func_at(pc).and_then(|func| program.funcs.get(func as usize)) else { return };
         {
             let mut state = functions.state.borrow_mut();
@@ -2294,6 +2353,10 @@ impl Vm {
     /// has. `None`: it is the interpreter's, which collects first when that is due.
     #[inline]
     fn goes_on(&mut self, program: &Program, limits: &Limits, context: &mut Context, at: usize, (base, top): (usize, usize)) -> Option<Way> {
+        if program.natives.functions.way(at).code == 0 && self.runs_only() {
+            // What fails here fails again in [Vm::run_only], which has the error thrown.
+            let _ = self.code_here(program, at);
+        }
         self.reserve(top + ABOVE);
         self.stack_of(context, limits, base..top);
         // SAFETY: the context is the one of the code that runs.
@@ -2319,7 +2382,7 @@ impl Vm {
         context.frames = self.frames.as_mut_ptr().cast();
         let depth = self.frames.len();
         context.depth = depth as u64;
-        context.deepest = self.frames.capacity().min(limits.call_depth).min(depth + NESTED) as u64;
+        context.deepest = self.frames.capacity().min(limits.call_depth) as u64;
         context.below = self.outer_depth as u64;
         // What was called may have loaded a file.
         (context.sites, context.site_count) = (self.sites.as_mut_ptr().cast(), self.sites.len() as u64);
@@ -2444,6 +2507,14 @@ impl Vm {
             self.fault_pc = pc;
             return Some(self.throw_value(program, self.regs[base + src as usize], *limits));
         }
+        // Done whole, and back here at the instruction after it, or in what it resumed.
+        if matches!(insn, Insn::Resume { .. }) {
+            return match self.switch_stack(program, limits, insn, Place { pc, base, top }) {
+                Ok(Did::At(Place { pc, base, top })) => Some(Ok((pc, base, top))),
+                Ok(_) => None,
+                Err(error) => Some(Err(error)),
+            };
+        }
         // The last frame of a run ends that.
         if self.frames.is_empty() && !(self.in_task() && self.heap.tasks.items[*self.heap.tasks.running.last()? as usize].resumer.ret_pc != u32::MAX) {
             return None;
@@ -2475,6 +2546,7 @@ impl Vm {
         if *top - *base != slots {
             return None;
         }
+        let lowest = super::fails::lowest()?;
         self.reserve(*top + ABOVE);
         let depth = self.frames.len();
         // As many as there is memory for: more may be made on the way.
@@ -2497,7 +2569,7 @@ impl Vm {
             last_top: unsafe { regs.add(self.regs.len() - ABOVE) },
             frames: self.frames.as_mut_ptr().cast(),
             depth: depth as u64,
-            deepest: self.frames.capacity().min(limits.call_depth).min(depth + NESTED) as u64,
+            deepest: self.frames.capacity().min(limits.call_depth) as u64,
             this: (&raw mut self.this_arg).cast(),
             callee: (&raw mut self.callee).cast(),
             mode: (&raw mut self.resume_mode).cast(),
@@ -2525,6 +2597,7 @@ impl Vm {
             helpers: &HELPERS,
             strs: program.pool().strs.as_ptr().cast(),
             handlers: (&raw mut self.handlers).cast(),
+            lowest,
             ..Context::NONE
         };
         // SAFETY: `Native::of_function`'s contract, as in what follows: where there is code there
@@ -2635,7 +2708,8 @@ impl Vm {
             at = next;
             // The interpreter goes through an array quicker than this, for a callback that is not
             // worth going into.
-            let small = !matches!(program.code.get(at).map(Cell::get), Some(Insn::Loop { .. }))
+            let small = !self.runs_only()
+                && !matches!(program.code.get(at).map(Cell::get), Some(Insn::Loop { .. }))
                 && self.frames.last().is_some_and(|frame| matches!(program.insn(frame.ret_pc as usize), Some(Insn::EachNext { .. })));
             match self.goes_on(program, limits, &mut context, at, (base, top)) {
                 Some(next) if !small => way = next,
@@ -2670,12 +2744,31 @@ impl Vm {
     }
 }
 
+impl Tier {
+    /// Puts the functions of `program` in place that were made since.
+    fn put_made(&mut self, program: &Program) {
+        let functions = &program.natives.functions;
+        let id = functions.id();
+        while let Some(done) = self.compiler.finished() {
+            self.ready.push(done);
+        }
+        for (asked, region, native) in self.ready.extract_if(.., |(asked, ..)| asked.program == id) {
+            if let Some(native) = native {
+                match region.guesses {
+                    Some(_) => functions.install_tight(asked, &region, native),
+                    None => functions.install(&program.code, asked, &region, native),
+                }
+            }
+        }
+    }
+}
+
 /// Asks for the code of function `info`.
 fn ask(tier: &mut Tier, program: &Program, sites: &[Site], info: FuncInfo) {
     let functions = &program.natives.functions;
     let declined = |pc: usize| Some(functions.state.borrow().declined.contains_key(&(pc as u32)));
     let Some(region) = Region::of_function(program, sites, info, declined) else { return };
-    tier.compiler.ask(Asked { program: functions.id(), entry: info.entry }, region, tier.when == When::Always);
+    tier.compiler.ask(Asked { program: functions.id(), entry: info.entry }, region, tier.when != When::Hot);
 }
 
 /// Where the fields are of what a call reads and writes (see [super::layout]).

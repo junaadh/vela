@@ -3,30 +3,59 @@
 //! [Codegen] turns a [Region] into bytes that run anywhere in memory: the code calls nothing and
 //! names no address. So there is one compiler for two uses: [Jit] puts the bytes where they
 //! can run as soon as the interpreter finds a loop hot, and an [Archive] keeps them, made ahead
-//! of time, until it does.
+//! of time, until it does. [Ahead] only finds and runs what an archive has: it is all that a
+//! program needs whose code was all made ahead. Without the feature `compile` there is no more than
+//! that, and no Cranelift.
 
+mod ahead;
 mod archive;
+#[cfg(feature = "compile")]
 mod foreign;
+#[cfg(feature = "compile")]
+mod kept;
+#[cfg(feature = "compile")]
 mod kinds;
+#[cfg(feature = "compile")]
 mod functions;
+mod library;
+#[cfg(feature = "compile")]
 mod lower;
+#[cfg(feature = "compile")]
 mod stubs;
+#[cfg(feature = "compile")]
 mod tight;
+#[cfg(feature = "compile")]
 mod worker;
+#[cfg(feature = "compile")]
 mod webs;
 
-pub use archive::{Archive, name_of, stamp};
-pub use foreign::Functions;
+pub use archive::{Archive, Part, list_of, name_of, stamp};
+#[cfg(feature = "compile")]
+pub use kept::{compile, library};
+pub use library::Functions;
+pub use ahead::Ahead;
 
+#[cfg(feature = "compile")]
+use ahead::{Stubs, of_loop};
+#[cfg(feature = "compile")]
 use cranelift_codegen::settings::{self, Configurable};
+#[cfg(feature = "compile")]
 use cranelift_codegen::{Context, control::ControlPlane, isa::OwnedTargetIsa};
+#[cfg(feature = "compile")]
 use cranelift_frontend::FunctionBuilderContext;
+#[cfg(feature = "compile")]
 use vela_sys::executable::Executable;
+#[cfg(feature = "compile")]
 use std::collections::VecDeque;
+#[cfg(feature = "compile")]
+use std::rc::Rc;
+#[cfg(feature = "compile")]
 use std::sync::Arc;
-use vela_vm::tier::{Asked, Compiler, Entry, Native, Region, Seen};
+#[cfg(feature = "compile")]
+use vela_vm::tier::{Asked, Compiler, Native, Region, Seen};
 
 /// The processor code is for.
+#[cfg(feature = "compile")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Processor {
     /// This one, with all it can do.
@@ -36,12 +65,14 @@ pub enum Processor {
 }
 
 /// Compiles regions.
+#[cfg(feature = "compile")]
 pub struct Codegen {
     isa: OwnedTargetIsa,
     context: Context,
     builder: FunctionBuilderContext,
 }
 
+#[cfg(feature = "compile")]
 impl Codegen {
     /// `None` on an architecture there is no code for.
     pub fn new(processor: Processor) -> Option<Self> {
@@ -78,7 +109,10 @@ impl Codegen {
             Some(guesses) => tight::lower(region, guesses, &*self.isa, &mut self.context.func)?,
             None => functions::lower(region, &*self.isa, &mut self.context.func, &mut self.builder)?,
         }
-        self.bytes()
+        let code = self.bytes()?;
+        // One that takes more of the thread's stack than calls look ahead for is not made.
+        let frame = self.context.compiled_code()?.buffer.frame_layout()?.frame_to_fp_offset;
+        (frame as usize <= vela_vm::tier::LARGEST).then_some(code)
     }
 
     /// What the code of all functions goes to ([stubs]): where each is, then all of them.
@@ -98,43 +132,19 @@ impl Codegen {
 }
 
 /// At what multiples code may start.
+#[cfg(feature = "compile")]
 const ALIGNED: usize = 16;
-
-/// What functions share, where it can run.
-struct Stubs {
-    places: Box<[*const u8]>,
-    _code: Executable,
-}
-
-// SAFETY: the addresses are of memory that only it has and nothing writes.
-unsafe impl Send for Stubs {}
-// SAFETY: as above.
-unsafe impl Sync for Stubs {}
-
-impl Stubs {
-    fn new(bytes: &[u8]) -> Option<Self> {
-        let code = Executable::new(bytes).ok()?;
-        let place = |at: &[u8]| {
-            let at = u64::from_le_bytes(at.try_into().ok()?) as usize;
-            bytes.get(at..)?;
-            // SAFETY: inside the memory, which has all of the bytes.
-            Some(unsafe { code.as_ptr().add(at) })
-        };
-        let places = bytes.get(..stubs::WRITTEN.len() * 8)?.chunks(8).map(place).collect::<Option<_>>()?;
-        Some(Self { places, _code: code })
-    }
-}
 
 /// The compiler of a [vela_vm::Vm]: takes a loop's code from the archive when it is there, and
 /// makes it otherwise.
+#[cfg(feature = "compile")]
 #[derive(Default)]
 pub struct Jit {
     /// Made when first needed: most programs are over before that.
     codegen: Option<Codegen>,
-    archive: Option<Archive>,
-    /// Whether loops not in the archive are left to the interpreter.
-    only_archive: bool,
-    /// What functions share, from the first on.
+    /// What is taken from the archive.
+    ahead: Ahead,
+    /// What functions share, from the first on that is made here.
     stubs: Option<Arc<Stubs>>,
     /// Makes functions, from the first on.
     worker: Option<worker::Worker>,
@@ -142,16 +152,11 @@ pub struct Jit {
     done: VecDeque<(Asked, Region, Option<Native>)>,
 }
 
+#[cfg(feature = "compile")]
 impl Jit {
     /// One that looks in `archive` first.
-    pub fn with_archive(archive: Archive) -> Self {
-        Self { archive: Some(archive), ..Self::default() }
-    }
-
-    /// Makes no code: what is not in the archive stays with the interpreter.
-    pub fn only_archive(mut self) -> Self {
-        self.only_archive = true;
-        self
+    pub fn new(archive: Option<Rc<Archive>>) -> Self {
+        Self { ahead: Ahead::new(archive), ..Self::default() }
     }
 
     /// Has `made` where they can run, all in one place.
@@ -178,14 +183,6 @@ impl Jit {
     }
 
     fn code(&mut self, region: &Region, seen: &Seen) -> Option<Executable> {
-        // What was made ahead of time guessed, wrongly when it is asked for again.
-        if !seen.again
-            && let Some(code) = self.archive.as_ref().and_then(|archive| archive.get(region)) {
-            return Executable::new(code).ok();
-        }
-        if self.only_archive {
-            return None;
-        }
         if self.codegen.is_none() {
             self.codegen = Codegen::new(Processor::This);
         }
@@ -193,51 +190,41 @@ impl Jit {
     }
 }
 
+#[cfg(feature = "compile")]
 impl Compiler for Jit {
     fn compile(&mut self, region: &Region, seen: &Seen) -> Option<Native> {
+        if let Some(native) = self.ahead.compile(region, seen) {
+            return Some(native);
+        }
         let code = self.code(region, seen)?;
-        // SAFETY: the bytes are a function of this type: `Codegen` made them, now or for the
-        // archive (see `Archive::read`).
-        let entry = unsafe { std::mem::transmute::<*const u8, Entry>(code.as_ptr()) };
-        // SAFETY: the code is this region's, and `lower` makes what `Native::new` asks for.
-        // Moving `code` leaves its mapping where it is.
-        Some(unsafe { Native::new(entry, Box::new(code)) })
+        // SAFETY: `Codegen` made it, of this region.
+        Some(unsafe { of_loop(code) })
     }
 
     fn has_ahead(&self) -> bool {
-        self.archive.is_some()
+        self.ahead.has_ahead()
+    }
+
+    fn library(&self) -> Option<&[u8]> {
+        self.ahead.library()
     }
 
     fn ahead(&mut self, region: &Region) -> Option<Native> {
-        let archive = self.archive.as_ref()?;
-        let (code, kept) = archive.placed(region)?;
-        if self.stubs.is_none() {
-            self.stubs = Stubs::new(archive.stubs()?).map(Arc::new);
-        }
-        let stubs = self.stubs.clone()?;
-        // SAFETY: the archive has the code of this region, a function, there (see `Archive::read`
-        // and `Archive::of_parts`), for as long as what is kept.
-        Some(unsafe { Native::of_function(stubs.places.as_ptr(), code, Box::new((kept, stubs))) })
+        self.ahead.ahead(region)
     }
 
     fn ask(&mut self, asked: Asked, region: Region, now: bool) {
-        // What guesses is of this run alone.
-        let archive = self.archive.as_ref().filter(|_| region.guesses.is_none());
-        if let Some((code, stubs)) = archive.and_then(|archive| Some((archive.get(&region)?, archive.stubs()?))) {
-            if self.stubs.is_none() {
-                self.stubs = Stubs::new(stubs).map(Arc::new);
-            }
-            return self.place(vec![(asked, region, Some(code.to_vec()))]);
-        }
-        if self.only_archive {
-            return;
+        if let Some(native) = self.ahead.ahead(&region) {
+            return self.done.push_back((asked, region, Some(native)));
         }
         if now {
             if self.codegen.is_none() {
                 self.codegen = Codegen::new(Processor::This);
             }
             if self.stubs.is_none() {
-                self.stubs = self.codegen.as_mut().and_then(Codegen::stubs).and_then(|stubs| Stubs::new(&stubs)).map(Arc::new);
+                // One set of them for all functions of a program.
+                let made = || self.codegen.as_mut().and_then(Codegen::stubs).and_then(|stubs| Stubs::new(&stubs)).map(Arc::new);
+                self.stubs = self.ahead.stubs().or_else(made);
             }
             let code = self.codegen.as_mut().and_then(|codegen| codegen.compile(&region, None));
             return self.place(vec![(asked, region, code)]);
@@ -256,7 +243,7 @@ impl Compiler for Jit {
             && let Some(made) = worker.made()
         {
             if self.stubs.is_none() {
-                self.stubs = worker.stubs().and_then(|stubs| Stubs::new(&stubs)).map(Arc::new);
+                self.stubs = self.ahead.stubs().or_else(|| worker.stubs().and_then(|stubs| Stubs::new(&stubs)).map(Arc::new));
             }
             self.place(made);
         }

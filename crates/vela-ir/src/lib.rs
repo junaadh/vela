@@ -5,7 +5,10 @@
 
 pub mod ffi;
 pub mod json;
+mod packed;
 pub mod reach;
+
+pub use packed::{HostText, Packed};
 
 use rustc_hash::FxHashMap as HashMap;
 use std::fmt;
@@ -35,6 +38,8 @@ pub enum FileText {
     /// Bytes built into Vela (its library's sources), read as text only where asked: a
     /// program that never prints the library's functions never reads them.
     Built(&'static [u8]),
+    /// The same, packed.
+    Packed(&'static Packed),
 }
 
 impl FileText {
@@ -43,6 +48,7 @@ impl FileText {
         match self {
             FileText::Shared(text) => text.get(range),
             FileText::Built(bytes) => std::str::from_utf8(bytes.get(range)?).ok(),
+            FileText::Packed(text) => text.get(range),
         }
     }
 
@@ -50,6 +56,7 @@ impl FileText {
         match self {
             FileText::Shared(text) => text.as_bytes(),
             FileText::Built(bytes) => bytes,
+            FileText::Packed(text) => text.as_bytes(),
         }
     }
 

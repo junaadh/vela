@@ -147,7 +147,7 @@ pub fn builtin_signature(names: &[&str]) -> Option<String> {
     static INDEX: std::sync::OnceLock<HashMap<String, String>> = std::sync::OnceLock::new();
     let index = INDEX.get_or_init(|| {
         let mut index = HashMap::default();
-        let Some(module) = parse(PRELUDE_SOURCE) else {
+        let Some(module) = parse(&PRELUDE_SOURCE) else {
             return index;
         };
         for item in &module.body {
@@ -162,14 +162,14 @@ pub fn builtin_signature(names: &[&str]) -> Option<String> {
                             ast::ClassMember::Constructor(c) => {
                                 index.insert(
                                     name.to_string(),
-                                    parameters(PRELUDE_SOURCE, &c.params, None, None),
+                                    parameters(&PRELUDE_SOURCE, &c.params, None, None),
                                 );
                             }
                             ast::ClassMember::Method(m) if let ast::PropName::Ident(key) = &m.key => {
                                 let sep = if m.is_static { "." } else { ".prototype." };
                                 index.insert(
                                     format!("{name}{sep}{}", key.sym),
-                                    function(PRELUDE_SOURCE, &m.function),
+                                    function(&PRELUDE_SOURCE, &m.function),
                                 );
                             }
                             _ => {}
@@ -185,7 +185,7 @@ pub fn builtin_signature(names: &[&str]) -> Option<String> {
                                 if let ast::PropName::Ident(key) = &m.key {
                                     index.insert(
                                         format!("{}.{}", name.sym, key.sym),
-                                        function(PRELUDE_SOURCE, &m.function),
+                                        function(&PRELUDE_SOURCE, &m.function),
                                     );
                                 }
                             }
@@ -193,7 +193,7 @@ pub fn builtin_signature(names: &[&str]) -> Option<String> {
                     }
                 }
                 ast::Decl::Fn(f) => {
-                    index.insert(f.ident.sym.to_string(), function(PRELUDE_SOURCE, &f.function));
+                    index.insert(f.ident.sym.to_string(), function(&PRELUDE_SOURCE, &f.function));
                 }
                 _ => {}
             }

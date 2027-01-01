@@ -12,6 +12,7 @@ use cranelift_codegen::isa::{CallConv, TargetIsa};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use std::collections::HashMap;
 use std::mem::offset_of;
+use vela_vm::tier::everywhere;
 use vela_vm::tier::layout_of_calls as calls;
 use vela_vm::tier::{Context, Frame, Helpers, Region, Way, bits, helpers, layout};
 
@@ -73,6 +74,8 @@ pub(crate) enum Stub {
     CopyProperties,
     Push,
     Body,
+    Refuel,
+    Collect,
 }
 
 /// Those that are written here, in order.
@@ -119,6 +122,8 @@ impl Stub {
             Self::CopyProperties => offset_of!(Helpers, copy_properties),
             Self::Push => offset_of!(Helpers, push),
             Self::Body => offset_of!(Helpers, body),
+            Self::Refuel => offset_of!(Helpers, refuel),
+            Self::Collect => offset_of!(Helpers, collect),
         })
     }
 }
@@ -266,7 +271,8 @@ impl Lower<'_> {
         // Nothing is done before all is known to be there: a step, a function called lately, its
         // code, and room for its frame and the record.
         let steps = self.load(given, offset_of!(Context, steps));
-        self.go_on_if(steps, leave);
+        // With no step left, the other stub asks for more where code stays for that.
+        self.go_on_if(steps, if everywhere() { other } else { leave });
         let targets = self.field_of_context(offset_of!(Context, targets));
         let index = self.b.ins().band_imm_u(callee, calls::TARGETS as i64 - 1);
         let target = self.item(targets, index, calls::TARGET);
@@ -281,6 +287,11 @@ impl Lower<'_> {
         let depth = self.load(given, offset_of!(Context, depth));
         let deepest = self.field_of_context(offset_of!(Context, deepest));
         let room = self.b.ins().icmp(IntCC::UnsignedLessThan, depth, deepest);
+        self.go_on_if(room, leave);
+        // And on the thread's own stack.
+        let here = self.b.ins().get_stack_pointer(I64);
+        let lowest = self.field_of_context(offset_of!(Context, lowest));
+        let room = self.b.ins().icmp(IntCC::UnsignedGreaterThan, here, lowest);
         self.go_on_if(room, leave);
         let slots = self.part(call, Called::SLOTS);
         let size = self.b.ins().uload16(I64, MemFlagsData::trusted(), target, calls::TARGET_FRAME as i32);
@@ -333,6 +344,21 @@ impl Lower<'_> {
 
     fn stub_enter_other(&mut self, args: &[Value]) {
         let &[given, frame, back, callee, this, call] = args else { return };
+        // With no step left, the call's is the first of the new ones.
+        if everywhere() {
+            let (begins, empty, never) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+            self.b.set_cold_block(empty);
+            self.b.set_cold_block(never);
+            let steps = self.load(given, offset_of!(Context, steps));
+            self.b.ins().brif(steps, begins, &[], empty, &[]);
+            self.b.switch_to_block(empty);
+            let unspent = self.bits(1);
+            let more = self.ask(Stub::Refuel, unspent, unspent, unspent);
+            self.b.ins().brif(more, begins, &[], never, &[]);
+            self.b.switch_to_block(never);
+            self.enters_not(entered::NOT);
+            self.b.switch_to_block(begins);
+        }
         let slots = self.part(call, Called::SLOTS);
         let count = self.part(call, Called::COUNT);
         let above = self.item(frame, slots, 8);
