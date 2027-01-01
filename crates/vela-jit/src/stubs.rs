@@ -49,6 +49,10 @@ pub(crate) enum Stub {
     New,
     /// `{}`, with a ready object; or as [Helpers::make] has it.
     Empty,
+    /// `==` of two values, which asks [Helpers::alike] where their bits do not tell.
+    Alike,
+    /// Whether a value is true, which asks [Helpers::truthy] of what is seldom met.
+    Truthy,
     // The runtime's, as [Helpers] says:
     LookUp,
     CallOther,
@@ -56,9 +60,7 @@ pub(crate) enum Stub {
     ConstructSuper,
     UnitAt,
     Length,
-    Alike,
     Free,
-    Truthy,
     Is,
     Property,
     Method,
@@ -91,22 +93,20 @@ pub(crate) enum Stub {
 }
 
 /// Those that are written here, in order.
-pub(crate) const WRITTEN: [Stub; 13] = [Stub::Shim, Stub::Read, Stub::Write, Stub::Define, Stub::Low, Stub::Enter, Stub::EnterOther, Stub::Same, Stub::TypedRead, Stub::TypedWrite, Stub::Unit, Stub::New, Stub::Empty];
+pub(crate) const WRITTEN: [Stub; 15] = [Stub::Shim, Stub::Read, Stub::Write, Stub::Define, Stub::Low, Stub::Enter, Stub::EnterOther, Stub::Same, Stub::TypedRead, Stub::TypedWrite, Stub::Unit, Stub::New, Stub::Empty, Stub::Alike, Stub::Truthy];
 
 impl Stub {
     /// Where [Helpers] has it, when it is one of the runtime's.
     pub(crate) fn of_runtime(self) -> Option<usize> {
         Some(match self {
-            Self::Shim | Self::Read | Self::Write | Self::Define | Self::Low | Self::Enter | Self::EnterOther | Self::Same | Self::TypedRead | Self::TypedWrite | Self::Unit | Self::New | Self::Empty => return None,
+            Self::Shim | Self::Read | Self::Write | Self::Define | Self::Low | Self::Enter | Self::EnterOther | Self::Same | Self::TypedRead | Self::TypedWrite | Self::Unit | Self::New | Self::Empty | Self::Alike | Self::Truthy => return None,
             Self::LookUp => offset_of!(Helpers, look_up),
             Self::CallOther => offset_of!(Helpers, call_other),
             Self::Getter => offset_of!(Helpers, getter),
             Self::ConstructSuper => offset_of!(Helpers, construct_super),
             Self::UnitAt => offset_of!(Helpers, unit_at),
             Self::Length => offset_of!(Helpers, length),
-            Self::Alike => offset_of!(Helpers, alike),
             Self::Free => offset_of!(Helpers, free),
-            Self::Truthy => offset_of!(Helpers, truthy),
             Self::Is => offset_of!(Helpers, is),
             Self::Property => offset_of!(Helpers, property),
             Self::Method => offset_of!(Helpers, method),
@@ -238,6 +238,8 @@ pub(crate) fn write(stub: Stub, isa: &dyn TargetIsa, func: &mut Function, contex
         Stub::Write => lower.stub_write(&args, false),
         Stub::Define => lower.stub_write(&args, true),
         Stub::Same => lower.stub_same(&args),
+        Stub::Alike => lower.stub_alike(&args),
+        Stub::Truthy => lower.stub_truthy(&args),
         Stub::TypedRead => lower.stub_typed_read(&args),
         Stub::TypedWrite => lower.stub_typed_write(&args),
         Stub::Unit => lower.stub_unit(&args),
@@ -887,6 +889,96 @@ impl Lower<'_> {
         self.b.switch_to_block(other);
         let wrote = self.ask(Stub::SetElement, target, key, value);
         self.gives(wrote);
+    }
+
+    /// [left::HOLE](bits::HOLE) when the runtime cannot tell without running JavaScript.
+    fn stub_alike(&mut self, args: &[Value]) {
+        let &[_, a, c, orders] = args else { return };
+        let [yes, no, ask, equal, differ, number] = [(); 6].map(|()| self.b.create_block());
+        let bits_equal = self.b.ins().icmp(IntCC::Equal, a, c);
+        self.b.ins().brif(bits_equal, equal, &[], differ, &[]);
+
+        // The same bits are the same value, but for NaN.
+        self.b.switch_to_block(equal);
+        let float = self.is_float(a);
+        self.b.ins().brif(float, number, &[], yes, &[]);
+        self.b.switch_to_block(number);
+        let x = self.b.ins().bitcast(F64, MemFlagsData::new(), a);
+        let holds = self.b.ins().fcmp(FloatCC::Equal, x, x);
+        self.b.ins().brif(holds, yes, &[], no, &[]);
+
+        // Two short strings are equal exactly when their bits are.
+        self.b.switch_to_block(differ);
+        for value in [a, c] {
+            let tag = self.b.ins().ushr_imm_u(value, bits::STR_SHIFT);
+            let string = self.b.ins().icmp_imm_u(IntCC::Equal, tag, bits::STR_TOP as i64);
+            self.go_on_if(string, ask);
+        }
+        let both = self.b.ins().band(a, c);
+        let short = self.b.ins().band_imm_u(both, bits::SHORT_BIT as i64);
+        let short = self.b.ins().icmp_imm_u(IntCC::NotEqual, short, 0);
+        self.b.ins().brif(short, no, &[], ask, &[]);
+
+        self.b.switch_to_block(ask);
+        let holds = self.ask_at(offset_of!(Context, helpers), offset_of!(Helpers, alike), a, c, orders);
+        self.gives(holds);
+        for (block, holds) in [(yes, 1), (no, 0)] {
+            self.b.switch_to_block(block);
+            let holds = self.b.ins().iconst(I64, holds);
+            self.gives(holds);
+        }
+    }
+
+    fn stub_truthy(&mut self, args: &[Value]) {
+        let value = args[1];
+        let [yes, ask, float, other, int, whole, text, constant, heap, rest] = [(); 10].map(|()| self.b.create_block());
+        let is_float = self.is_float(value);
+        self.b.ins().brif(is_float, float, &[], other, &[]);
+        self.b.switch_to_block(float);
+        let number = self.b.ins().bitcast(F64, MemFlagsData::new(), value);
+        let zero = self.b.ins().f64const(0.0);
+        // Neither 0 nor NaN.
+        let holds = self.b.ins().fcmp(FloatCC::OrderedNotEqual, number, zero);
+        let holds = self.b.ins().uextend(I64, holds);
+        self.gives(holds);
+
+        self.b.switch_to_block(other);
+        let is_int = self.is_int(value);
+        self.b.ins().brif(is_int, int, &[], whole, &[]);
+        self.b.switch_to_block(int);
+        let low = self.b.ins().ireduce(I32, value);
+        let holds = self.b.ins().icmp_imm_u(IntCC::NotEqual, low, 0);
+        let holds = self.b.ins().uextend(I64, holds);
+        self.gives(holds);
+
+        self.b.switch_to_block(whole);
+        let tag = self.b.ins().ushr_imm_u(value, bits::STR_SHIFT);
+        let is_heap = self.b.ins().icmp_imm_u(IntCC::Equal, tag, bits::HEAP_STR_TOP as i64);
+        self.b.ins().brif(is_heap, heap, &[], text, &[]);
+        self.b.switch_to_block(heap);
+        let units = self.b.ins().band_imm_u(value, bits::HEAP_LEN as i64);
+        let holds = self.b.ins().icmp_imm_u(IntCC::NotEqual, units, 0);
+        let holds = self.b.ins().uextend(I64, holds);
+        self.gives(holds);
+
+        self.b.switch_to_block(text);
+        let is_text = self.b.ins().icmp_imm_u(IntCC::Equal, tag, bits::STR_TOP as i64);
+        self.b.ins().brif(is_text, constant, &[], rest, &[]);
+        self.b.switch_to_block(constant);
+        let empty = self.b.ins().icmp_imm_u(IntCC::NotEqual, value, bits::EMPTY_STRING as i64);
+        let holds = self.b.ins().uextend(I64, empty);
+        self.gives(holds);
+
+        self.b.switch_to_block(rest);
+        let function = self.b.ins().iadd_imm_s(tag, -(bits::FN_TOP as i64));
+        let function = self.b.ins().icmp_imm_u(IntCC::UnsignedLessThanOrEqual, function, (bits::CLOSURE_TOP - bits::FN_TOP) as i64);
+        self.b.ins().brif(function, yes, &[], ask, &[]);
+        self.b.switch_to_block(yes);
+        let holds = self.b.ins().iconst(I64, 1);
+        self.gives(holds);
+        self.b.switch_to_block(ask);
+        let holds = self.ask_at(offset_of!(Context, helpers), offset_of!(Helpers, truthy), value, value, value);
+        self.gives(holds);
     }
 
     fn stub_same(&mut self, args: &[Value]) {

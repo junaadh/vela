@@ -95,6 +95,7 @@ pub(crate) struct MatchAttempter<'a, Input: InputIndexer> {
     /// Vela: how long `bts` may get. Past it the search ends too, and `full` is set.
     room: usize,
     full: bool,
+    once: bool,
     /// Vela: by instruction; empty before the first long one.
     runs: Vec<Option<Run<Input::Position>>>,
 }
@@ -103,7 +104,13 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
     pub(crate) fn new(re: &'a CompiledRegex, entry: Input::Position) -> Self {
         Self {
             re,
-            bts: vec![BacktrackInsn::Exhausted],
+            // Vela: one allocation that holds what most searches push, not one that grows
+            // from a single element with each search.
+            bts: {
+                let mut bts = Vec::with_capacity(32);
+                bts.push(BacktrackInsn::Exhausted);
+                bts
+            },
             s: State {
                 loops: vec![LoopData::new(entry); re.loops as usize],
                 groups: vec![GroupData::new(); re.groups as usize],
@@ -112,6 +119,7 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
             fare: 1 + re.insns.len() as u64 / 32,
             room: usize::MAX,
             full: false,
+            once: false,
             runs: Vec::new(),
         }
     }
@@ -1249,7 +1257,7 @@ impl<Input: InputIndexer> BacktrackExecutor<'_, Input> {
                 }
                 return Some(self.successful_match(pos, end));
             }
-            if self.matcher.steps == 0 {
+            if self.matcher.steps == 0 || self.matcher.once {
                 *next_start = None;
                 return None;
             }
@@ -1266,6 +1274,12 @@ impl<Input: InputIndexer> exec::Matches<BacktrackExecutor<'_, Input>> {
     pub fn limited(mut self, steps: u64, bytes: usize) -> Self {
         self.mp.matcher.steps = steps;
         self.mp.matcher.room = bytes / core::mem::size_of::<BacktrackInsn<Input>>();
+        self
+    }
+
+    /// Vela: with `once`, only the first place that is tried: a sticky search.
+    pub fn once(mut self, once: bool) -> Self {
+        self.mp.matcher.once = once;
         self
     }
 

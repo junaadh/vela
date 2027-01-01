@@ -1837,9 +1837,10 @@ impl Region {
         }
         let start = info.entry as usize;
         // Where the interpreter runs what code does not, it does these better: one that only passes
-        // its call on leaves at once, and a constructor that only stores is run without a frame.
+        // its call on leaves at once. One that only stores gets code too, for it may be a method:
+        // without it, every call from code would leave, and its callers with it.
         let whole_way = one::everywhere();
-        if !whole_way && (info.forwarding || info.frame > 1 << 12 || only_stores(program.insn(start)?)) {
+        if !whole_way && (info.forwarding || info.frame > 1 << 12) {
             return None;
         }
         let mut names = Names::whole(sites);

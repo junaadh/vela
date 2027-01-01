@@ -230,8 +230,8 @@ pub(crate) const INT_TOP: u64 = TAG_SPECIAL << 1 | 1;
 /// 40, its units in the low 40 bits (Swift's small strings).
 pub(crate) const TAG_STR: u64 = 0xFFFA;
 pub(crate) const SHORT_BIT: u64 = 1 << 47;
-const TAG_FN: u64 = 0xFFFB;
-const TAG_CLOSURE: u64 = 0xFFFC;
+pub(crate) const TAG_FN: u64 = 0xFFFB;
+pub(crate) const TAG_CLOSURE: u64 = 0xFFFC;
 pub(crate) const TAG_CELL: u64 = 0xFFFD;
 /// A heap string: its block in the high 24 payload bits, its length in the low 24.
 pub(crate) const TAG_HEAP_STR: u64 = 0xFFFE;
@@ -444,8 +444,8 @@ impl Val {
 
     /// String constant `id`.
     #[inline(always)]
-    pub(crate) fn str(id: u32) -> Val {
-        Val::tagged(TAG_STR, u64::from(id))
+    pub(crate) const fn str(id: u32) -> Val {
+        Val::tagged(TAG_STR, id as u64)
     }
 
     #[inline(always)]

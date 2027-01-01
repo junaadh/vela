@@ -91,7 +91,8 @@ struct Pattern {
     regex: regress::Regex,
     unicode: bool,
     global: bool,
-    sticky_or_indices: bool,
+    sticky: bool,
+    indices: bool,
     /// Conservative flag: false when `source` cannot contain a named capture group `(?<name>...)`.
     has_named: bool,
     /// The named groups with their places among the captures; `None` when only the engine can tell.
@@ -360,6 +361,7 @@ struct Matcher {
     last: f64,
     pattern: Val,
     global: bool,
+    sticky: bool,
     has_named: bool,
 }
 
@@ -428,6 +430,12 @@ impl Found {
 
     fn named_groups(&self) -> impl Iterator<Item = (&str, Option<std::ops::Range<usize>>)> {
         self.groups.iter().flat_map(|found| found.named_groups())
+    }
+}
+
+impl From<(std::ops::Range<usize>, Box<[Option<std::ops::Range<usize>>]>)> for Found {
+    fn from((range, own): (std::ops::Range<usize>, Box<[Option<std::ops::Range<usize>>]>)) -> Found {
+        Found { range, groups: None, own }
     }
 }
 
@@ -505,7 +513,8 @@ impl Heap {
                     regex,
                     unicode: text.contains(['u', 'v']),
                     global: text.contains('g'),
-                    sticky_or_indices: text.contains(['y', 'd']),
+                    sticky: text.contains('y'),
+                    indices: text.contains('d'),
                     has_named,
                     names: if has_named { group_names(&source, &text) } else { Some(Box::default()) },
                     groups_shape: super::NO_SHAPE,
@@ -623,6 +632,7 @@ impl Heap {
         pattern: Val,
         subject: Val,
         from: usize,
+        once: bool,
         widened: &'a [u16],
         steps: &mut u64,
         mut each: impl FnMut(&[u16], Found) -> bool,
@@ -651,14 +661,15 @@ impl Heap {
                 _ => Ok(()),
             }
         };
+        let start = from;
         if let Some(starts) = &pattern.starts {
             let mut left = steps_now;
             let mut from = from;
-            while let Some(at) = starts.find(text, from) {
+            while let Some(at) = starts.find(text, from).filter(|&at| !once || at == start) {
                 let found = match starts.whole {
                     true => Found { range: at..at + 1, groups: None, own: Box::default() },
                     false => {
-                        let mut search = pattern.regex.find_from_ucs2(text, at).limited(left, most);
+                        let mut search = pattern.regex.find_from_ucs2(text, at).limited(left, most).once(once);
                         let found = search.next();
                         left = search.steps_left();
                         spent(left, search.out_of_room())?;
@@ -684,7 +695,7 @@ impl Heap {
             search.all(|found| each(text, found.into()));
             spent(search.steps_left(), search.out_of_room())?;
         } else {
-            let mut search = pattern.regex.find_from_ucs2(text, from).limited(steps_now, most);
+            let mut search = pattern.regex.find_from_ucs2(text, from).limited(steps_now, most).once(once);
             search.all(|found| each(text, found.into()));
             spent(search.steps_left(), search.out_of_room())?;
         }
@@ -732,7 +743,7 @@ impl Heap {
         }
         let mut captures = 0usize;
         let mut last: Option<Found> = None;
-        self.regexp_search(pool, matcher.pattern, subject, 0, |found| {
+        self.regexp_search(pool, matcher.pattern, subject, 0, false, |found| {
             if last.is_none() {
                 captures = found.captures().len();
             }
@@ -861,13 +872,16 @@ impl Heap {
     }
 
     /// Passes `each` the matches in string `subject` at or after `from` until it returns false.
-    fn regexp_search(&mut self, pool: Pool<'_>, pattern: Val, subject: Val, from: usize, mut each: impl FnMut(Found) -> bool) -> Result<(), RunError> {
+    /// With `once`, as for `y`, only a match at `from` is looked for: `each` sees no other.
+    fn regexp_search(&mut self, pool: Pool<'_>, pattern: Val, subject: Val, from: usize, once: bool, mut each: impl FnMut(Found) -> bool) -> Result<(), RunError> {
         if let (V::Str(s), Some(index)) = (subject.unpack(), pattern.as_num().filter(|&index| index >= 0.0))
             && let Some(pattern) = self.regexps.items.get(index as usize)
             && let Some(sequence) = &pattern.sequence
         {
             let mut steps = self.steps;
             match super::units(pool, self, s).view() {
+                View::One(text) if once => sequence.at(text, from, &mut steps).into_iter().for_each(|found| _ = each(found.into())),
+                View::Two(text) if once => sequence.at(text, from, &mut steps).into_iter().for_each(|found| _ = each(found.into())),
                 View::One(text) => pattern.each(sequence, text, from, &mut steps, each),
                 View::Two(text) => pattern.each(sequence, text, from, &mut steps, each),
             }
@@ -876,7 +890,7 @@ impl Heap {
         }
         let cache = self.widened(pool, subject);
         let mut steps = self.steps;
-        let searched = self.regexp_each(pool, pattern, subject, from, &cache.1, &mut steps, |_, found| each(found)).map(|_| ());
+        let searched = self.regexp_each(pool, pattern, subject, from, once, &cache.1, &mut steps, |_, found| !(once && found.range.start != from) && each(found)).map(|_| ());
         self.steps = steps;
         self.regexp_text = cache;
         searched
@@ -884,8 +898,13 @@ impl Heap {
 
     /// The first match in string `subject` at or after `from`.
     fn regexp_first(&mut self, pool: Pool<'_>, pattern: Val, subject: Val, from: usize) -> Result<Option<Found>, RunError> {
+        self.regexp_first_of(pool, pattern, subject, from, false)
+    }
+
+    /// [Self::regexp_first], or with `once` the match at `from`.
+    fn regexp_first_of(&mut self, pool: Pool<'_>, pattern: Val, subject: Val, from: usize, once: bool) -> Result<Option<Found>, RunError> {
         let mut first = None;
-        self.regexp_search(pool, pattern, subject, from, |found| {
+        self.regexp_search(pool, pattern, subject, from, once, |found| {
             first = Some(found);
             false
         })?;
@@ -899,6 +918,11 @@ impl Heap {
 
     /// How to match with `regexp`, if it is as `regexp_plain` tells and has no `y` or `d`.
     fn matcher(&self, regexp: Val) -> Option<Matcher> {
+        self.sticky_matcher(regexp).filter(|matcher| !matcher.sticky)
+    }
+
+    /// The same, and one with `y` but not `u`, whose matches may begin within a pair.
+    fn sticky_matcher(&self, regexp: Val) -> Option<Matcher> {
         // Its structure is that of a `RegExp` just made, so it is not frozen either.
         if !self.regexp_plain(regexp, self.intrinsics[super::REGEXP_GUARD], self.intrinsics[super::PLAIN_REGEXP]) {
             return None;
@@ -912,7 +936,8 @@ impl Heap {
         };
         let last = last.as_num()?;
         let compiled = self.regexps.items.get(pattern.as_num().filter(|&n| n >= 0.0)? as usize)?;
-        (!compiled.sticky_or_indices).then(|| Matcher {
+        (!compiled.indices && !(compiled.sticky && compiled.unicode)).then(|| Matcher {
+            sticky: compiled.sticky,
             start,
             last,
             pattern,
@@ -1005,7 +1030,7 @@ impl Heap {
         let mut last_found: Option<Found> = None;
         let mut p = 0usize;
         let mut stopped = false;
-        let searched = self.regexp_search(pool, pattern, subject, 0, |found| {
+        let searched = self.regexp_search(pool, pattern, subject, 0, false, |found| {
             let q = found.range.start;
             if q >= size {
                 return false;
@@ -1111,15 +1136,19 @@ impl Heap {
         let V::Str(text) = subject.unpack() else {
             return Ok(None);
         };
-        let Some(Matcher { start, last, pattern, global, .. }) = self.matcher(regexp) else {
+        let Some(Matcher { start, last, pattern, global, sticky, .. }) = self.sticky_matcher(regexp) else {
             return Ok(None);
         };
         if global && direct == Direct::StringMatch {
+            // One match after another from the start is the prelude's.
+            if sticky {
+                return Ok(None);
+            }
             // Where each match starts and ends, in the list a replacement keeps.
             let mut all = std::mem::take(&mut self.replace_matches);
             all.clear();
             let mut last_found = None;
-            let searched = self.regexp_search(pool, pattern, subject, 0, |found| {
+            let searched = self.regexp_search(pool, pattern, subject, 0, false, |found| {
                 all.extend([found.range.start, found.range.end]);
                 last_found = Some(found);
                 true
@@ -1138,21 +1167,22 @@ impl Heap {
             return matched.map(Some);
         }
         // ToLength, as far as it matters: a place past the end is past it however far.
-        let from = if global { last as usize } else { 0 };
+        let moves = global || sticky;
+        let from = if moves { last as usize } else { 0 };
         let found = if from > super::units(pool, self, text).len() {
             None
         } else {
-            self.regexp_first(pool, pattern, subject, from)?
+            self.regexp_first_of(pool, pattern, subject, from, sticky)?
         };
         let Some(found) = found else {
-            if global {
+            if moves {
                 self.slots.data[start] = Val::num(0.0);
             }
             return Ok(Some(if test { Val::bool(false) } else { Val::NULL }));
         };
         self.remember_legacy(subject, &found);
         let matched = if test { Val::bool(true) } else { self.regexp_match(pool, pattern, subject, text, &found)? };
-        if global {
+        if moves {
             self.slots.data[start] = Val::num(found.range.end as f64);
         }
         Ok(Some(matched))

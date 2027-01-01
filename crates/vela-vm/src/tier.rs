@@ -61,6 +61,11 @@ pub mod bits {
     pub const STR_TOP: u64 = value::TAG_STR;
     pub const HEAP_STR_TOP: u64 = value::TAG_HEAP_STR;
     pub const STR_SHIFT: i64 = 48;
+    /// A function has one of these in its top 16 bits.
+    pub const FN_TOP: u64 = value::TAG_FN;
+    pub const CLOSURE_TOP: u64 = value::TAG_CLOSURE;
+    /// The one empty string constant: no other constant or short string is empty.
+    pub const EMPTY_STRING: u64 = Val::str(value::EMPTY).raw_bits();
     pub const SHORT_BIT: u64 = value::SHORT_BIT;
     pub const SHORT_LEN: i64 = 40;
     pub const HEAP_LEN: u64 = 0xFF_FFFF;
@@ -84,6 +89,16 @@ pub mod bits {
     pub const NAN: u64 = f64::NAN.to_bits();
 
     const _: () = assert!(TRUE == FALSE + 1);
+}
+
+/// What `typeof` says, by the number [Op::JumpTest] has for it.
+pub mod types {
+    pub const UNDEFINED: u16 = 0;
+    pub const OBJECT: u16 = 1;
+    pub const BOOLEAN: u16 = 2;
+    pub const NUMBER: u16 = 3;
+    pub const STRING: u16 = 4;
+    pub const FUNCTION: u16 = 5;
 }
 
 /// Where the fields of the heap's records are, which are `u32`s but for an array's flags.
@@ -154,6 +169,8 @@ pub mod layout {
     pub const OBJECT_KINDS: usize = offset_of!(ObjectRec, kinds);
     pub const OBJECT_LINK: usize = offset_of!(ObjectRec, link);
     pub const HOST_ONLY: u8 = crate::heap::record::Kind::Host.bit();
+    /// Of an object that is a class, which `typeof` says is a function.
+    pub const CLASS_KIND: u8 = crate::heap::record::Kind::Class.bit();
     /// That number from [VIEW_SHIFT] on says it is a view, and below that which.
     pub const VIEW_SHIFT: i64 = 30;
     pub const VIEW_TOP: u64 = (crate::heap::buffers::VIEW_TAG >> VIEW_SHIFT) as u64;
@@ -173,13 +190,13 @@ pub mod layout {
         pub use crate::heap::taken::*;
     }
     /// All of them, for what depends on them to say so.
-    pub const ALL: [usize; 63] = [
+    pub const ALL: [usize; 64] = [
         text_at::BLOCK, text_at::BLOCK_START, text_at::BLOCK_SIZE, text_at::BLOCKS, text_at::BYTES, text_at::UNITS, text_at::PROTO,
         text_at::SHAPE, text_at::SLOTS, text_at::METHODS,
         OBJECT_MADE_FUNC, stored::VALUES_COUNT, taken::ROOT,
         stored::SIZE, stored::CLASS, stored::PROTO, stored::SHAPE, stored::FUNC, stored::CHAIN_ID, stored::CHAIN_COUNT, stored::FIELDS,
         stored::ARGUMENTS, stored::VALUES, stored::COUNT, taken::ALLOCATED, taken::TRIGGER, taken::STRESS, taken::BYTES,
-        OBJECT_KINDS, OBJECT_LINK, HOST_ONLY as usize, VIEW_TOP as usize, VIEW, VIEW_BASE, VIEW_LEN, VIEW_KIND,
+        OBJECT_KINDS, OBJECT_LINK, HOST_ONLY as usize, CLASS_KIND as usize, VIEW_TOP as usize, VIEW, VIEW_BASE, VIEW_LEN, VIEW_KIND,
         ARRAY, ARRAY_START, ARRAY_LEN, ARRAY_CAPACITY, ARRAY_FLAGS, OBJECT, OBJECT_SHAPE, OBJECT_START, OBJECT_CAPACITY, SITE, SITE_SHAPE,
         SITE_SLOT, SITE_NEXT, SITE_HOLDER, SITE_CHAIN, SITE_COUNT, SITE_ATOM, OBJECT_WATCHED, ARRAY_PROPS, SHARED_AT, SHARED_SHIFT, ENTRY,
         ENTRY_SHAPE, ENTRY_ATOM, ENTRY_IC, STRINGS as usize, ARRAYS as usize,
@@ -256,7 +273,7 @@ pub enum Op {
     /// Writes it, or one more at the end where there is room.
     SetElement { array: u16, key: u16, src: u16 },
     /// Goes on when an array has an element `key` or a hole there; to `end` past its last.
-    Within { array: u16, key: u16, end: i32 },
+    Within { array: u16, key: u16, end: i32, other: Option<i32> },
     ArrayLength { dst: u16, array: u16 },
     /// The object's own property that the cache of `site` (its place in [Region::sites]) finds.
     Property { dst: u16, object: u16, site: u32 },
@@ -629,7 +646,8 @@ impl Op {
     /// Where it may jump to, but for a `Switch`.
     pub fn targets(&self) -> impl Iterator<Item = i32> + use<> {
         let (first, second) = match *self {
-            Op::Jump { to } | Op::Within { end: to, .. } => (Some(to), None),
+            Op::Jump { to } => (Some(to), None),
+            Op::Within { end, other, .. } => (Some(end), other),
             Op::StepInto { item, done, .. } => (Some(item), Some(done)),
             Op::JumpOrder { yes, no, .. }
             | Op::JumpTruthy { yes, no, .. }
@@ -900,7 +918,7 @@ impl Op {
             Op::Store { first, to, src } => [15, variable(to), src.into(), first.into(), 0, 0],
             Op::Element { dst, array, key } => [16, dst.into(), array.into(), key.into(), 0, 0],
             Op::SetElement { array, key, src } => [17, array.into(), key.into(), src.into(), 0, 0],
-            Op::Within { array, key, end } => [18, array.into(), key.into(), place(end), 0, 0],
+            Op::Within { array, key, end, other } => [18, array.into(), key.into(), place(end), other.map_or(0, |other| place(other) + 1), 0],
             Op::ArrayLength { dst, array } => [19, dst.into(), array.into(), 0, 0, 0],
             Op::Property { dst, object, site } => [20, dst.into(), object.into(), site.into(), 0, 0],
             Op::SetProperty { object, site, src } => [21, object.into(), site.into(), src.into(), 0, 0],
@@ -1274,8 +1292,11 @@ fn steps(program: &Program, pc: usize, start: usize, names: &mut Names) -> Optio
         // that is left to the interpreter here.
         Insn::ArrayNext { dst, obj, key } if dst != obj && dst != key && obj != key => {
             let leave = from + 2;
+            // In a whole function what is not an array goes there in code: the instruction
+            // after next may well go round for the rest of the loop.
+            let other = names.whole.then_some(leave);
             return Some(vec![
-                Step { from, leave, op: Op::Within { array: obj, key, end: on } },
+                Step { from, leave, op: Op::Within { array: obj, key, end: on, other } },
                 Step { from, leave, op: Op::Element { dst, array: obj, key } },
                 Step { from, leave, op: arith(Arith::Step, key, key, Int(1)) },
                 Step { from, leave, op: Op::Jump { to: from + 3 } },

@@ -758,10 +758,8 @@ impl Pass<'_> {
             Op::JumpTest { src, test, yes, no } => {
                 let side = lower.register(src);
                 let value = lower.boxed(side);
-                let test = lower.b.ins().iconst(I64, i64::from(test));
-                let holds = lower.ask(Stub::Is, value, test, test);
                 let (yes, no) = (self.target(lower, from, yes), self.target(lower, from, no));
-                lower.b.ins().brif(holds, yes, &[], no, &[]);
+                lower.type_test(value, test, yes, no);
             }
             Op::Arith { op: arithmetic, dst, a, b } => {
                 if !self.arith(lower, at, arithmetic, dst, a, b) {
@@ -842,12 +840,14 @@ impl Pass<'_> {
                 lower.step(from, step.leave, op);
                 lower.forget_shapes();
             }
-            Op::Within { end, .. } => {
-                let to = self.target(lower, from, end);
-                let was = lower.blocks.insert(end, to);
+            Op::Within { end, other, .. } => {
+                let to: Vec<(i32, Block)> = [Some(end), other].into_iter().flatten().map(|to| (to, self.target(lower, from, to))).collect();
+                let was: Vec<_> = to.iter().map(|&(place, to)| (place, lower.blocks.insert(place, to))).collect();
                 lower.step(from, step.leave, op);
-                if let Some(was) = was {
-                    lower.blocks.insert(end, was);
+                for (place, was) in was {
+                    if let Some(was) = was {
+                        lower.blocks.insert(place, was);
+                    }
                 }
             }
             Op::Call { .. } if guess.inline.is_some() => self.call_inline(lower, at, op, guess.inline.unwrap_or(0) as usize),

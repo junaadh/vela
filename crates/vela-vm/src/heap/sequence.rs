@@ -231,6 +231,16 @@ impl Sequence {
         None
     }
 
+    /// The match that starts at `from` and no later, with its groups: what `y` asks for.
+    pub(super) fn at<T: Copy + Into<u16>>(&self, text: &[T], from: usize, steps: &mut u64) -> Option<(Range<usize>, Box<[Option<Range<usize>>]>)> {
+        if from > text.len() || (self.from_start && from != 0) {
+            return None;
+        }
+        let mut ends = NO_ENDS;
+        let range = self.match_at(text, from, &mut ends, steps).ok()?;
+        Some((range, self.captures(&ends)))
+    }
+
     /// The match that starts at `start`, if one does: each place takes as much as it can,
     /// and gives back one at a time when what follows does not match. Else the next start
     /// worth trying: where a first place that repeats (`a*b`) ran over several units, one

@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::mem::offset_of;
 use vela_vm::tier::everywhere;
 use vela_vm::tier::orders::{EQUAL, LOOSE, STRICT};
-use vela_vm::tier::{Arith, Ask, Bitwise, Callee, Cases, Context, Frame, Helpers, Kind, Like, Make, Op, Operand, Region, Runtime, bits, helpers, layout, leaves, left, ways};
+use vela_vm::tier::{Arith, Ask, Bitwise, Callee, Cases, Context, Frame, Helpers, Kind, Like, Make, Op, Operand, Region, Runtime, bits, helpers, layout, leaves, left, types, ways};
 
 /// How many arguments a call has: known, or found when it runs, as with a spread.
 #[derive(Clone, Copy)]
@@ -619,7 +619,7 @@ impl<'a> Lower<'a> {
 
     /// Goes to `yes` when `value` is true.
     pub(crate) fn truthy_value(&mut self, value: Value, yes: Block, no: Block) {
-        for (constant, to) in [(bits::TRUE, yes), (bits::FALSE, no), (bits::UNDEFINED, no)] {
+        for (constant, to) in [(bits::TRUE, yes), (bits::FALSE, no), (bits::UNDEFINED, no), (bits::NULL, no)] {
             let is_it = self.is(value, constant);
             let next = self.b.create_block();
             self.b.ins().brif(is_it, to, &[], next, &[]);
@@ -631,8 +631,85 @@ impl<'a> Lower<'a> {
         self.cold(next);
         self.b.ins().brif(object, yes, &[], next, &[]);
         self.b.switch_to_block(next);
+        // A length or a counter: by a look here.
+        let (int, other) = (self.b.create_block(), self.b.create_block());
+        let is_int = self.is_int(value);
+        self.b.ins().brif(is_int, int, &[], other, &[]);
+        self.b.switch_to_block(int);
+        let low = self.b.ins().ireduce(I32, value);
+        self.b.ins().brif(low, yes, &[], no, &[]);
+        self.b.switch_to_block(other);
         let holds = self.ask(Stub::Truthy, value, value, value);
         self.b.ins().brif(holds, yes, &[], no, &[]);
+    }
+
+    /// Goes to `yes` when `value` passes `test` (see [Op::JumpTest]): the types are told here,
+    /// and the runtime is asked only of an object that may be a class, and of the rest.
+    pub(crate) fn type_test(&mut self, value: Value, test: u16, yes: Block, no: Block) {
+        let ask = self.b.create_block();
+        match test {
+            types::UNDEFINED => {
+                let holds = self.is(value, bits::UNDEFINED);
+                self.b.ins().brif(holds, yes, &[], no, &[]);
+            }
+            types::BOOLEAN => {
+                let (is_false, is_true) = (self.is(value, bits::FALSE), self.is(value, bits::TRUE));
+                let holds = self.b.ins().bor(is_false, is_true);
+                self.b.ins().brif(holds, yes, &[], no, &[]);
+            }
+            types::NUMBER => {
+                let (int, float) = (self.is_int(value), self.is_float(value));
+                let holds = self.b.ins().bor(int, float);
+                self.b.ins().brif(holds, yes, &[], no, &[]);
+            }
+            types::STRING => {
+                let (holds, _) = self.string_tag(value);
+                self.b.ins().brif(holds, yes, &[], no, &[]);
+            }
+            types::OBJECT => {
+                let (other, not_array, object) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+                let null = self.is(value, bits::NULL);
+                self.b.ins().brif(null, yes, &[], other, &[]);
+                self.b.switch_to_block(other);
+                let top = self.b.ins().ushr_imm_u(value, bits::OBJECT_SHIFT);
+                let array = self.b.ins().icmp_imm_u(IntCC::Equal, top, bits::ARRAY_TOP as i64);
+                self.b.ins().brif(array, yes, &[], not_array, &[]);
+                self.b.switch_to_block(not_array);
+                let is_object = self.b.ins().icmp_imm_u(IntCC::Equal, top, bits::OBJECT_TOP as i64);
+                self.b.ins().brif(is_object, object, &[], no, &[]);
+                self.b.switch_to_block(object);
+                let class = self.class_kind(value);
+                self.b.ins().brif(class, ask, &[], yes, &[]);
+            }
+            types::FUNCTION => {
+                let (other, object) = (self.b.create_block(), self.b.create_block());
+                let tag = self.b.ins().ushr_imm_u(value, bits::STR_SHIFT);
+                let function = self.b.ins().iadd_imm_s(tag, -(bits::FN_TOP as i64));
+                let function = self.b.ins().icmp_imm_u(IntCC::UnsignedLessThanOrEqual, function, (bits::CLOSURE_TOP - bits::FN_TOP) as i64);
+                self.b.ins().brif(function, yes, &[], other, &[]);
+                self.b.switch_to_block(other);
+                let top = self.b.ins().ushr_imm_u(value, bits::OBJECT_SHIFT);
+                let is_object = self.b.ins().icmp_imm_u(IntCC::Equal, top, bits::OBJECT_TOP as i64);
+                self.b.ins().brif(is_object, object, &[], no, &[]);
+                self.b.switch_to_block(object);
+                let class = self.class_kind(value);
+                self.b.ins().brif(class, ask, &[], no, &[]);
+            }
+            _ => {
+                self.b.ins().jump(ask, &[]);
+            }
+        }
+        self.b.switch_to_block(ask);
+        let test = self.b.ins().iconst(I64, i64::from(test));
+        let holds = self.ask(Stub::Is, value, test, test);
+        self.b.ins().brif(holds, yes, &[], no, &[]);
+    }
+
+    /// Nonzero when the object `value` is a class.
+    fn class_kind(&mut self, value: Value) -> Value {
+        let record = self.record_at(value, offset_of!(Context, objects), layout::OBJECT);
+        let kinds = self.b.ins().uload8(I64, MemFlagsData::trusted(), record, layout::OBJECT_KINDS as i32);
+        self.b.ins().band_imm_u(kinds, i64::from(layout::CLASS_KIND))
     }
 
     /// Arithmetic: of `i32`s, and else of floats. Both are here: most of what is not whole numbers
@@ -1183,9 +1260,7 @@ impl<'a> Lower<'a> {
             Op::JumpTest { src, test, yes, no } => {
                 let (yes, no) = (self.target(from, yes), self.target(from, no));
                 let value = self.value(src);
-                let test = self.b.ins().iconst(I64, i64::from(test));
-                let holds = self.ask(Stub::Is, value, test, test);
-                self.b.ins().brif(holds, yes, &[], no, &[]);
+                self.type_test(value, test, yes, no);
             }
             Op::Switch { src, table } => {
                 let region = self.own().region;

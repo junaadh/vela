@@ -947,13 +947,14 @@ impl Lower<'_> {
             Op::SetElement { array, key, src } if self.whole.is_some() => self.put_element(array, key, src, leave),
             Op::SetElement { array, key, src } if let Some(kind) = self.kinds.typed(self.at) => self.typed_set_element(array, key, src, kind, leave),
             Op::SetElement { array, key, src } => self.set_element(array, key, src, leave),
-            Op::Within { array, key, end } if let Some(kind) = self.kinds.typed(self.at) => {
+            Op::Within { array, key, end, .. } if let Some(kind) = self.kinds.typed(self.at) => {
                 let end = self.target(from, end);
                 self.typed_within(array, key, end, kind, leave);
             }
-            Op::Within { array, key, end } => {
+            Op::Within { array, key, end, other } => {
                 let end = self.target(from, end);
-                let record = self.record(array, false, leave);
+                let other = other.map_or(leave, |other| self.target(from, other));
+                let record = self.record(array, false, other);
                 let index = self.index(key, leave);
                 let len = self.field(record, layout::ARRAY_LEN);
                 let past = self.b.create_block();
