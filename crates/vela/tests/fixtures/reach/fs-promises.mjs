@@ -1,0 +1,13 @@
+import { mkdtemp, writeFile, readFile, readdir, stat, rm, open } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+const dir = await mkdtemp(join(tmpdir(), 'vela-reach-'));
+const file = join(dir, 'a.txt');
+await writeFile(file, 'hello');
+const handle = await open(file);
+for await (const line of handle.readLines()) console.log(line);
+await handle.close();
+for await (const chunk of createReadStream(file, 'utf8')) console.log(chunk);
+console.log(await readFile(file, 'utf8'), (await stat(file)).size, await readdir(dir));
+await rm(dir, { recursive: true });

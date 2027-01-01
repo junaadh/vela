@@ -1,0 +1,15 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vela-reach-'));
+const file = path.join(dir, 'a.txt');
+fs.writeFileSync(file, 'one\n');
+fs.appendFileSync(file, 'two\n');
+const fd = fs.openSync(file, 'r');
+const bytes = Buffer.alloc(3);
+fs.readSync(fd, bytes, 0, 3, 0);
+fs.closeSync(fd);
+fs.copyFileSync(file, file + '.b');
+fs.renameSync(file + '.b', path.join(dir, 'b.txt'));
+console.log(String(bytes), fs.statSync(file).size, fs.readdirSync(dir).sort(), fs.existsSync(file));
+fs.rmSync(dir, { recursive: true, force: true });

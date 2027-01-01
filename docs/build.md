@@ -50,7 +50,7 @@ Parts that depend on nothing can be beside `options`; `build` gives those that d
 | `generate` | by module name, a function (below) |
 | `native` | C libraries, by the name the program imports: sources, header, libraries and frameworks ([ffi.md](ffi.md)) |
 | `executables` | by name: `main`, `output` (`dist/` and the name), `include`, `conditions`, `nodeOptions`, as the options of `vela build` for a file, and `needs` |
-| `optimize.native` | machine code when it is built, as `--native`; in release unless said otherwise. With `'only'`, a program that is not all machine code is not built, and what has none is listed. No program passes yet, as Vela's own library does not. The interpreter is still in the executable: machine code goes back to it when a collection is due, when something throws, in very deep calls, and for operands it has no way for |
+| `optimize.native` | machine code when it is built, as `--native`; in release unless said otherwise. With `'only'`, a program that is not all machine code is not built, and what has none is listed. No program passes yet, as Vela's own library does not. The interpreter is still in the executable: machine code goes back to it when a collection is due, when something throws, in very deep calls, and for operands it has no way for. With `'only'` the executable also runs with `--disallow-code-generation-from-strings`: `eval` and `new Function` throw an `EvalError` |
 | `optimize.level`, `lto`, `strip` | for C: `none`, `speed` or `size` (`speed` in release and `none` otherwise), and two that are on or off |
 | `optimize.link` | `separate` (the default), or `whole`: one link of the runtime, the machine code and the C ([aot.md](aot.md)) |
 
@@ -105,6 +105,26 @@ The key is the content of its `inputs`, its command, the values of its `env`, th
 and Vela's version. A function's key also has the build file and the files it imports, the options, `mode` and
 `target`; what it read with `read` and `glob` has to be the same too (`node:fs` is not seen). A step
 without `outputs` runs each time. What is kept is in `.vela/cache`.
+
+**Code made from text.** An executable built with `optimize.native: 'only'` refuses `eval` and `new Function`, and
+the build names the places it finds. A step can write that code to a module instead, which the program imports and
+which is compiled as the rest:
+
+```ts
+steps: {
+  check: {
+    inputs: ['schema.json'],
+    outputs: ['src/check.ts'],
+    run: async ({ read }) => {
+      const tests = JSON.parse(await read('schema.json')).fields.map((name: string) => `typeof value.${name} === 'string'`);
+      writeFileSync('src/check.ts', `export const check = (value: any): boolean => ${tests.join(' && ')};\n`);
+    },
+  },
+},
+executables: { app: { main: 'src/main.ts', needs: ['check'] } },
+```
+
+A package that makes code for speed often has a way to write it out, as ajv's standalone validators.
 
 ## Generated modules
 

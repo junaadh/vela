@@ -12,6 +12,7 @@ use swc_ecma_ast as ast;
 use swc_ecma_parser::{Syntax, parse_file_as_module};
 
 mod apart;
+pub mod asked;
 pub mod ffi;
 mod files;
 pub mod graph;

@@ -896,6 +896,23 @@ impl Program {
         }
     }
 
+    /// The names, as `vela dump ir` has them, of the functions of the base (the prelude and
+    /// Node's library) that ran: a function's code is read from the base's bytes when it first
+    /// runs, and only then. One that `Array.prototype.sort` looked at for a numeric comparator is
+    /// read without running. Empty for a program whose base was not read from bytes, which has
+    /// all code from the start.
+    pub fn ran_functions(&self) -> Vec<String> {
+        let Some(lazy) = &self.lazy else { return Vec::new() };
+        let count = (lazy.functions as usize).min(self.funcs.len());
+        let read = |func: usize| {
+            let entry = self.funcs[func].get().entry as usize;
+            !matches!(self.code.get(entry).map(Cell::get), None | Some(Insn::Undecoded {}))
+        };
+        let mut names: Vec<(u32, &str)> = self.names.iter().filter(|&(_, func)| (func as usize) < count && read(func as usize)).map(|(name, func)| (func, name)).collect();
+        names.sort_unstable_by_key(|&(func, _)| func);
+        names.into_iter().map(|(_, name)| name.to_owned()).collect()
+    }
+
     /// Where the code came from, for traces: the base's tables read the first time.
     pub(crate) fn debug(&self) -> &load::DebugInfo {
         self.debug.get_or_init(|| {

@@ -1,0 +1,11 @@
+const { Readable, Transform, Writable, pipeline, PassThrough } = require('node:stream');
+const { text } = require('node:stream/consumers');
+const upper = new Transform({ transform(chunk, _, done) { done(null, String(chunk).toUpperCase()); } });
+const seen = [];
+const sink = new Writable({ write(chunk, _, done) { seen.push(String(chunk)); done(); } });
+pipeline(Readable.from(['a', 'b']), upper, sink, (error) => console.log(error ?? seen.join('')));
+const through = new PassThrough();
+text(through).then(console.log);
+through.end('through');
+const web = new ReadableStream({ start(c) { c.enqueue('w'); c.close(); } });
+(async () => { for await (const part of web.pipeThrough(new TransformStream())) console.log(part); })();

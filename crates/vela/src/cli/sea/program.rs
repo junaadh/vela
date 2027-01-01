@@ -5,6 +5,8 @@ use crate::cli::link;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Component, Path, PathBuf};
+#[cfg(feature = "jit")]
+use vela::asked::Reason;
 use vela::diagnostic::{Style, render};
 use vela::lint::{Group, Level, LintConfig, Selector};
 use vela::{Error, LoaderConfig, Rt};
@@ -94,6 +96,16 @@ impl Program {
     }
 }
 
+/// The options the application runs with: those given, and with `--native=only` the one that
+/// refuses code made from text, as there is no interpreter for it. The last of an option counts.
+#[cfg(feature = "jit")]
+fn application_options(mut options: Vec<String>, native: Option<Native>) -> Vec<String> {
+    if native == Some(Native::Only) {
+        options.push("--disallow-code-generation-from-strings".into());
+    }
+    options
+}
+
 /// What is at a path, all links resolved.
 enum Item {
     File,
@@ -181,6 +193,8 @@ pub fn compile(program: &Program, mut options: Vec<String>, style: Style) -> Res
         return Err(format!("{} is a folder: name the executable with --output", output.display()).into());
     }
     options.extend(program.conditions.iter().map(|condition| format!("--conditions={condition}")));
+    #[cfg(feature = "jit")]
+    let options = application_options(options, program.native);
 
     let mut rt = Rt::new();
     let loader = LoaderConfig { conditions: program.conditions.clone(), option_constants: program.constant_options, ..Default::default() };
@@ -193,8 +207,15 @@ pub fn compile(program: &Program, mut options: Vec<String>, style: Style) -> Res
 
     #[cfg(feature = "jit")]
     if program.native == Some(Native::Only) {
-        let left = rt.left_out(&graph.modules)?;
-        if !left.0.is_empty() || left.1 > 0 {
+        let left = rt.left_out(&graph)?;
+        // It compiles code from text while the program runs.
+        if let Some(name) = ["node:vm", "node:repl"].into_iter().find(|&name| left.asked.modules.contains(name)) {
+            return Err(format!("--native=only: {} is not built, as it uses {name}, which runs code made from text", output.display()).into());
+        }
+        for made in left.asked.unknown.iter().filter(|unknown| matches!(unknown.reason, Reason::Eval | Reason::FunctionText)) {
+            eprintln!("warning: {} at {}:{}:{} throws an EvalError with --native=only\n  make the code in a step of the build file, and import it\n", made.reason, made.file.display(), made.line, made.column);
+        }
+        if !left.functions.is_empty() || left.library > 0 {
             return Err(format!("--native=only: {} is not built, as not all of it has machine code\n\n{}", output.display(), crate::cli::left_out(&left)).into());
         }
     }
@@ -308,4 +329,24 @@ fn compiled(application: &Application, modules: &[(PathBuf, bool)], loader: Load
     #[cfg(not(feature = "jit"))]
     let _ = (native, whole, roots, &mut code);
     Ok(code)
+}
+
+#[cfg(all(test, feature = "jit"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_refuses_code_made_from_text() {
+        let given = || vec!["--no-warnings".to_owned()];
+        let only = application_options(given(), Some(Native::Only));
+        assert_eq!(only, ["--no-warnings", "--disallow-code-generation-from-strings"]);
+        assert_eq!(application_options(given(), Some(Native::True)), given());
+        assert_eq!(application_options(given(), None), given());
+    }
+
+    #[test]
+    fn the_application_takes_the_option_of_only() {
+        let options = application_options(Vec::new(), Some(Native::Only));
+        assert!(crate::cli::direct_parser().try_get_matches_from(options).is_ok());
+    }
 }

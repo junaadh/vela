@@ -1,0 +1,10 @@
+const copy = structuredClone({ map: new Map([[1, [2n, new Date(0), /x/g]]]), error: new TypeError('t') });
+console.log(copy);
+const controller = new AbortController();
+const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(1000)]);
+signal.addEventListener('abort', () => console.log(signal.reason.name));
+require('node:timers/promises').setTimeout(1000, null, { signal }).catch((error) => console.log(error.name, error.code));
+controller.abort();
+const blob = new Blob(['b']);
+blob.text().then(console.log);
+console.log(atob(btoa('q')), new TextDecoder().decode(new TextEncoder().encode('é')));

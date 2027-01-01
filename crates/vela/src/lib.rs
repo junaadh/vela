@@ -19,7 +19,7 @@ pub use vela_host::{
 };
 pub use vela_vm::{BigInt, Fault, Limits, Program, RunError, StackFrame, Stats, Vm};
 
-pub use vela_front::{ENTRY, Gates, LoaderConfig, Options, TargetConfig, lint};
+pub use vela_front::{ENTRY, Gates, LoaderConfig, Options, TargetConfig, asked, lint};
 pub use vela_vm::Value;
 #[cfg(feature = "jit")]
 pub use vela_vm::tier::LeftOut;
@@ -812,15 +812,28 @@ impl Rt {
         regions
     }
 
-    /// What compiled code leaves to the interpreter in a program of `modules` (and whether each is a
-    /// CommonJS one), the main one first; and in how many functions of Vela's own library it does.
+    /// Which functions the program of `graph` can run: of its main file, with all of Vela's library.
+    /// It is an error when the graph has no modules.
+    pub fn reach(&self, graph: &vela_front::graph::Graph) -> Result<Reach, Error> {
+        let (main, _) = graph.modules.first().ok_or("the program has no modules")?;
+        let module = self.compile(main)?.into_module();
+        let asked = vela_front::asked::asked(graph, &self.loader_config());
+        let reached = vela_ir::reach::reachable(&module, &vela_ir::reach::Asked {
+            modules: (!asked.any_module()).then_some(&asked.modules),
+            globals: (!asked.any_global()).then_some(&asked.globals),
+        });
+        Ok(Reach { module, reached, asked })
+    }
+
+    /// What compiled code leaves to the interpreter in the program of `graph`.
     #[cfg(feature = "jit")]
-    pub fn left_out(&mut self, modules: &[(PathBuf, bool)]) -> Result<(Vec<LeftOut>, usize), Error> {
-        let Some((main, _)) = modules.first() else { return Ok((Vec::new(), 0)) };
+    pub fn left_out(&mut self, graph: &vela_front::graph::Graph) -> Result<ProgramLeftOut, Error> {
+        let Reach { module, reached, asked } = self.reach(graph)?;
+        let modules = &graph.modules;
         // What Vela made of no file has no place.
         let of_program = |left: &LeftOut| left.place.as_ref().is_some_and(|(file, ..)| !file.starts_with("node:") && !file.starts_with("vela:"));
         // With all of the library, of which [Rt::load] reads a function when it first runs.
-        let library = Program::new(self.compile(main)?.into_module())?.left_out();
+        let library = Program::new(module)?.left_out_of(|func| reached.contains(func));
         let library = library.iter().filter(|left| !of_program(left)).count();
         let mut found = Vec::new();
         for root in self.embeddable_code(modules)?.1 {
@@ -835,7 +848,7 @@ impl Rt {
         // A module can be in more than one of these programs.
         let mut seen = std::collections::HashSet::new();
         found.retain(|left| of_program(left) && seen.insert(left.clone()));
-        Ok((found, library))
+        Ok(ProgramLeftOut { functions: found, library, asked })
     }
 
     /// What `look` finds in each of the CommonJS files `paths`, loaded as a program that runs loads
@@ -1493,6 +1506,9 @@ impl Rt {
         });
         self.host.run_work(false);
         self.save_code(true);
+        if let Some(file) = std::env::var_os("VELA_RAN").filter(|file| !file.is_empty()) {
+            write_ran(Path::new(&file), program);
+        }
         #[cfg(feature = "pairs")]
         eprintln!("{}", program.ran());
         // For seeing whether code that was made ahead of time is run.
@@ -1537,6 +1553,39 @@ impl Rt {
             .vm
             .try_borrow_mut()
             .map_err(|_| "re-entrant calls into the runtime are not supported")?)
+    }
+}
+
+/// What a program can run ([Rt::reach]).
+pub struct Reach {
+    /// The program's main file, with what it loads at once and all of Vela's library.
+    pub module: vela_ir::Module,
+    /// Which of its functions can run.
+    pub reached: vela_ir::reach::Reached,
+    /// What the whole program asks the library for.
+    pub asked: vela_front::asked::Asked,
+}
+
+/// What compiled code leaves to the interpreter in a program ([Rt::left_out]).
+#[cfg(feature = "jit")]
+pub struct ProgramLeftOut {
+    /// Of the program's own functions.
+    pub functions: Vec<LeftOut>,
+    /// In how many functions of Vela's library that the program can reach.
+    pub library: usize,
+    /// What the program asks the library for.
+    pub asked: vela_front::asked::Asked,
+}
+
+/// Appends the library functions that ran in `program` to `file`, one a line, and an empty line
+/// after them: a program and each of its workers write such a block, in one write each.
+fn write_ran(file: &Path, program: &Program) {
+    use std::io::Write;
+    let mut text: String = program.ran_functions().into_iter().map(|name| name + "\n").collect();
+    text.push('\n');
+    let opened = std::fs::OpenOptions::new().append(true).create(true).open(file);
+    if let Err(error) = opened.and_then(|mut opened| opened.write_all(text.as_bytes())) {
+        eprintln!("vela: VELA_RAN: {error}");
     }
 }
 

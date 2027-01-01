@@ -1,0 +1,10 @@
+const zlib = require('node:zlib');
+const text = 'zip '.repeat(50);
+console.log(zlib.gunzipSync(zlib.gzipSync(text)).length, zlib.inflateSync(zlib.deflateSync(text)).length);
+console.log(zlib.brotliDecompressSync(zlib.brotliCompressSync(text)).length, zlib.crc32('a'));
+zlib.deflateRaw(text, (error, packed) => zlib.inflateRaw(packed, (e, out) => console.log(out.length)));
+const gzip = zlib.createGzip();
+const parts = [];
+gzip.on('data', (part) => parts.push(part));
+gzip.on('end', () => console.log(parts.length > 0));
+gzip.end(text);

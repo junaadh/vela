@@ -1336,13 +1336,18 @@ impl Program {
     /// lowered yet is not looked at, and an instruction that is compiled can still leave, for
     /// operands it has no way for.
     pub fn left_out(&self) -> Vec<LeftOut> {
-        self.left_out_from(&self.sites, 0, |func| self.fn_meta.get(func))
+        self.left_out_of(|_| true)
     }
 
-    /// [Program::left_out] of the functions from number `first` on.
-    fn left_out_from<'a>(&'a self, sites: &[Site], first: usize, meta: impl Fn(usize) -> Option<&'a crate::heap::FnMeta>) -> Vec<LeftOut> {
+    /// [Program::left_out] of the functions that `which` picks by their number, which is that in the
+    /// [vela_ir::Module] the program was made of.
+    pub fn left_out_of(&self, which: impl Fn(usize) -> bool) -> Vec<LeftOut> {
+        self.left_out_with(&self.sites, which, |func| self.fn_meta.get(func))
+    }
+
+    fn left_out_with<'a>(&'a self, sites: &[Site], which: impl Fn(usize) -> bool, meta: impl Fn(usize) -> Option<&'a crate::heap::FnMeta>) -> Vec<LeftOut> {
         let mut all = Vec::new();
-        for (func, info) in self.funcs.iter().enumerate().skip(first) {
+        for (func, info) in self.funcs.iter().enumerate().filter(|&(func, _)| which(func)) {
             let info = info.get();
             let entry = info.entry as usize;
             if info.entry == FuncInfo::LATER || matches!(self.insn(entry), None | Some(Insn::Undecoded {})) {
@@ -1412,7 +1417,7 @@ impl Vm {
     /// [Program::left_out] of a file that a program loads while it runs, as [Vm::regions_of_loaded].
     pub fn left_out_of_loaded(&mut self, program: &Program, host: &dyn Host, module: vela_ir::Module, prelude_globals: u32, late: Option<Box<dyn vela_ir::FunctionSource>>, shares: Option<vela_ir::Shares>) -> Result<Vec<LeftOut>, RunError> {
         self.look_at_loaded(program, host, (module, prelude_globals, late, shares), |program, heap, sites, _, first| {
-            program.left_out_from(sites, first, |func| heap.fn_meta(program.pool(), program.func_base + func as u32))
+            program.left_out_with(sites, |func| func >= first, |func| heap.fn_meta(program.pool(), program.func_base + func as u32))
         })
     }
 

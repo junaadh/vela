@@ -260,6 +260,12 @@ fn a_program_that_is_not_all_machine_code_can_be_refused() {
     let said = text(&refused.stderr);
     assert!(!refused.status.success() && !dir.join("tool").exists(), "{refused:?}");
     assert!(said.contains("tool is not built") && said.contains("each.cjs:2"), "{said}");
+    std::fs::write(dir.join("main.ts"), "import vm from 'node:vm'; vm.runInThisContext('1');").unwrap();
+    let said = text(&vela(&dir, &["build", "main.ts", "-o", "tool", "--native=only"]).stderr);
+    assert!(said.contains("it uses node:vm, which runs code made from text"), "{said}");
+    std::fs::write(dir.join("main.ts"), "const body = process.argv[2]!;\nnew Function('x', body);").unwrap();
+    let said = text(&vela(&dir, &["build", "main.ts", "-o", "tool", "--native=only"]).stderr);
+    assert!(said.contains("warning: a function made from text at") && said.contains("main.ts:2:"), "{said}");
 }
 
 #[test]

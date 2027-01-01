@@ -1331,7 +1331,7 @@ fn run(
         for problem in &graph.problems {
             eprintln!("{}\n", vela::diagnostic::render(&**problem, style));
         }
-        print!("{}", left_out(&rt.left_out(&graph.modules)?));
+        print!("{}", left_out(&rt.left_out(&graph)?));
         return Ok(0);
     }
     let compiled = match action {
@@ -1386,7 +1386,7 @@ fn run(
 /// What `vela dump native` prints: each of the program's functions with something that has no machine code, and
 /// under it the instructions that do, with the lines they are on. Of Vela's own library, how many.
 #[cfg(feature = "jit")]
-pub(crate) fn left_out((functions, library): &(Vec<vela::LeftOut>, usize)) -> String {
+pub(crate) fn left_out(vela::ProgramLeftOut { functions, library, asked }: &vela::ProgramLeftOut) -> String {
     use std::collections::{BTreeMap, BTreeSet};
     use std::fmt::Write;
     let mut text = String::new();
@@ -1412,7 +1412,11 @@ pub(crate) fn left_out((functions, library): &(Vec<vela::LeftOut>, usize)) -> St
         text.push_str("There is machine code for all of the program's functions.\n");
     }
     if *library > 0 {
-        let _ = writeln!(text, "And {library} functions of Vela's own library have no machine code for all they do.");
+        let _ = writeln!(text, "And {library} functions of Vela's own library that it can reach have no machine code for all they do.");
+        // What keeps the rest of the library out of it cannot be told then.
+        if let Some(why) = asked.unknown.iter().find(|unknown| !unknown.reason.globals_only()) {
+            let _ = writeln!(text, "It can reach any module of it, by {} at {}:{}:{}.", why.reason, why.file.display(), why.line, why.column);
+        }
     }
     text
 }

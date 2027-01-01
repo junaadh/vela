@@ -266,6 +266,33 @@ fn a_build_file_can_ask_for_machine_code_only() {
     assert!(!dir.join("dist/a").exists());
 }
 
+/// What `new Function` would make while the program runs, a step makes before: as in docs/build.md.
+#[test]
+fn a_step_makes_code_that_the_program_imports() {
+    let dir = folder("code", &[
+        ("package.json", MANIFEST),
+        ("schema.json", r#"{"fields":["name","text"]}"#),
+        ("main.ts", "import { check } from './check.ts';\nconsole.log(check({ name: 'a', text: 'b' }), check({ name: 'a', text: 1 }));"),
+        ("build.ts", "import { defineBuild } from 'vela:build';
+import { writeFileSync } from 'node:fs';
+export default defineBuild({
+  steps: {
+    check: {
+      inputs: ['schema.json'],
+      outputs: ['check.ts'],
+      run: async ({ read }) => {
+        const tests = JSON.parse(await read('schema.json')).fields.map((name: string) => `typeof value.${name} === 'string'`);
+        writeFileSync('check.ts', `export const check = (value: any): boolean => ${tests.join(' && ')};\\n`);
+      },
+    },
+  },
+  executables: { app: { main: 'main.ts', needs: ['check'] } },
+});"),
+    ]);
+    built(&dir, &["build"]);
+    assert_eq!(says(dir.join("dist/app")), "true false\n");
+}
+
 #[test]
 fn a_step_that_fails_or_writes_nothing_stops_the_build() {
     let dir = folder("fails", &[("package.json", MANIFEST), ("main.ts", "")]);

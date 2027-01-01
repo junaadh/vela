@@ -1,0 +1,10 @@
+console.log('a %s %d %o', 'b', 2, { c: [1, 2] });
+console.table([{ a: 1 }, { a: 2 }]);
+console.group('g');
+console.count('n');
+console.dir({ deep: { er: { est: {} } } }, { depth: 0 });
+console.groupEnd();
+console.error('err');
+console.time('t');
+console.timeEnd('t');
+console.trace('here');

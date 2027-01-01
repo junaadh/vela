@@ -1,0 +1,11 @@
+import http from 'node:http';
+const server = http.createServer((request, response) => response.end(JSON.stringify({ path: request.url })));
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const base = 'http://127.0.0.1:' + server.address().port;
+const response = await fetch(base + '/a', { method: 'POST', body: new Blob(['x']), headers: new Headers({ 'x-a': '1' }) });
+console.log(response.status, await response.json());
+const form = new FormData();
+form.set('f', 'v');
+console.log((await (await fetch(new Request(base + '/b', { method: 'PUT', body: form }))).text()).length > 0);
+server.closeAllConnections();
+server.close();

@@ -1,0 +1,12 @@
+const crypto = require('node:crypto');
+console.log(crypto.createHash('sha256').update('a').digest('hex').slice(0, 16), crypto.randomUUID().length);
+console.log(crypto.createHmac('sha1', 'k').update('a').digest('base64'));
+const key = crypto.randomBytes(32), iv = crypto.randomBytes(12);
+const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+const secret = Buffer.concat([cipher.update('secret'), cipher.final()]);
+const open = crypto.createDecipheriv('aes-256-gcm', key, iv).setAuthTag(cipher.getAuthTag());
+console.log(String(Buffer.concat([open.update(secret), open.final()])));
+const pair = crypto.generateKeyPairSync('ed25519');
+console.log(crypto.verify(null, Buffer.from('m'), pair.publicKey, crypto.sign(null, Buffer.from('m'), pair.privateKey)));
+console.log(crypto.pbkdf2Sync('p', 's', 2, 8, 'sha256').length);
+crypto.subtle.digest('SHA-1', new TextEncoder().encode('a')).then((digest) => console.log(digest.byteLength));
