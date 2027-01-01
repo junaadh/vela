@@ -48,6 +48,11 @@ export function objects<T>(of: new () => T, count: number): readonly T[] {
   return made;
 }
 
-const exported = { register, bytes, objects };
+/** A value that others change too, as what handles an interrupt: each read and write of it is done. */
+export function shared<T extends number>(first: T): Register<T> {
+  return { value: first };
+}
+
+const exported = { register, bytes, objects, shared };
 export { exported as 'module.exports' };
 export default exported;

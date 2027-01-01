@@ -1,7 +1,11 @@
 import { bytes } from 'vela:ffi';
 import type { u32 } from 'vela:ffi';
+import { sleep, startClock, time } from './clock.ts';
 import { allocate, release, used } from './pages.ts';
 import { print, printNumber } from './uart.ts';
+
+// What the assembly calls has to be exported from here.
+export { interrupt } from './clock.ts';
 
 /** What boot.S jumps to. */
 export function kmain(): void {
@@ -19,6 +23,13 @@ export function kmain(): void {
   line(gave, used());
   // The first that is free is the second page again.
   line(where, allocate(7));
+
+  startClock();
+  const tick = bytes('tenths of a second: ');
+  for (let i = 0; i < 3; i++) {
+    sleep(2);
+    line(tick, time());
+  }
 }
 
 function line(text: Uint8Array, value: u32): void {

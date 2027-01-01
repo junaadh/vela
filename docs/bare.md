@@ -126,9 +126,25 @@ DATA.value = 65;                            // written once, here
 const hello = bytes('hello\n');            // a text, as a Uint8Array
 ```
 
-Each read and write of a register's `value` is done, once and in its order. [examples/kernel](../examples/kernel)
-boots, writes to the serial port and switches the machine off. Interrupts come in by assembly, which calls a
-function.
+Each read and write of a register's `value` is done, once and in its order. 
+
+What C or assembly has is declared, and linked with the program by its name; `program.h` has what TypeScript exports to
+them. What an interrupt changes while other code looks is `shared`, outside functions: as with a register, each read and
+write is done.
+
+```ts
+declare function wait(): void;              // in boot.S: wfi, ret
+const ticks = shared<u32>(0);
+
+export function interrupt(): void { ticks.value = (ticks.value + 1) >>> 0; }   // called by boot.S
+export function sleep(until: u32): void { while (ticks.value < until) wait(); }
+```
+
+An array or an object is not so: code that loops until an interrupt changes one may loop for ever. Assembly keeps the
+registers around a call for an interrupt.
+
+[examples/kernel](../examples/kernel) has all of this: it boots, writes to the serial port, keeps a table of pages, is
+woken by the clock, and switches the machine off.
 
 ## What there is
 

@@ -124,6 +124,9 @@ fn what_needs_a_runtime_is_refused_with_its_place() {
         ("export function floor(a: number): number { return a; }", "C cannot have a function named floor"),
         ("import { register } from 'vela:ffi'; const R = register<number>(1); export function f(): number { return 1; }", "a register is one of the whole types"),
         ("import { register } from 'vela:ffi'; const R = register<i32>(4); export function f(a: number): void { R.value = a; }", "this number may not be an i32"),
+        ("import { shared } from 'vela:ffi'; export function f(): void { const a = shared<i32>(0); a.value = 1; }", "what is shared is there for all"),
+        ("import { shared } from 'vela:ffi'; const a = shared<number>(0); export function f(): number { return a.value; }", "shared has one of the whole types"),
+        ("declare function floor(a: number): number; export function f(a: number): number { return floor(a); }", "C cannot have a function named floor"),
         ("import { bytes } from 'vela:ffi'; function g(a: Uint8Array): number { return a.length; } export function f(): number { return g(bytes('a')); }", "an array has a name here"),
         ("class A { x = 0; } export function f(): A { const a = new A(); return a; }", "an object that is returned has to be kept somewhere"),
         ("class A { x = 0; } export function f(a: A, b: A): void { let c = a; c = b; }", "an object has one name here"),
@@ -160,8 +163,8 @@ fn an_executable_can_be_without_a_runtime() {
     for (name, text) in [
         ("package.json", r#"{ "name": "add", "type": "module", "vela": { "build": "./build.ts" } }"#),
         ("build.ts", "import { defineBuild } from 'vela:build';\nexport default defineBuild({ optimize: { runtime: 'none' }, executables: { add: { main: 'add.ts', sources: ['main.c'] } } });\n"),
-        ("add.ts", "import type { i32 } from 'vela:ffi';\nexport const add = (a: i32, b: i32): i32 => (a + b) | 0;\n"),
-        ("main.c", "#include <stdio.h>\n#include \"program.h\"\nint main(void) { printf(\"%d\\n\", add(40, 2)); return 0; }\n"),
+        ("add.ts", "import type { i32 } from 'vela:ffi';\ndeclare function log2of(values: Int32Array, by: i32): i32;\nexport function add(a: i32, b: i32): i32 { const both = new Int32Array(2); both[0] = a; both[1] = b; return (log2of(both, 1) + both[0]!) | 0; }\n"),
+        ("main.c", "#include <stdio.h>\n#include \"program.h\"\nint32_t log2of(int32_t *values, size_t length, int32_t by) { int32_t was = values[1]; values[0] += by; return was - by * (int)length + 1; }\nint main(void) { printf(\"%d\\n\", add(40, 2)); return 0; }\n"),
     ] {
         std::fs::write(dir.join(name), text).unwrap();
     }
@@ -183,7 +186,7 @@ fn has(program: &str, args: &[&str]) -> bool {
 fn a_kernel_boots_into_typescript() {
     let dir = folder("kernel");
     let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/kernel");
-    for path in ["package.json", "build.ts", "boot/boot.S", "boot/kernel.ld", "src/kernel.ts", "src/pages.ts", "src/uart.ts"] {
+    for path in ["package.json", "build.ts", "boot/boot.S", "boot/kernel.ld", "src/clock.ts", "src/kernel.ts", "src/pages.ts", "src/uart.ts"] {
         std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
         std::fs::copy(example.join(path), dir.join(path)).unwrap();
     }
@@ -213,5 +216,5 @@ fn a_kernel_boots_into_typescript() {
     let qemu = ["-e", "alarm 60; exec @ARGV", "qemu-system-aarch64", "-M", "virt", "-cpu", "cortex-a57", "-nographic", "-kernel", "dist/kernel.elf"];
     let ran = Command::new("perl").args(qemu).current_dir(&dir).stdin(std::process::Stdio::null()).output().unwrap();
     assert!(ran.status.success(), "{ran:?}");
-    assert_eq!(text(&ran.stdout).replace('\r', ""), "hello from TypeScript, with no runtime\npages in use: 100\nthe last is at: 1090924544\ngiven back by 1: 33\npages in use: 67\nthe last is at: 1090523136\n");
+    assert_eq!(text(&ran.stdout).replace('\r', ""), "hello from TypeScript, with no runtime\npages in use: 100\nthe last is at: 1090924544\ngiven back by 1: 33\npages in use: 67\nthe last is at: 1090523136\ntenths of a second: 2\ntenths of a second: 4\ntenths of a second: 6\n");
 }

@@ -341,6 +341,8 @@ impl Kept {
 enum Body {
     Block(Vec<ast::Stmt>, Span),
     Expression(Box<ast::Expr>),
+    /// It is C's or assembly's, which is linked with the program: `declare function`.
+    Elsewhere,
 }
 
 #[derive(Default)]
@@ -571,7 +573,18 @@ impl Program<'_> {
     fn declaration(&mut self, at: usize, declaration: &ast::Decl, exported: bool) -> Result<()> {
         match declaration {
             ast::Decl::Fn(function) => {
-                let Some(body) = &function.function.body else { return Ok(()) };
+                let Some(body) = &function.function.body else {
+                    if !function.declare {
+                        // One more way to call a function that is further down.
+                        return Ok(());
+                    }
+                    let name = &function.ident;
+                    if !is_free(&name.sym) {
+                        return self.refuse(at, name.span, format!("C cannot have a function named {}", name.sym), None);
+                    }
+                    let parameters: Vec<_> = function.function.params.iter().map(|parameter| &parameter.pat).collect();
+                    return self.function(at, name, &parameters, function.function.return_type.as_deref(), Body::Elsewhere, Kept::Module);
+                };
                 if function.function.is_async || function.function.is_generator {
                     return self.refuse(at, function.ident.span, "a function that waits needs a runtime", None);
                 }
@@ -792,11 +805,16 @@ impl Program<'_> {
         }
         let name = name.sym.to_string();
         let index = self.functions.len();
+        let elsewhere = matches!(body, Body::Elsewhere);
         let c = match kept {
+            // One name, one function: another file can declare it too.
+            _ if elsewhere => name.clone(),
             Kept::Method(of) => format!("v{at}_{}_{}", of.c, plain(&name)),
             _ => format!("v{at}_{}", plain(&name)),
         };
-        self.functions.push(Function { module: at, c, parameters: read, result, body, writes: HashSet::default() });
+        // What is not seen can write to all it is given.
+        let writes = if elsewhere { (0..read.len()).collect() } else { HashSet::default() };
+        self.functions.push(Function { module: at, c, parameters: read, result, body, writes });
         if let Kept::Method(_) = kept {
             return Ok(());
         }
@@ -972,6 +990,7 @@ impl Program<'_> {
                 match &function.body {
                     Body::Block(statements, _) => statements.visit_with(&mut uses),
                     Body::Expression(expression) => expression.visit_with(&mut uses),
+                    Body::Elsewhere => {}
                 }
                 uses
             })
@@ -1062,11 +1081,15 @@ impl Program<'_> {
         let mut code = self.structures(|_| true);
         code.push_str(&self.tables);
         for function in &self.functions {
-            let _ = writeln!(code, "static {} {}({});", function.result.c(), function.c, self.parameters(function, local));
+            let kept = if let Body::Elsewhere = function.body { "extern" } else { "static" };
+            let _ = writeln!(code, "{kept} {} {}({});", function.result.c(), function.c, self.parameters(function, local));
         }
         for index in 0..self.functions.len() {
             let function = &self.functions[index];
             let (module, result, body) = (function.module, function.result, function.body.clone());
+            if let Body::Elsewhere = body {
+                continue;
+            }
             let head = format!("\nstatic {} {}({}) {{\n", result.c(), function.c, self.parameters(function, local));
             let mut scope = HashMap::default();
             for (at, (name, of, _)) in function.parameters.iter().enumerate() {
@@ -1087,6 +1110,7 @@ impl Program<'_> {
                 Body::Expression(expression) => {
                     let _ = lower.returns(Some(expression), expression.span());
                 }
+                Body::Elsewhere => unreachable!("it is left out above"),
             }
             let out = std::mem::take(&mut lower.out);
             code.push_str(&head);
@@ -1723,6 +1747,7 @@ impl<'p, 'a> Lower<'p, 'a> {
             ast::Expr::Call(call) => match self.native_name(call) {
                 Some("bytes") => self.bytes(call, c).map(Some),
                 Some("objects") => self.objects(call, c).map(Some),
+                Some("shared") => self.shared(call, c).map(Some),
                 _ => Ok(None),
             },
             _ => Ok(None),
@@ -1852,6 +1877,24 @@ impl<'p, 'a> Lower<'p, 'a> {
         self.program.sizes.insert(c.into(), text.len() as i64);
         let _ = writeln!(self.out, "{place}uint8_t {c}[] = {{{}}};\n{place}const size_t {c}_length = {};", bytes.join(","), text.len());
         Ok(Self::local(c.into(), Type::Array(Element::Whole(Whole::U8)), true))
+    }
+
+    /// `shared<u32>(0)`: a value that others change too, as what handles an interrupt.
+    fn shared(&mut self, call: &ast::CallExpr, c: &str) -> Result<Local> {
+        if !self.outside {
+            return self.refuse(call.span, "what is shared is there for all: a const outside functions", None);
+        }
+        let of = match call.type_args.as_deref().map(|of| &*of.params) {
+            Some([of]) => self.program.type_of(self.module, of)?,
+            _ => Type::Void,
+        };
+        let (Type::Whole(whole), [first]) = (of, &*call.args) else {
+            return self.refuse(call.span, "shared has one of the whole types of 'vela:ffi', and its first value", Some("for example shared<u32>(0)"));
+        };
+        let value = self.expression(&first.expr)?;
+        let value = self.converted(&value, of, first.expr.span())?;
+        let _ = writeln!(self.out, "static volatile {} {c} = {value};", whole.c());
+        Ok(Local { c: format!("(uintptr_t)&{c}"), kind: Kind::Register(whole), of: None, constant: true, below: None })
     }
 
     /// `register<u32>(0x09000000)`.
@@ -2614,6 +2657,7 @@ impl<'p, 'a> Lower<'p, 'a> {
             Some("register") => return self.register(call),
             Some("bytes") => return self.refuse(call.span, "an array has a name here", Some("const text = bytes('...')")),
             Some("objects") => return self.refuse(call.span, "an array has a name here", Some("const pages = objects(Page, 256)")),
+            Some("shared") => return self.refuse(call.span, "what is shared has a name", Some("const ticks = shared<u32>(0)")),
             _ => {}
         }
         let found = self.program.named(self.module, &name.sym, 0);
