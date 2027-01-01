@@ -7246,35 +7246,115 @@ fn uses_new_target(statements: &[ast::Stmt]) -> bool {
             self.0 |= meta.kind == ast::MetaPropKind::NewTarget;
         }
         fn visit_function(&mut self, _: &ast::Function) {}
-        fn visit_class(&mut self, _: &ast::Class) {}
+        // Its `extends` and computed keys are this function's code.
+        fn visit_class(&mut self, class: &ast::Class) {
+            class.super_class.visit_with(self);
+            for member in &class.body {
+                match member {
+                    ast::ClassMember::Method(method) => method.key.visit_with(self),
+                    ast::ClassMember::ClassProp(prop) => prop.key.visit_with(self),
+                    _ => {}
+                }
+            }
+        }
     }
     let mut finder = Finder(false);
     statements.visit_with(&mut finder);
     finder.0
 }
 
-/// Whether a body calls or constructs anything besides `super(...)` (its arguments
-/// count): a conservative test.
-fn calls_anything(statements: &[ast::Stmt]) -> bool {
+/// Whether code of the program's may run in a derived constructor before its `super()`,
+/// or `super()` may run other than once. A conservative test: a getter, a conversion or
+/// an iterator may `new` something as well as a call does. Reading a name is taken to run
+/// nothing.
+fn may_run_before_super(params: &[&ast::Pat], statements: &[ast::Stmt]) -> bool {
     use swc_ecma_visit::{Visit, VisitWith};
-    struct Finder(bool);
-    impl Visit for Finder {
+    struct Supers(u32);
+    impl Visit for Supers {
         fn visit_call_expr(&mut self, call: &ast::CallExpr) {
-            self.0 |= !matches!(call.callee, ast::Callee::Super(_));
+            self.0 += u32::from(matches!(call.callee, ast::Callee::Super(_)));
             call.visit_children_with(self);
         }
-        fn visit_new_expr(&mut self, _: &ast::NewExpr) {
-            self.0 = true;
-        }
-        fn visit_tagged_tpl(&mut self, _: &ast::TaggedTpl) {
-            self.0 = true;
-        }
+        // Their `super()` is not this constructor's.
         fn visit_function(&mut self, _: &ast::Function) {}
-        fn visit_arrow_expr(&mut self, _: &ast::ArrowExpr) {}
+        fn visit_class(&mut self, _: &ast::Class) {}
     }
-    let mut finder = Finder(false);
-    statements.visit_with(&mut finder);
-    finder.0
+    let mut supers = Supers(0);
+    statements.visit_with(&mut supers);
+    let plain = |param: &&ast::Pat| match param {
+        ast::Pat::Ident(_) => true,
+        ast::Pat::Rest(rest) => rest.arg.is_ident(),
+        _ => false,
+    };
+    // None to be seen: a direct `eval` may hold it.
+    if supers.0 != 1 || !params.iter().all(plain) {
+        return true;
+    }
+    for statement in statements {
+        if let ast::Stmt::Expr(statement) = statement
+            && let ast::Expr::Call(call) = &*statement.expr
+            && matches!(call.callee, ast::Callee::Super(_))
+        {
+            return !call.args.iter().all(|arg| arg.spread.is_none() && inert(&arg.expr));
+        }
+        if !inert_statement(statement) {
+            return true;
+        }
+    }
+    true
+}
+
+/// Whether `statement` cannot run code and go on. A `throw` does not go on.
+fn inert_statement(statement: &ast::Stmt) -> bool {
+    match statement {
+        ast::Stmt::Empty(_) | ast::Stmt::Throw(_) => true,
+        ast::Stmt::Expr(statement) => inert(&statement.expr),
+        ast::Stmt::Return(statement) => statement.arg.as_deref().is_none_or(inert),
+        ast::Stmt::Block(block) => block.stmts.iter().all(inert_statement),
+        ast::Stmt::If(statement) => {
+            inert(&statement.test) && inert_statement(&statement.cons) && statement.alt.as_deref().is_none_or(inert_statement)
+        }
+        ast::Stmt::Decl(ast::Decl::Var(declaration)) => {
+            declaration.decls.iter().all(|one| one.name.is_ident() && one.init.as_deref().is_none_or(inert))
+        }
+        _ => false,
+    }
+}
+
+/// Whether evaluating `expression` runs no code of the program's.
+fn inert(expression: &ast::Expr) -> bool {
+    match expression {
+        ast::Expr::Lit(_) | ast::Expr::Ident(_) | ast::Expr::Fn(_) | ast::Expr::Arrow(_) => true,
+        ast::Expr::Paren(paren) => inert(&paren.expr),
+        ast::Expr::Tpl(template) => template.exprs.is_empty(),
+        ast::Expr::Unary(unary) => {
+            matches!(unary.op, ast::UnaryOp::Bang | ast::UnaryOp::TypeOf | ast::UnaryOp::Void) && inert(&unary.arg)
+        }
+        ast::Expr::Bin(binary) => {
+            use ast::BinaryOp::*;
+            matches!(binary.op, EqEqEq | NotEqEq | LogicalAnd | LogicalOr | NullishCoalescing)
+                && inert(&binary.left)
+                && inert(&binary.right)
+        }
+        ast::Expr::Cond(cond) => inert(&cond.test) && inert(&cond.cons) && inert(&cond.alt),
+        ast::Expr::Assign(assign) => {
+            assign.op == ast::AssignOp::Assign
+                && matches!(assign.left, ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(_)))
+                && inert(&assign.right)
+        }
+        ast::Expr::Array(array) => {
+            array.elems.iter().flatten().all(|element| element.spread.is_none() && inert(&element.expr))
+        }
+        ast::Expr::Object(object) => object.props.iter().all(|prop| match prop {
+            ast::PropOrSpread::Prop(prop) => match &**prop {
+                ast::Prop::Shorthand(_) => true,
+                ast::Prop::KeyValue(pair) => !pair.key.is_computed() && inert(&pair.value),
+                _ => false,
+            },
+            ast::PropOrSpread::Spread(_) => false,
+        }),
+        _ => false,
+    }
 }
 
 /// Whether a function body uses its own `this` (or `super`), directly or through
@@ -9139,7 +9219,10 @@ impl<'a> Builder<'a> {
         // function never sees a method's `%home`: `super` there is a SyntaxError.
         let ordinary = matches!(node, Some(late::Node::Function(_, late::Form::Function)));
         let home = ordinary.then(|| self.context.names.get("%home")).flatten();
-        let hidden = |name: NameId| (binds_this && name == THIS) || home == Some(name);
+        // Nor the enclosing `new.target`: one that needs its own binds it, and a
+        // constructor without one leaves its `super()` to the `new` that entered it.
+        let target = self.context.names.get("%new_target");
+        let hidden = |name: NameId| (binds_this && (name == THIS || target == Some(name))) || home == Some(name);
         match &mentions {
             Some(names) => {
                 for &name in names.iter().filter(|&&name| !hidden(name)) {
@@ -13641,8 +13724,8 @@ impl<'a> Builder<'a> {
         // `new.target` on to the parent itself: the `new` that entered here is no longer
         // the last one recorded, and `Error` (callable without `new`) would make another
         // object and drop this class's prototype.
-        self.new_target_next =
-            (self.context.source.new_target && uses_new_target(&body.stmts)) || (derived && calls_anything(&body.stmts));
+        self.new_target_next = (self.context.source.new_target && uses_new_target(&body.stmts))
+            || (derived && may_run_before_super(&params, &body.stmts));
         self.length_hint(ctor.span);
         self.strict_method_next = true;
         self.derived_next = derived;

@@ -235,3 +235,14 @@ fn finally_and_switch_see_their_own_scope() {
         "1,1,5,4",
     );
 }
+
+/// A direct `eval` anywhere binds `new.target` in the module: a derived constructor
+/// must not take that one for its own, and passes its own on when anything may run
+/// before `super()`.
+#[test]
+fn super_passes_on_its_own_new_target() {
+    agree(
+        "eval(\"0\"); class P { constructor(x) { this.x = x; this.t = new.target.name; } } class Q extends P { constructor(x) { super(x); } } const o = { get g() { return new P(0).x + 5; }, valueOf() { new P(0); return 1; } }; class G extends P { constructor() { super(o.g); } } class V extends P { constructor() { const v = +o; super(v); } } class D extends P { constructor(a = new P(2)) { super(a.x); } } class E extends P { constructor() { eval(\"super(o.g)\"); } } function outer() { const t = new.target; class R extends P { constructor() { super(2); } } return new R(); } function keys() { class A { [new.target ? \"new\" : \"call\"]() {} } return [Object.getOwnPropertyNames(A.prototype)[1]]; } function ext() { class A extends (new.target ? Q : P) {} return [Object.getPrototypeOf(A).name]; } function run() { const all = [new Q(1), new G(), new V(), new D(), new E(), outer()].map((p) => p.t + p.x); return [...all, keys()[0], new keys()[0], ext()[0], new ext()[0]].join(); }",
+        "Q1,G5,V1,D2,E5,R2,call,new,P,Q",
+    );
+}
