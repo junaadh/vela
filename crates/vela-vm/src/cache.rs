@@ -12,7 +12,9 @@ use crate::shape::NO_PROTO;
 /// An inline cache for one named property access. A get hits when the object has structure
 /// `shape`: the value is in `slot` of `holder`. A set hits on the same test, writes `slot`
 /// and moves the object to structure `next` (the same one when the property existed).
+/// Compiled code reads it, by [crate::tier::layout].
 #[derive(Clone, Copy, Debug)]
+#[repr(C)]
 pub(crate) struct Ic {
     /// A structure, with [`GETTER`] for an accessor; or a kind of primitive or array
     /// ([`STRINGS`] and the rest).
@@ -67,6 +69,7 @@ impl Ic {
 
 /// A prototype chain and the count of its changes a cache saw.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
 pub(crate) struct Chain {
     id: u32,
     count: u32,
@@ -155,40 +158,70 @@ impl Chains {
 }
 
 /// What lookups found last, by structure and name, for all sites: an access that meets more
-/// structures than its own cache holds finds most of them here.
-#[derive(Default)]
+/// structures than its own cache holds finds most of them here. Compiled code looks in it
+/// too, by `at` and `shift` and the same hash.
+#[repr(C)]
 pub(crate) struct Shared {
-    /// None, or a power of two of them.
-    entries: Vec<(u32, u32, Ic)>,
+    /// Where `entries` is, or one that matches nothing.
+    at: usize,
     /// Leaves as many bits of a hash as count the entries.
     shift: u32,
+    /// None, or a power of two of them.
+    entries: Vec<Entry>,
     filled: usize,
+}
+
+/// A structure and a name, and what was found for them.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub(crate) struct Entry {
+    shape: u32,
+    atom: u32,
+    ic: Ic,
+}
+
+const NONE: Entry = Entry { shape: u32::MAX, atom: u32::MAX, ic: Ic::EMPTY };
+static EMPTY: [Entry; 1] = [NONE];
+
+/// The hash of a structure and a name is each by its factor, one over the other.
+pub(crate) const HASH_SHAPE: u32 = 0x9E37_79B1;
+pub(crate) const HASH_ATOM: u32 = 0x85EB_CA77;
+pub(crate) const SHARED_AT: usize = std::mem::offset_of!(Shared, at);
+pub(crate) const SHARED_SHIFT: usize = std::mem::offset_of!(Shared, shift);
+pub(crate) const ENTRY: usize = size_of::<Entry>();
+pub(crate) const ENTRY_SHAPE: usize = std::mem::offset_of!(Entry, shape);
+pub(crate) const ENTRY_ATOM: usize = std::mem::offset_of!(Entry, atom);
+pub(crate) const ENTRY_IC: usize = std::mem::offset_of!(Entry, ic);
+
+impl Default for Shared {
+    fn default() -> Self {
+        Shared { at: EMPTY.as_ptr() as usize, shift: 32, entries: Vec::new(), filled: 0 }
+    }
 }
 
 impl Shared {
     const FIRST: usize = 1 << 9;
     const MOST: usize = 1 << 14;
-    const NONE: (u32, u32, Ic) = (u32::MAX, u32::MAX, Ic::EMPTY);
 
     pub(crate) fn clear(&mut self) {
-        self.entries.clear();
-        self.filled = 0;
+        *self = Self::default();
     }
 
     #[inline(always)]
     fn place(&self, shape: u32, atom: u32) -> usize {
-        let mixed = shape.wrapping_mul(0x9E37_79B1) ^ atom.wrapping_mul(0x85EB_CA77);
-        (mixed >> self.shift) as usize
+        let mixed = shape.wrapping_mul(HASH_SHAPE) ^ atom.wrapping_mul(HASH_ATOM);
+        (u64::from(mixed) >> self.shift) as usize
     }
 
     /// Has `len` places from here on. The place of an entry is the first bits of its hash, so
     /// among more of them no two come to share one.
     #[cold]
     fn resize(&mut self, len: usize) {
-        let before = std::mem::replace(&mut self.entries, vec![Self::NONE; len]);
+        let before = std::mem::replace(&mut self.entries, vec![NONE; len]);
+        self.at = self.entries.as_ptr() as usize;
         self.shift = 32 - len.trailing_zeros();
-        for entry in before.into_iter().filter(|entry| entry.0 != u32::MAX) {
-            let place = self.place(entry.0, entry.1);
+        for entry in before.into_iter().filter(|entry| entry.shape != u32::MAX) {
+            let place = self.place(entry.shape, entry.atom);
             self.entries[place] = entry;
         }
     }
@@ -196,8 +229,8 @@ impl Shared {
     /// The caller checks the chain.
     #[inline(always)]
     pub(crate) fn get(&self, shape: u32, atom: u32) -> Option<Ic> {
-        let &(of, name, ic) = self.entries.get(self.place(shape, atom))?;
-        (of == shape && name == atom).then_some(ic)
+        let entry = self.entries.get(self.place(shape, atom))?;
+        (entry.shape == shape && entry.atom == atom).then_some(entry.ic)
     }
 
     pub(crate) fn put(&mut self, shape: u32, atom: u32, ic: Ic) {
@@ -205,13 +238,13 @@ impl Shared {
             self.resize(Self::FIRST);
         }
         let mut place = self.place(shape, atom);
-        let (of, name, _) = self.entries[place];
+        let Entry { shape: of, atom: name, .. } = self.entries[place];
         // One pushes another out: more room, if that is what they lack.
         if of != u32::MAX && (of, name) != (shape, atom) && self.filled * 2 > self.entries.len() && self.entries.len() < Self::MOST {
             self.resize(self.entries.len() * 2);
             place = self.place(shape, atom);
         }
-        self.filled += usize::from(self.entries[place].0 == u32::MAX);
-        self.entries[place] = (shape, atom, ic);
+        self.filled += usize::from(self.entries[place].shape == u32::MAX);
+        self.entries[place] = Entry { shape, atom, ic };
     }
 }

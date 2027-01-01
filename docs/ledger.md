@@ -175,6 +175,10 @@ React `renderToString` of 150 rows went from 2.79 to 2.75 ms. A LOS login went f
     - UTF-8 from the host is decoded into the heap directly: 720,000 characters 243 → 110 µs (Node 22: 86).
     - Text put in front of a string of 64 Ki units or more is written into room left before it, and the new string takes the units over. A login did that three times to 2 MB of text, copying it each time.
     - Login 28.8 → 27.4 ms of CPU (medians of 240 logins; Node 22 24.3, Bun 1.4.2 21.0). Resident memory 482 → 578 MB (Node 517, Bun 897). By budget: 400% 27.0 ms and 777 MB, 300% 27.1 and 638, 200% 27.8 and 522, 150% 28.0 and 468, 100% 28.5 and 421.
+    - **Looked at again (2027-01-01), with the JIT: nothing paid, so nothing changed.** Marking is most of a collection in `ts`, `acorn`, `babel` and `prettier`; in the ray tracer it is sweeping dead objects, about 3.5 ns each.
+      - A budget of 400%, 600% or 1000% gave no clear gain (`babel` 2%, within the noise; `acorn` and `ts` slower) and up to twice the memory or more. A budget of 4 to 32 MB, to stay in the cache, was slower (`babel` 260 → 470 ms at 4 MB).
+      - Order of marking, by time in `mark`: last in, first out, as now, was best. First in, first out took up to 2.5 times as long; reading a record ahead of its turn, or a value's children first to last, gained nothing.
+      - Sticky mark bits: of what a collection marks in those programs, only 10 to 21% was marked by the one before, so that is the most a young collection could skip, for a write barrier in compiled code. In `react` and the ray tracer it is nearly all, but there marking is under 1% of the run.
     - These are with a warm compile cache. It holds one build of Vela, so the first start of a new build compiles everything again and keeps about 170 MB more.
     - Not done: objects with their slots inside. Arrays, closures and trees of objects already take no longer to make than in Node's interpreter; an object of three fields takes 14 ns against 9.
   - What has worked in practice: concurrent marking, not moving objects, and a "pacer" that triggers collection with a memory/CPU knob plus a soft memory limit.

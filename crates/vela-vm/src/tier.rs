@@ -44,6 +44,16 @@ pub mod bits {
     pub const UNDEFINED: u64 = Val::UNDEFINED.raw_bits();
     pub const NULL: u64 = Val::NULL.raw_bits();
     pub const FALSE: u64 = Val::FALSE.raw_bits();
+    pub const LONG_STR: u64 = crate::heap::LONG_STR as u64;
+    /// A string has one of these in its top 16 bits: the first a constant's id, or with
+    /// `SHORT_BIT` a short string itself, its length from bit `SHORT_LEN`; the second a heap
+    /// string, its length in the bits of `HEAP_LEN`.
+    pub const STR_TOP: u64 = value::TAG_STR;
+    pub const HEAP_STR_TOP: u64 = value::TAG_HEAP_STR;
+    pub const STR_SHIFT: i64 = 48;
+    pub const SHORT_BIT: u64 = value::SHORT_BIT;
+    pub const SHORT_LEN: i64 = 40;
+    pub const HEAP_LEN: u64 = 0xFF_FFFF;
     /// One more than `FALSE`.
     pub const TRUE: u64 = Val::TRUE.raw_bits();
     /// A variable before its declaration ran.
@@ -68,6 +78,9 @@ pub mod layout {
     use crate::load::Site;
     use std::mem::offset_of;
 
+    /// A string constant's place in [Context::strs], and its length there.
+    pub const STR: usize = size_of::<crate::value::Str>();
+    pub const STR_LEN: usize = offset_of!(crate::value::Str, len);
     pub const ARRAY: usize = size_of::<ArrayRec>();
     pub const ARRAY_START: usize = offset_of!(ArrayRec, start);
     pub const ARRAY_LEN: usize = offset_of!(ArrayRec, len);
@@ -93,10 +106,37 @@ pub mod layout {
     pub const ABSENT: u32 = crate::heap::ABSENT;
     pub const SITE_CHAIN: usize = IC + offset_of!(Ic, chain) + crate::heap::CHAIN_ID;
     pub const SITE_COUNT: usize = IC + offset_of!(Ic, chain) + crate::heap::CHAIN_COUNT;
+    /// Where in a site its cache is, and where in a cache its parts are.
+    pub const SITE_IC: usize = IC;
+    pub const IC_SHAPE: usize = offset_of!(Ic, shape);
+    pub const IC_SLOT: usize = offset_of!(Ic, slot);
+    pub const IC_NEXT: usize = offset_of!(Ic, next);
+    pub const IC_HOLDER: usize = offset_of!(Ic, holder);
+    pub const IC_CHAIN: usize = offset_of!(Ic, chain) + crate::heap::CHAIN_ID;
+    pub const IC_COUNT: usize = offset_of!(Ic, chain) + crate::heap::CHAIN_COUNT;
+    pub const SITE_ATOM: usize = offset_of!(Site, atom);
+    pub const OBJECT_WATCHED: usize = offset_of!(ObjectRec, watched);
+    /// Where an array's record says what has its own properties, and that it has none.
+    pub const ARRAY_PROPS: usize = offset_of!(ArrayRec, props);
+    pub const NO_OBJECT: u32 = crate::heap::NO_OBJECT;
+    /// The `shape` of a cache for strings, and for arrays with no properties.
+    pub const STRINGS: u32 = crate::heap::STRINGS;
+    pub const ARRAYS: u32 = crate::heap::ARRAYS;
+    /// The tables all sites share: where their entries are and the shift of a hash; the size of
+    /// an entry, and where it has its structure, its name and its cache.
+    pub const SHARED_AT: usize = crate::heap::SHARED_AT;
+    pub const SHARED_SHIFT: usize = crate::heap::SHARED_SHIFT;
+    pub const ENTRY: usize = crate::heap::ENTRY;
+    pub const ENTRY_SHAPE: usize = crate::heap::ENTRY_SHAPE;
+    pub const ENTRY_ATOM: usize = crate::heap::ENTRY_ATOM;
+    pub const ENTRY_IC: usize = crate::heap::ENTRY_IC;
+    pub const HASH_SHAPE: u32 = crate::heap::HASH_SHAPE;
+    pub const HASH_ATOM: u32 = crate::heap::HASH_ATOM;
     /// All of them, for what depends on them to say so.
-    pub const ALL: [usize; 16] = [
+    pub const ALL: [usize; 27] = [
         ARRAY, ARRAY_START, ARRAY_LEN, ARRAY_CAPACITY, ARRAY_FLAGS, OBJECT, OBJECT_SHAPE, OBJECT_START, OBJECT_CAPACITY, SITE, SITE_SHAPE,
-        SITE_SLOT, SITE_NEXT, SITE_HOLDER, SITE_CHAIN, SITE_COUNT,
+        SITE_SLOT, SITE_NEXT, SITE_HOLDER, SITE_CHAIN, SITE_COUNT, SITE_ATOM, OBJECT_WATCHED, ARRAY_PROPS, SHARED_AT, SHARED_SHIFT, ENTRY,
+        ENTRY_SHAPE, ENTRY_ATOM, ENTRY_IC, STRINGS as usize, ARRAYS as usize,
     ];
 }
 
@@ -1109,6 +1149,9 @@ pub struct Context {
     /// The cells that closures captured.
     pub captured: *const u32,
     pub chains: *const u8,
+    /// The tables all sites share, of reads and of writes (see [layout::SHARED_AT]).
+    pub shared: *const u8,
+    pub written: *const u8,
     /// Not 0 when the next call is a construction.
     pub constructing: u64,
     /// For the function being called: how many arguments it is given, and in the high half where
@@ -1134,6 +1177,8 @@ pub struct Context {
     pub moved: *mut u64,
     pub program: *const u8,
     pub helpers: *const Helpers,
+    /// The program's string constants (see [layout::STR]).
+    pub strs: *const u8,
 }
 
 impl Context {

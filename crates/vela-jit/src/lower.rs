@@ -244,10 +244,16 @@ impl Lower<'_> {
             false => (bits::ARRAY_TOP, offset_of!(Context, arrays), layout::ARRAY),
             true => (bits::OBJECT_TOP, offset_of!(Context, objects), layout::OBJECT),
         };
-        let records = self.field_of_context(records);
         let has = self.b.ins().ushr_imm_u(value, bits::OBJECT_SHIFT);
         let is_one = self.b.ins().icmp_imm_u(IntCC::Equal, has, top as i64);
         self.go_on_if(is_one, leave);
+        self.record_at(value, records, size)
+    }
+
+    /// The record of `value`, which is known to have one of `size` bytes among those that the
+    /// context has at `records`.
+    pub(crate) fn record_at(&mut self, value: Value, records: usize, size: usize) -> Value {
+        let records = self.field_of_context(records);
         let low = self.b.ins().ireduce(I32, value);
         let number = self.b.ins().uextend(I64, low);
         let offset = self.b.ins().imul_imm_u(number, size as i64);
@@ -502,12 +508,13 @@ impl Lower<'_> {
     }
 
     pub(crate) fn exit(&mut self, gives: u64) -> Block {
-        let b = &mut self.b;
-        *self.exits.entry(gives).or_insert_with(|| {
-            let block = b.create_block();
-            b.set_cold_block(block);
-            block
-        })
+        if let Some(&block) = self.exits.get(&gives) {
+            return block;
+        }
+        let block = self.b.create_block();
+        self.cold(block);
+        self.exits.insert(gives, block);
+        block
     }
 
     /// Where a jump at `from` to `to` goes.
@@ -866,7 +873,7 @@ impl Lower<'_> {
                 let value = self.find(object, site, crate::stubs::Stub::Property, leave);
                 self.set(dst, Side::Boxed(value));
             }
-            Op::SetProperty { object, site, src } if self.whole.is_some() => self.put(object, site, src, crate::stubs::Stub::SetProperty, leave),
+            Op::SetProperty { object, site, src } if self.whole.is_some() => self.put(object, site, src, crate::stubs::Stub::Write, leave),
             Op::Property { dst, object, site } => {
                 let place = self.property(object, site, false, leave);
                 self.read(dst, place, bits::HOLE, leave);

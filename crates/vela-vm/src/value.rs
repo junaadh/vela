@@ -147,13 +147,13 @@ const INT_BIT: u64 = 1 << 47;
 pub(crate) const INT_TOP: u64 = TAG_SPECIAL << 1 | 1;
 /// A string constant's id, or, with `SHORT_BIT`, a short string itself: its length from bit
 /// 40, its units in the low 40 bits (Swift's small strings).
-const TAG_STR: u64 = 0xFFFA;
-const SHORT_BIT: u64 = 1 << 47;
+pub(crate) const TAG_STR: u64 = 0xFFFA;
+pub(crate) const SHORT_BIT: u64 = 1 << 47;
 const TAG_FN: u64 = 0xFFFB;
 const TAG_CLOSURE: u64 = 0xFFFC;
 pub(crate) const TAG_CELL: u64 = 0xFFFD;
 /// A heap string: its block in the high 24 payload bits, its length in the low 24.
-const TAG_HEAP_STR: u64 = 0xFFFE;
+pub(crate) const TAG_HEAP_STR: u64 = 0xFFFE;
 /// An object, by index in the heap's object slab; with `ARRAY_BIT`, an array, by index in
 /// the array slab.
 pub(crate) const TAG_OBJECT: u64 = 0xFFFF;

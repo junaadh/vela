@@ -874,7 +874,7 @@ fn index_name(name: &[u16]) -> Option<u32> {
     u32::try_from(n).ok().filter(|&i| i != u32::MAX)
 }
 
-pub(crate) use crate::cache::{ABSENT, CHAIN_COUNT, CHAIN_ID, COUNT, COUNTED, Ic};
+pub(crate) use crate::cache::{ABSENT, ARRAYS, CHAIN_COUNT, CHAIN_ID, COUNT, COUNTED, ENTRY, ENTRY_ATOM, ENTRY_IC, ENTRY_SHAPE, HASH_ATOM, HASH_SHAPE, Ic, SHARED_AT, SHARED_SHIFT, STRINGS};
 
 /// `value` as an array's `length`.
 fn array_length(value: Val) -> Result<u32, Fault> {
@@ -9208,6 +9208,11 @@ impl Heap {
         let ic = self.written.get(self.objects.get(target.as_object()?)?.shape, atom)?;
         self.set_cached(target, ic, value).or_else(|| self.set_growing(target, ic, value))?;
         Some(ic)
+    }
+
+    /// What compiled code looks in: the lookups all sites share, and the writes.
+    pub(crate) fn shared_tables(&self) -> (*const u8, *const u8) {
+        (std::ptr::from_ref(&self.shared).cast(), std::ptr::from_ref(&self.written).cast())
     }
 
     /// Where the counts of the prototype chains' changes are.

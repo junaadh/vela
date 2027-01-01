@@ -1,0 +1,180 @@
+polyread 1 P1 undefined
+polyread 2 P2 undefined
+polyread 3 R3 undefined
+polyread 4 o4 undefined
+polyread 2 P2 undefined
+polyread 3 R3 undefined
+polyread 4 o4 undefined
+polyread 1 P1 undefined
+polyread 3 R3 undefined
+polyread 4 o4 undefined
+polyread 1 P1 undefined
+polyread 2 P2 undefined
+polyread 4 o4 undefined
+polyread 1 P1 undefined
+polyread 2 P2 undefined
+polyread 3 R3 undefined
+polywrite 0 0 x,more
+polywrite 1 1 x,y,more
+polywrite 2 2 z,x,more
+polywrite 3 3 a,x,who,more
+polywrite 997 997 x,y,more
+polywrite 998 998 z,x,more
+polywrite 999 999 a,x,who,more
+polywrite 1000 1000 x,more
+polywrite 1994 1994 z,x,more
+polywrite 1995 1995 a,x,who,more
+polywrite 1996 1996 x,more
+polywrite 1997 1997 x,y,more
+polywrite 2991 2991 a,x,who,more
+polywrite 2992 2992 x,more
+polywrite 2993 2993 x,y,more
+polywrite 2994 2994 z,x,more
+protoadd 2996 P2996 up
+protoadd 2997 P2997 up
+protoadd 2998 R2998 undefined
+protoadd 2999 o2999 undefined
+protoadd 2997 P2997 up
+protoadd 2998 R2998 undefined
+protoadd 2999 o2999 undefined
+protoadd 2996 P2996 up
+protoadd 2998 R2998 undefined
+protoadd 2999 o2999 undefined
+protoadd 2996 P2996 up
+protoadd 2997 P2997 up
+protoadd 2999 o2999 undefined
+protoadd 2996 P2996 up
+protoadd 2997 P2997 up
+protoadd 2998 R2998 undefined
+protochange 2996 new2996 up
+protochange 2997 new2997 up
+protochange 2998 R2998 undefined
+protochange 2999 o2999 undefined
+protochange 2997 new2997 up
+protochange 2998 R2998 undefined
+protochange 2999 o2999 undefined
+protochange 2996 new2996 up
+protochange 2998 R2998 undefined
+protochange 2999 o2999 undefined
+protochange 2996 new2996 up
+protochange 2997 new2997 up
+protochange 2999 o2999 undefined
+protochange 2996 new2996 up
+protochange 2997 new2997 up
+protochange 2998 R2998 undefined
+accessor got newgot up got 0 x,more,got
+accessor 2997 new2997 up 1 1 x,y,more
+accessor 2998 R2998 undefined 2 2 z,x,more
+accessor 2999 o2999 undefined 3 3 a,x,who,more
+accessor 993 new993 up 997 997 x,y,more
+accessor 994 R994 undefined 998 998 z,x,more
+accessor 995 o995 undefined 999 999 a,x,who,more
+accessor got newgot up got 1000 x,more,got
+accessor 1990 R1990 undefined 1994 1994 z,x,more
+accessor 1991 o1991 undefined 1995 1995 a,x,who,more
+accessor got newgot up got 1996 x,more,got
+accessor 1993 new1993 up 1997 1997 x,y,more
+accessor 2987 o2987 undefined 2991 2991 a,x,who,more
+accessor got newgot up got 2992 x,more,got
+accessor 2989 new2989 up 2993 2993 x,y,more
+accessor 2990 R2990 undefined 2994 2994 z,x,more
+frozen got 0 x,more,got
+frozen TypeError
+frozen TypeError
+frozen -3 -3 a,x,who,more
+frozen TypeError
+frozen TypeError
+frozen -999 -999 a,x,who,more
+frozen got -1000 x,more,got
+frozen TypeError
+frozen -1995 -1995 a,x,who,more
+frozen got -1996 x,more,got
+frozen TypeError
+frozen -2991 -2991 a,x,who,more
+frozen got -2992 x,more,got
+frozen TypeError
+frozen TypeError
+adds a,n,m12undefined
+adds b,n,m12undefined
+adds z,x,n,m12undefined
+adds n,m12undefined
+adds b,n,m12undefined
+adds z,x,n,m12undefined
+adds n,m12undefined
+adds a,n,m12undefined
+adds z,x,n,m12undefined
+adds n,m12undefined
+adds a,n,m12undefined
+adds b,n,m12undefined
+adds n,m12undefined
+adds a,n,m12undefined
+adds b,n,m12undefined
+adds z,x,n,m12undefined
+setterlater a,n,m12undefined
+setterlater b,n,m12undefined
+setterlater b,n,m12undefined
+setterlater z,x,n,m12undefined
+setterlater z,x,set,ms2setter1
+setterlater a,set,ms2setter1
+setterlater a,set,ms2setter1
+setterlater b,set,ms2setter1
+readonlylater a,n,m12undefined
+readonlylater b,n,m12undefined
+readonlylater b,n,m12undefined
+readonlylater z,x,n,m12undefined
+readonlylater z,x,n1roundefined
+readonlylater a,n1roundefined
+readonlylater a,n1roundefined
+readonlylater b,n1roundefined
+mixed 1
+mixed t
+mixed 3
+mixed mine
+mixed a
+mixed 3
+mixed mine
+mixed a
+mixed 1
+mixed t
+mixed a
+mixed 1
+mixed t
+mixed 3
+mixed mine
+mixed t
+mixed 3
+mixed mine
+mixed a
+mixed 1
+arrayproto undefined
+arrayproto undefined
+arrayproto own
+arrayproto undefined
+arrayproto own
+arrayproto undefined
+arrayproto own
+arrayproto e
+arrayproto undefined
+arrayproto undefined
+arrayproto undefined
+arrayproto own
+add {"a":1,"b":2} 2 a,b
+add {"a":1,"b":2} 2 a,b
+addfrozen {"a":1} undefined a
+addfrozen {"a":1} undefined a
+addclosed {"a":1} undefined a
+addclosed {"a":1} undefined a
+addmany {"a":1,"c":2,"d":3,"e":4,"f":5,"g":6,"b":7} 7 a,c,d,e,f,g,b6
+addmany {"a":1,"c":2,"d":3,"e":4,"f":5,"g":6,"b":7} 7 a,c,d,e,f,g,b6
+addseen undefined 3
+addseen undefined 3
+addsetter {"a":1} -1 a true
+addsetter {"a":1} -1 a true
+addreadonly {"a":1} fixed a
+addreadonly {"a":1} fixed a
+addagain {"a":1,"b":2} 2 a,b
+addagain {"a":1,"b":2} 2 a,b
+literal {"x":1,"y":1,"z":[1]}
+literal {"x":"s","y":"s","z":["s"]}
+literal {"x":1,"y":1,"z":[1]}
+literal {"x":"s","y":"s","z":["s"]}

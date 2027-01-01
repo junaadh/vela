@@ -5,8 +5,8 @@ use crate::functions::Whole;
 use crate::kinds::Kinds;
 use crate::lower::{Lower, Side, conditions};
 use crate::webs::Webs;
-use cranelift_codegen::ir::condcodes::IntCC;
-use cranelift_codegen::ir::types::I64;
+use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
+use cranelift_codegen::ir::types::{F64, I32, I64};
 use cranelift_codegen::ir::{AbiParam, Block, BlockArg, Function, InstBuilder, MemFlagsData, Signature, Value};
 use cranelift_codegen::isa::{CallConv, TargetIsa};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
@@ -22,8 +22,13 @@ pub(crate) enum Stub {
     // Those written here, each at its place in [Context::stubs]:
     /// [vela_vm::tier::Shim].
     Shim,
-    /// The property of an object's prototype that a site's cache finds.
-    Inherited,
+    /// A property that a site's cache finds, or the one that all sites share: an object's own or
+    /// its prototype's, and one of an array's or a string's.
+    Read,
+    /// A write of an object's property that either cache tells how to make; and the definition of
+    /// one, of which only the site's tells.
+    Write,
+    Define,
     /// Arithmetic, and the order, of numbers.
     Arith,
     Order,
@@ -33,6 +38,8 @@ pub(crate) enum Stub {
     Enter,
     /// The same of a function that was not called lately, or is one of the runtime's.
     EnterOther,
+    /// `===` of two values, which asks the runtime only where two strings' bits do not tell.
+    Same,
     // The runtime's, as [Helpers] says:
     LookUp,
     CallOther,
@@ -40,7 +47,6 @@ pub(crate) enum Stub {
     ConstructSuper,
     UnitAt,
     Length,
-    Same,
     Alike,
     Free,
     Truthy,
@@ -72,20 +78,19 @@ pub(crate) enum Stub {
 }
 
 /// Those that are written here, in order.
-pub(crate) const WRITTEN: [Stub; 7] = [Stub::Shim, Stub::Inherited, Stub::Arith, Stub::Order, Stub::Low, Stub::Enter, Stub::EnterOther];
+pub(crate) const WRITTEN: [Stub; 10] = [Stub::Shim, Stub::Read, Stub::Write, Stub::Define, Stub::Arith, Stub::Order, Stub::Low, Stub::Enter, Stub::EnterOther, Stub::Same];
 
 impl Stub {
     /// Where [Helpers] has it, when it is one of the runtime's.
     pub(crate) fn of_runtime(self) -> Option<usize> {
         Some(match self {
-            Self::Shim | Self::Inherited | Self::Arith | Self::Order | Self::Low | Self::Enter | Self::EnterOther => return None,
+            Self::Shim | Self::Read | Self::Write | Self::Define | Self::Arith | Self::Order | Self::Low | Self::Enter | Self::EnterOther | Self::Same => return None,
             Self::LookUp => offset_of!(Helpers, look_up),
             Self::CallOther => offset_of!(Helpers, call_other),
             Self::Getter => offset_of!(Helpers, getter),
             Self::ConstructSuper => offset_of!(Helpers, construct_super),
             Self::UnitAt => offset_of!(Helpers, unit_at),
             Self::Length => offset_of!(Helpers, length),
-            Self::Same => offset_of!(Helpers, same),
             Self::Alike => offset_of!(Helpers, alike),
             Self::Free => offset_of!(Helpers, free),
             Self::Truthy => offset_of!(Helpers, truthy),
@@ -212,9 +217,12 @@ pub(crate) fn write(stub: Stub, isa: &dyn TargetIsa, func: &mut Function, contex
         }
         Stub::Enter => lower.stub_enter(&args),
         Stub::EnterOther => lower.stub_enter_other(&args),
-        Stub::Inherited => lower.stub_inherited(&args),
+        Stub::Read => lower.stub_read(&args),
+        Stub::Write => lower.stub_write(&args, false),
+        Stub::Define => lower.stub_write(&args, true),
         Stub::Arith => lower.stub_arith(&args),
         Stub::Order => lower.stub_order(&args),
+        Stub::Same => lower.stub_same(&args),
         Stub::Low => {
             let none = lower.b.create_block();
             let low = lower.to_int32(Side::Boxed(args[1]), none);
@@ -379,37 +387,188 @@ impl Lower<'_> {
         self.goes_to(Stub::Enter, &[given, frame, back, callee, this, call]);
     }
 
-    fn stub_inherited(&mut self, args: &[Value]) {
-        let &[_, target, site, _] = args else { return };
-        let none = self.b.create_block();
-        let record = self.record_of(target, true, none);
-        let shape = self.field(record, layout::OBJECT_SHAPE);
-        let known = self.field(site, layout::SITE_SHAPE);
+    /// The cache that `table`, one that all sites share, has for structure `shape` and the name
+    /// of `site`, which is for that structure; goes to `none` without one.
+    fn shared(&mut self, table: usize, shape: Value, site: Value, none: Block) -> Value {
+        let table = self.field_of_context(table);
+        let atom = self.field(site, layout::SITE_ATOM);
+        let by = |lower: &mut Self, value: Value, factor: u32| {
+            let value = lower.b.ins().ireduce(I32, value);
+            lower.b.ins().imul_imm_u(value, i64::from(factor))
+        };
+        let (of, name) = (by(self, shape, layout::HASH_SHAPE), by(self, atom, layout::HASH_ATOM));
+        let mixed = self.b.ins().bxor(of, name);
+        let mixed = self.b.ins().uextend(I64, mixed);
+        let shift = self.field(table, layout::SHARED_SHIFT);
+        let place = self.b.ins().ushr(mixed, shift);
+        let at = self.load(table, layout::SHARED_AT);
+        let entry = self.item(at, place, layout::ENTRY);
+        let of = self.field(entry, layout::ENTRY_SHAPE);
+        let name = self.field(entry, layout::ENTRY_ATOM);
+        let of = self.b.ins().icmp(IntCC::Equal, of, shape);
+        let name = self.b.ins().icmp(IntCC::Equal, name, atom);
+        let both = self.b.ins().band(of, name);
+        self.go_on_if(both, none);
+        let ic = self.b.ins().iadd_imm_s(entry, layout::ENTRY_IC as i64);
+        // A getter's has another `shape`.
+        let known = self.field(ic, layout::IC_SHAPE);
         let same = self.b.ins().icmp(IntCC::Equal, shape, known);
         self.go_on_if(same, none);
-        let holder = self.field(site, layout::SITE_HOLDER);
-        let chain = self.field(site, layout::SITE_CHAIN);
+        // The site has what was found last, which the code looks at first.
+        let site_ic = self.b.ins().iadd_imm_s(site, layout::SITE_IC as i64);
+        for at in (0..layout::ENTRY - layout::ENTRY_IC).step_by(8) {
+            let word = self.load(ic, at);
+            self.store(word, site_ic, at);
+        }
+        ic
+    }
+
+    /// Goes to `none` when the prototypes that cache `ic` assumes things of have changed.
+    fn holds(&mut self, ic: Value, none: Block) {
+        let chain = self.field(ic, layout::IC_CHAIN);
         let chains = self.field_of_context(offset_of!(Context, chains));
         let chain = self.item(chains, chain, calls::CHAIN);
         let now = self.field(chain, calls::CHAIN_COUNT);
-        let then = self.field(site, layout::SITE_COUNT);
+        let then = self.field(ic, layout::IC_COUNT);
         let same = self.b.ins().icmp(IntCC::Equal, now, then);
         self.go_on_if(same, none);
-        let (absent, has) = (self.b.create_block(), self.b.create_block());
+    }
+
+    /// Of [Stub::Read]: the context, the value, and the site.
+    fn stub_read(&mut self, args: &[Value]) {
+        let &[_, target, site, _] = args else { return };
+        let none = self.b.create_block();
+        let site_ic = self.b.ins().iadd_imm_s(site, layout::SITE_IC as i64);
+        // With the cache; and the record of the object that has the property, and the cache.
+        let found = self.b.create_block();
+        let ic = self.b.append_block_param(found, I64);
+        let own = self.b.append_block_param(found, I64);
+        let has = self.b.create_block();
+        let record = self.b.append_block_param(has, I64);
+        let of = self.b.append_block_param(has, I64);
+        // With the cache and no record: what the prototypes have.
+        let above = self.b.create_block();
+        let upper = self.b.append_block_param(above, I64);
+
+        let other = self.b.create_block();
+        let object = self.record_of(target, true, other);
+        let shape = self.field(object, layout::OBJECT_SHAPE);
+        let known = self.field(site_ic, layout::IC_SHAPE);
+        let same = self.b.ins().icmp(IntCC::Equal, shape, known);
+        let more = self.b.create_block();
+        self.b.ins().brif(same, found, &[BlockArg::Value(site_ic), BlockArg::Value(object)], more, &[]);
+        self.b.switch_to_block(more);
+        let shared = self.shared(offset_of!(Context, shared), shape, site, none);
+        self.b.ins().jump(found, &[BlockArg::Value(shared), BlockArg::Value(object)]);
+
+        self.b.switch_to_block(found);
+        let holder = self.field(ic, layout::IC_HOLDER);
+        let is_own = self.b.ins().icmp_imm_u(IntCC::Equal, holder, i64::from(layout::OWN));
+        let inherited = self.b.create_block();
+        self.b.ins().brif(is_own, has, &[BlockArg::Value(own), BlockArg::Value(ic)], inherited, &[]);
+        self.b.switch_to_block(inherited);
+        self.b.ins().jump(above, &[BlockArg::Value(ic)]);
+
+        // An array or a string, which only the site has a cache for.
+        self.b.switch_to_block(other);
+        let (array, text, kind) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+        let expected = self.b.append_block_param(kind, I64);
+        let top = self.b.ins().ushr_imm_u(target, bits::OBJECT_SHIFT);
+        let is_array = self.b.ins().icmp_imm_u(IntCC::Equal, top, bits::ARRAY_TOP as i64);
+        self.b.ins().brif(is_array, array, &[], text, &[]);
+        self.b.switch_to_block(array);
+        let record_at = self.record_at(target, offset_of!(Context, arrays), layout::ARRAY);
+        let props = self.field(record_at, layout::ARRAY_PROPS);
+        let plain = self.b.ins().icmp_imm_u(IntCC::Equal, props, i64::from(layout::NO_OBJECT));
+        self.go_on_if(plain, none);
+        let arrays = self.bits(u64::from(layout::ARRAYS));
+        self.b.ins().jump(kind, &[BlockArg::Value(arrays)]);
+        self.b.switch_to_block(text);
+        let top = self.b.ins().ushr_imm_u(target, bits::STR_SHIFT);
+        let short = self.b.ins().icmp_imm_u(IntCC::Equal, top, bits::STR_TOP as i64);
+        let long = self.b.ins().icmp_imm_u(IntCC::Equal, top, bits::HEAP_STR_TOP as i64);
+        let string = self.b.ins().bor(short, long);
+        self.go_on_if(string, none);
+        let strings = self.bits(u64::from(layout::STRINGS));
+        self.b.ins().jump(kind, &[BlockArg::Value(strings)]);
+        self.b.switch_to_block(kind);
+        let known = self.field(site_ic, layout::IC_SHAPE);
+        let same = self.b.ins().icmp(IntCC::Equal, known, expected);
+        self.go_on_if(same, none);
+        self.b.ins().jump(above, &[BlockArg::Value(site_ic)]);
+
+        self.b.switch_to_block(above);
+        self.holds(upper, none);
+        let holder = self.field(upper, layout::IC_HOLDER);
+        let (absent, there) = (self.b.create_block(), self.b.create_block());
         let is_absent = self.b.ins().icmp_imm_u(IntCC::Equal, holder, i64::from(layout::ABSENT));
-        self.b.ins().brif(is_absent, absent, &[], has, &[]);
+        self.b.ins().brif(is_absent, absent, &[], there, &[]);
         self.b.switch_to_block(absent);
         let undefined = self.bits(bits::UNDEFINED);
         self.gives(undefined);
-        self.b.switch_to_block(has);
+        self.b.switch_to_block(there);
         let objects = self.field_of_context(offset_of!(Context, objects));
         let holder = self.item(objects, holder, layout::OBJECT);
-        let start = self.field(holder, layout::OBJECT_START);
-        let slot = self.field(site, layout::SITE_SLOT);
+        self.b.ins().jump(has, &[BlockArg::Value(holder), BlockArg::Value(upper)]);
+
+        self.b.switch_to_block(has);
+        let start = self.field(record, layout::OBJECT_START);
+        let slot = self.field(of, layout::IC_SLOT);
         let place = self.value_at(start, slot);
         let value = self.load(place, 0);
         self.gives(value);
         self.nothing(none);
+    }
+
+    /// Of [Stub::Write] and [Stub::Define]: the context, the value written to, the site, and the value. It gives 1
+    /// when it wrote, and 0.
+    fn stub_write(&mut self, args: &[Value], defines: bool) {
+        let &[_, target, site, value] = args else { return };
+        let none = self.b.create_block();
+        let site_ic = self.b.ins().iadd_imm_s(site, layout::SITE_IC as i64);
+        let found = self.b.create_block();
+        let ic = self.b.append_block_param(found, I64);
+        let record = self.record_of(target, true, none);
+        let shape = self.field(record, layout::OBJECT_SHAPE);
+        let known = self.field(site_ic, layout::IC_SHAPE);
+        let same = self.b.ins().icmp(IntCC::Equal, shape, known);
+        let more = self.b.create_block();
+        self.b.ins().brif(same, found, &[BlockArg::Value(site_ic)], more, &[]);
+        self.b.switch_to_block(more);
+        if defines {
+            self.b.ins().jump(none, &[]);
+        } else {
+            let shared = self.shared(offset_of!(Context, written), shape, site, none);
+            self.b.ins().jump(found, &[BlockArg::Value(shared)]);
+        }
+
+        self.b.switch_to_block(found);
+        let slot = self.field(ic, layout::IC_SLOT);
+        let capacity = self.field(record, layout::OBJECT_CAPACITY);
+        let room = self.b.ins().icmp(IntCC::UnsignedLessThan, slot, capacity);
+        self.go_on_if(room, none);
+        let next = self.field(ic, layout::IC_NEXT);
+        let stays = self.b.ins().icmp(IntCC::Equal, next, shape);
+        let (adds, write) = (self.b.create_block(), self.b.create_block());
+        self.b.ins().brif(stays, write, &[], adds, &[]);
+        // Adding it: no setter may take it, and no cache assume the object lacks it.
+        self.b.switch_to_block(adds);
+        let watched = self.b.ins().uload8(I64, MemFlagsData::trusted(), record, layout::OBJECT_WATCHED as i32);
+        let unwatched = self.b.ins().icmp_imm_u(IntCC::Equal, watched, 0);
+        self.go_on_if(unwatched, none);
+        self.holds(ic, none);
+        self.b.ins().jump(write, &[]);
+        self.b.switch_to_block(write);
+        let start = self.field(record, layout::OBJECT_START);
+        let place = self.value_at(start, slot);
+        self.store(value, place, 0);
+        self.store_low(next, record, layout::OBJECT_SHAPE);
+        let done = self.bits(1);
+        self.gives(done);
+        // What else there is only the runtime can tell.
+        self.b.switch_to_block(none);
+        let wrote = self.ask(if defines { Stub::DefineProperty } else { Stub::SetProperty }, target, site, value);
+        self.gives(wrote);
     }
 
     /// Goes to a block of its own for each of `all` that `which` is, one after another.
@@ -423,6 +582,99 @@ impl Lower<'_> {
             self.b.switch_to_block(next);
         }
         self.b.ins().jump(none, &[]);
+    }
+
+    fn stub_same(&mut self, args: &[Value]) {
+        let &[_, a, c, _] = args else { return };
+        let [yes, no, ask, equal, differ, numbers, others, strings] = [(); 8].map(|()| self.b.create_block());
+        let bits_equal = self.b.ins().icmp(IntCC::Equal, a, c);
+        self.b.ins().brif(bits_equal, equal, &[], differ, &[]);
+
+        // The same bits are the same value, but for NaN.
+        self.b.switch_to_block(equal);
+        let float = self.is_float(a);
+        let number = self.b.create_block();
+        self.b.ins().brif(float, number, &[], yes, &[]);
+        self.b.switch_to_block(number);
+        let x = self.b.ins().bitcast(F64, MemFlagsData::new(), a);
+        let holds = self.b.ins().fcmp(FloatCC::Equal, x, x);
+        self.b.ins().brif(holds, yes, &[], no, &[]);
+
+        // Numbers have two forms and two zeros; strings are many; all else is what its bits are.
+        self.b.switch_to_block(differ);
+        let float = self.is_float(a);
+        let int = self.is_int(a);
+        let is_number = self.b.ins().bor(float, int);
+        self.b.ins().brif(is_number, numbers, &[], others, &[]);
+        self.b.switch_to_block(numbers);
+        let (x, y) = (self.float(Side::Boxed(a), no), self.float(Side::Boxed(c), no));
+        let holds = self.b.ins().fcmp(FloatCC::Equal, x, y);
+        self.b.ins().brif(holds, yes, &[], no, &[]);
+
+        self.b.switch_to_block(others);
+        let (first, heap_a) = self.string_tag(a);
+        self.go_on_if(first, no);
+        let (second, heap_c) = self.string_tag(c);
+        self.b.ins().brif(second, strings, &[], no, &[]);
+        self.b.switch_to_block(strings);
+        let (len_a, len_c) = (self.string_len(a, heap_a), self.string_len(c, heap_c));
+        let same_len = self.b.ins().icmp(IntCC::Equal, len_a, len_c);
+        self.go_on_if(same_len, no);
+        // Two short ones are equal exactly when their bits are.
+        let both = self.b.ins().band(a, c);
+        let short = self.b.ins().band_imm_u(both, bits::SHORT_BIT as i64);
+        let short = self.b.ins().icmp_imm_u(IntCC::NotEqual, short, 0);
+        let heap = self.b.ins().bor(heap_a, heap_c);
+        let heap = self.b.ins().uextend(I64, heap);
+        let not_heap = self.b.ins().icmp_imm_u(IntCC::Equal, heap, 0);
+        let short = self.b.ins().band(short, not_heap);
+        self.b.ins().brif(short, no, &[], ask, &[]);
+
+        self.b.switch_to_block(ask);
+        let holds = self.ask_at(offset_of!(Context, helpers), offset_of!(Helpers, same), a, c, c);
+        self.gives(holds);
+        for (block, holds) in [(yes, 1), (no, 0)] {
+            self.b.switch_to_block(block);
+            let holds = self.bits(holds);
+            self.gives(holds);
+        }
+    }
+
+    /// Whether `value` is a string, and whether one of the heap's.
+    fn string_tag(&mut self, value: Value) -> (Value, Value) {
+        let tag = self.b.ins().ushr_imm_u(value, bits::STR_SHIFT);
+        let constant = self.b.ins().icmp_imm_u(IntCC::Equal, tag, bits::STR_TOP as i64);
+        let heap = self.b.ins().icmp_imm_u(IntCC::Equal, tag, bits::HEAP_STR_TOP as i64);
+        (self.b.ins().bor(constant, heap), heap)
+    }
+
+    /// The length of the string `value`, which is one of the heap's when `heap`; the longest
+    /// are all [bits::LONG_STR].
+    fn string_len(&mut self, value: Value, heap: Value) -> Value {
+        let [of_heap, other, short, constant, done] = [(); 5].map(|()| self.b.create_block());
+        let len = self.b.append_block_param(done, I64);
+        self.b.ins().brif(heap, of_heap, &[], other, &[]);
+        self.b.switch_to_block(of_heap);
+        let units = self.b.ins().band_imm_u(value, bits::HEAP_LEN as i64);
+        self.b.ins().jump(done, &[BlockArg::Value(units)]);
+        self.b.switch_to_block(other);
+        let holds = self.b.ins().band_imm_u(value, bits::SHORT_BIT as i64);
+        self.b.ins().brif(holds, short, &[], constant, &[]);
+        self.b.switch_to_block(short);
+        let units = self.b.ins().ushr_imm_u(value, bits::SHORT_LEN);
+        let units = self.b.ins().band_imm_u(units, 0x7f);
+        self.b.ins().jump(done, &[BlockArg::Value(units)]);
+        self.b.switch_to_block(constant);
+        // A constant's length is not in its bits.
+        let strs = self.field_of_context(offset_of!(Context, strs));
+        let id = self.b.ins().band_imm_u(value, 0xffff_ffff);
+        let str = self.item(strs, id, layout::STR);
+        let units = self.field(str, layout::STR_LEN);
+        let most = self.bits(bits::LONG_STR);
+        let units = self.b.ins().umin(units, most);
+        self.b.ins().jump(done, &[BlockArg::Value(units)]);
+        self.b.switch_to_block(done);
+        len
     }
 
     fn stub_arith(&mut self, args: &[Value]) {

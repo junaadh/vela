@@ -27,4 +27,18 @@ run('setindex', (a, k, x) => { a[k] = x; return JSON.stringify(a); }, [[], 'k', 
 const exp = {}; let inner = 5; Object.defineProperty(exp, 'val', { enumerable: true, get: function () { return inner; } }); Object.defineProperty(exp, 'fn', { enumerable: true, get: function () { return host2; } }); function host2(a) { return a + inner; }
 run('getter', () => { inner++; return typeof exp.val + typeof exp.fn(1) + (exp.fn(1) - exp.val); }, []);
 run('tdz', () => { const e = {}; Object.defineProperty(e, 'late', { get: function () { return late; } }); const r = e.late; let late = 1; return r; }, []);
+// `===` of strings however each is held: constants, those of another file or `eval`, made ones short
+// and long, a byte a unit and two; and of what is no string.
+const texts = ['', 'a', 'ab', 'abcde', 'abcdef', 'default', '[object Object]', '[object Array]', 'number', 'object', 'MemberExpression', 'MemberExpressioN', 'h' + String.fromCodePoint(0x1f600), String.fromCodePoint(0x100), 'x'.repeat(40)];
+const held = texts.concat(texts.map(t => ('_' + t).slice(1)), texts.map(t => [...t].join('')), texts.map(t => eval(JSON.stringify(t))), texts.map(t => JSON.parse(JSON.stringify(t))), [undefined, null, 0, -0, 1, 1.5, 2 / 2, NaN, true, 1n, 2n ** 70n, 2n ** 70n, {}, out, eq, Symbol.iterator, 'default', 'MemberExpression', 'abcdef']);
+const strict = (a, b) => a === b, differ = (a, b) => a !== b;
+const matrix = f => { let s = ''; for (const a of held) for (const b of held) s += f(a, b) ? 1 : 0; return s; };
+const first = matrix(strict), not = matrix(differ);
+for (let r = 0; r < 20; r++) if (matrix(strict) !== first || matrix(differ) !== not) out.push('strict differs in round ' + r);
+let wrong = 0, at = 0;
+for (const a of held) for (const b of held) { const same = typeof a === typeof b && (typeof a === 'string' ? a.length === b.length && !(a < b) && !(b < a) : Object.is(a, b) ? !Number.isNaN(a) : a === 0 && b === 0); if (first[at] !== (same ? '1' : '0') || not[at] === first[at]) wrong++; at++; }
+out.push('strict ' + held.length + ' wrong ' + wrong + ' ' + [...first].filter(x => x === '1').length);
+const named = t => [t === 'MemberExpression', t === 'default', t === 'abcdef', t === 'a', t === '', t === '[object Array]', t !== 'object'].map(Number).join('');
+for (let r = 0; r < 200; r++) held.forEach(named);
+out.push(held.map(named).join());
 console.log(out.join('\n'));

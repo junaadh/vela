@@ -39,6 +39,9 @@ pub(crate) struct Whole<'a> {
     constants: Value,
     /// Where it leaves at an instruction for another reason than that it could not do it, by that.
     planned: BTreeMap<(i32, u64), Block>,
+    /// Where all returns are, and all calls that entered nothing and are not done.
+    returns: Option<Block>,
+    not_entered: Option<Block>,
     /// How functions' code is called, and how the stubs are.
     pub(crate) codes: SigRef,
     pub(crate) enters: SigRef,
@@ -48,7 +51,7 @@ pub(crate) struct Whole<'a> {
 impl<'a> Whole<'a> {
     pub(crate) fn new(region: &'a Region, function: Frame, constants: Value, isa: &dyn TargetIsa, b: &mut FunctionBuilder) -> Self {
         let (codes, enters, stubs) = (b.import_signature(code()), b.import_signature(enters()), b.import_signature(asked(isa)));
-        Self { region, function, known: BTreeMap::new(), start: b.declare_var(I64), constants, planned: BTreeMap::new(), codes, enters, stubs }
+        Self { region, function, known: BTreeMap::new(), start: b.declare_var(I64), constants, planned: BTreeMap::new(), returns: None, not_entered: None, codes, enters, stubs }
     }
 }
 
@@ -196,7 +199,7 @@ impl<'a> Lower<'a> {
     }
 
     /// What the function at `at` of `table` gives for these.
-    fn ask_at(&mut self, table: usize, at: usize, a: Value, b: Value, c: Value) -> Value {
+    pub(crate) fn ask_at(&mut self, table: usize, at: usize, a: Value, b: Value, c: Value) -> Value {
         let table = self.field_of_context(table);
         let code = self.b.ins().load(I64, MemFlagsData::trusted().with_readonly(true).with_can_move(true), table, at as i32);
         let signature = self.own().stubs;
@@ -214,7 +217,7 @@ impl<'a> Lower<'a> {
             return block;
         }
         let block = self.b.create_block();
-        self.b.set_cold_block(block);
+        self.cold(block);
         self.own().planned.insert((place, why), block);
         block
     }
@@ -276,7 +279,7 @@ impl<'a> Lower<'a> {
         let takes = params - u32::from(counting);
         if takes != 0 {
             let (missing, all) = (self.b.create_block(), self.b.create_block());
-            self.b.set_cold_block(missing);
+            self.cold(missing);
             let enough = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, count, i64::from(takes));
             self.b.ins().brif(enough, all, &[], missing, &[]);
             self.b.switch_to_block(missing);
@@ -313,23 +316,46 @@ impl<'a> Lower<'a> {
         }
     }
 
+    /// Keeps `block`, which is seldom gone to, out of the way of the rest: in a loop's code and in what
+    /// is shared. In functions' it costs a seventh more code, as each has to jump there and back from
+    /// afar, and nothing is gained.
+    pub(crate) fn cold(&mut self, block: Block) {
+        if self.whole.as_ref().is_none_or(|whole| whole.region.steps.is_empty()) {
+            self.b.set_cold_block(block);
+        }
+    }
+
+    /// Returns these, by the one place where the code does.
+    fn returns(&mut self, how: Value, value: Value) {
+        let block = match self.own().returns {
+            Some(block) => block,
+            None => {
+                let block = self.b.create_block();
+                self.b.append_block_param(block, I64);
+                self.b.append_block_param(block, I64);
+                *self.own().returns.insert(block)
+            }
+        };
+        self.b.ins().jump(block, &[BlockArg::Value(how), BlockArg::Value(value)]);
+    }
+
     /// Leaves with `gives`, from a frame of `slots` slots.
     fn leave_frame(&mut self, frame: Value, slots: Value, gives: Value) {
         self.store(slots, self.given, offset_of!(Context, slots));
         self.store(frame, self.given, offset_of!(Context, frame));
-        self.b.ins().return_(&[gives, gives]);
+        self.returns(gives, gives);
     }
 
     /// Everywhere the code leaves, by one way.
     fn ways_out(&mut self) {
         let out = self.b.create_block();
-        self.b.set_cold_block(out);
+        self.cold(out);
         let gives = self.b.append_block_param(out, I64);
         for ((from, to), block) in std::mem::take(&mut self.backward) {
             self.b.switch_to_block(block);
             let left = self.load(self.given, offset_of!(Context, steps));
             let empty = self.b.create_block();
-            self.b.set_cold_block(empty);
+            self.cold(empty);
             self.go_on_if(left, empty);
             let left = self.b.ins().iadd_imm_s(left, -1);
             self.store(left, self.given, offset_of!(Context, steps));
@@ -350,10 +376,40 @@ impl<'a> Lower<'a> {
             let both = self.b.ins().iadd_imm_s(at, (why << 32) as i64);
             self.b.ins().jump(out, &[BlockArg::Value(both)]);
         }
+        if let Some(block) = self.own().not_entered {
+            self.b.switch_to_block(block);
+            let &[why, places, how] = self.b.block_params(block) else { unreachable!("it has three") };
+            // What it called left, and the frames are the interpreter's.
+            let (left, leaves) = (self.b.create_block(), self.b.create_block());
+            let is_left = self.b.ins().icmp_imm_u(IntCC::Equal, why, entered::LEFT as i64);
+            self.b.ins().brif(is_left, left, &[], leaves, &[]);
+            self.b.switch_to_block(left);
+            self.returns(how, how);
+            self.b.switch_to_block(leaves);
+            let place = self.b.ins().ireduce(I32, places);
+            let place = self.b.ins().sextend(I64, place);
+            let next = self.b.ins().sshr_imm_u(places, 32);
+            let [planned, failed, due] = [left::PLANNED, left::FAILED, left::DUE].map(|why| self.b.ins().iconst(I64, (why << 32) as i64));
+            let is_failed = self.b.ins().icmp_imm_u(IntCC::Equal, why, entered::FAILED as i64);
+            let gives = self.b.ins().select(is_failed, failed, planned);
+            let is_due = self.b.ins().icmp_imm_u(IntCC::Equal, why, entered::DUE as i64);
+            let gives = self.b.ins().select(is_due, due, gives);
+            let place = self.b.ins().select(is_due, next, place);
+            let start = self.own().start;
+            let start = self.b.use_var(start);
+            let at = self.b.ins().iadd(start, place);
+            let both = self.b.ins().iadd(gives, at);
+            self.b.ins().jump(out, &[BlockArg::Value(both)]);
+        }
         self.b.switch_to_block(out);
         let slots = i64::from(self.own().function.slots);
         let slots = self.b.ins().iconst(I64, slots);
         self.leave_frame(self.frame, slots, gives);
+        if let Some(block) = self.own().returns {
+            self.b.switch_to_block(block);
+            let gives = self.b.block_params(block).to_vec();
+            self.b.ins().return_(&gives);
+        }
     }
 
     /// Whether `slot` always has the cell of a variable the function captured.
@@ -369,7 +425,7 @@ impl<'a> Lower<'a> {
     pub(crate) fn find(&mut self, target: Value, site: u32, last: Stub, leave: Block) -> Value {
         let site = self.site(site);
         let (slow, done) = (self.b.create_block(), self.b.create_block());
-        self.b.set_cold_block(slow);
+        self.cold(slow);
         let result = self.b.append_block_param(done, I64);
         let record = self.record_of(target, true, slow);
         let shape = self.field(record, layout::OBJECT_SHAPE);
@@ -385,10 +441,10 @@ impl<'a> Lower<'a> {
         let value = self.load(place, 0);
         self.b.ins().jump(done, &[BlockArg::Value(value)]);
         self.b.switch_to_block(slow);
-        let value = self.ask(Stub::Inherited, target, site, site);
+        let value = self.ask(Stub::Read, target, site, site);
         let none = self.is(value, bits::HOLE);
         let slower = self.b.create_block();
-        self.b.set_cold_block(slower);
+        self.cold(slower);
         self.b.ins().brif(none, slower, &[], done, &[BlockArg::Value(value)]);
         self.b.switch_to_block(slower);
         let value = self.ask(last, target, site, site);
@@ -402,7 +458,7 @@ impl<'a> Lower<'a> {
     pub(crate) fn put(&mut self, object: u16, site: u32, src: u16, stub: Stub, leave: Block) {
         let (target, value) = (self.value(object), self.value(src));
         let (slow, done) = (self.b.create_block(), self.b.create_block());
-        self.b.set_cold_block(slow);
+        self.cold(slow);
         let place = self.property(object, site, true, slow);
         self.store(value, place, 0);
         self.b.ins().jump(done, &[]);
@@ -427,7 +483,7 @@ impl<'a> Lower<'a> {
     pub(crate) fn length(&mut self, dst: u16, array: u16, site: Option<u32>, leave: Block) {
         let value = self.value(array);
         let (other, done) = (self.b.create_block(), self.b.create_block());
-        self.b.set_cold_block(other);
+        self.cold(other);
         let result = self.b.append_block_param(done, I64);
         let record = self.record_of(value, false, other);
         let len = self.field(record, layout::ARRAY_LEN);
@@ -447,7 +503,7 @@ impl<'a> Lower<'a> {
             let len = self.find(value, site, Stub::Property, leave);
             self.b.ins().jump(done, &[BlockArg::Value(len)]);
             none_to = self.b.create_block();
-            self.b.set_cold_block(none_to);
+            self.cold(none_to);
             self.b.switch_to_block(none_to);
             let at = self.site(site);
             let len = self.ask(Stub::Property, value, at, at);
@@ -485,7 +541,7 @@ impl<'a> Lower<'a> {
     pub(crate) fn order_of_values(&mut self, orders: u8, equal: u8, a: Side, c: Side, leave: Block, yes: Block, no: Block) {
         let (ints, _) = conditions(orders);
         let others = self.b.create_block();
-        self.b.set_cold_block(others);
+        self.cold(others);
         if !matches!((a, c), (Side::Float(_), _) | (_, Side::Float(_))) {
             let (x, y) = (self.int(a, others), self.int(c, others));
             let holds = self.b.ins().icmp(ints, x, y);
@@ -519,7 +575,7 @@ impl<'a> Lower<'a> {
         let top = self.b.ins().ushr_imm_u(value, bits::OBJECT_SHIFT);
         let object = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, top, bits::OBJECT_TOP as i64);
         let next = self.b.create_block();
-        self.b.set_cold_block(next);
+        self.cold(next);
         self.b.ins().brif(object, yes, &[], next, &[]);
         self.b.switch_to_block(next);
         let holds = self.ask(Stub::Truthy, value, value, value);
@@ -530,7 +586,7 @@ impl<'a> Lower<'a> {
     pub(crate) fn arith_of_values(&mut self, from: i32, dst: u16, op: Arith, a: Operand, c: Operand, leave: Block) {
         let (a, c) = (self.numeric(a), self.numeric(c));
         let (others, done) = (self.b.create_block(), self.b.create_block());
-        self.b.set_cold_block(others);
+        self.cold(others);
         let result = self.b.append_block_param(done, I64);
         if op == Arith::Div || matches!((a, c), (Side::Float(_), _) | (_, Side::Float(_))) {
             self.b.ins().jump(others, &[]);
@@ -552,7 +608,7 @@ impl<'a> Lower<'a> {
             self.b.ins().brif(none, leave, &[], done, &[BlockArg::Value(value)]);
         } else {
             let texts = self.b.create_block();
-            self.b.set_cold_block(texts);
+            self.cold(texts);
             self.b.ins().brif(none, texts, &[], done, &[BlockArg::Value(value)]);
             self.b.switch_to_block(texts);
             let value = self.ask(Stub::Add, x, y, y);
@@ -575,7 +631,7 @@ impl<'a> Lower<'a> {
         }
         let value = self.boxed(side);
         let (others, done) = (self.b.create_block(), self.b.create_block());
-        self.b.set_cold_block(others);
+        self.cold(others);
         let result = self.b.append_block_param(done, I32);
         let int = self.int(Side::Boxed(value), others);
         self.b.ins().jump(done, &[BlockArg::Value(int)]);
@@ -598,7 +654,7 @@ impl<'a> Lower<'a> {
     /// `target[key]`.
     pub(crate) fn element(&mut self, dst: u16, target: u16, key: u16, leave: Block) {
         let (slow, done) = (self.b.create_block(), self.b.create_block());
-        self.b.set_cold_block(slow);
+        self.cold(slow);
         let result = self.b.append_block_param(done, I64);
         let (value, at) = (self.value(target), self.value(key));
         let record = self.record_of(value, false, slow);
@@ -760,31 +816,26 @@ impl<'a> Lower<'a> {
         let found = self.b.ins().call_indirect(signature, enter, &[given, self.frame, back, callee, this, call]);
         let &[code, constants, entry, callee, this] = self.b.inst_results(found) else { unreachable!("it gives five") };
         let (goes, stays) = (self.b.create_block(), self.b.create_block());
-        self.b.set_cold_block(stays);
+        self.cold(stays);
         self.b.ins().brif(code, goes, &[], stays, &[]);
 
         // It made none: why is where the constants would be.
         self.b.switch_to_block(stays);
         let next = self.blocks[&to];
-        let failed = self.leaves_as(from, left::FAILED);
-        let due = self.leaves_as(to, left::DUE);
-        let leave = self.planned(from);
-        for (why, to) in [(entered::DONE, next), (entered::DUE, due), (entered::FAILED, failed)] {
-            let is_it = self.b.ins().icmp_imm_u(IntCC::Equal, constants, why as i64);
-            let other = self.b.create_block();
-            self.b.ins().brif(is_it, to, &[], other, &[]);
-            self.b.switch_to_block(other);
-        }
-        // It left, and the frames are the interpreter's.
-        let left = self.b.create_block();
-        self.b.set_cold_block(left);
-        let how_left = self.b.append_block_param(left, I64);
-        if to == from + 1 {
-            let is_it = self.b.ins().icmp_imm_u(IntCC::Equal, constants, entered::LEFT as i64);
-            self.b.ins().brif(is_it, left, &[BlockArg::Value(entry)], leave, &[]);
-        } else {
-            self.b.ins().jump(leave, &[]);
-        }
+        let others = match self.own().not_entered {
+            Some(block) => block,
+            None => {
+                let block = self.b.create_block();
+                self.cold(block);
+                for _ in 0..3 {
+                    self.b.append_block_param(block, I64);
+                }
+                *self.own().not_entered.insert(block)
+            }
+        };
+        let is_done = self.b.ins().icmp_imm_u(IntCC::Equal, constants, entered::DONE as i64);
+        let places = self.b.ins().iconst(I64, (i64::from(to) << 32) | i64::from(from as u32));
+        self.b.ins().brif(is_done, next, &[], others, &[BlockArg::Value(constants), BlockArg::Value(places), BlockArg::Value(entry)]);
 
         self.b.switch_to_block(goes);
         let top = self.b.ins().iadd_imm_s(self.frame, i64::from(slots) * 8);
@@ -792,10 +843,12 @@ impl<'a> Lower<'a> {
         let signature = self.own().codes;
         let call = self.b.ins().call_indirect(signature, code, &[given, top, entry, constants, called, callee, this]);
         let &[how, value] = self.b.inst_results(call) else { unreachable!("it gives two") };
-        let back = self.b.create_block();
-        self.b.ins().brif(how, left, &[BlockArg::Value(how)], back, &[]);
+        // It left, and the frames are the interpreter's.
+        let (left, back) = (self.b.create_block(), self.b.create_block());
+        self.cold(left);
+        self.b.ins().brif(how, left, &[], back, &[]);
         self.b.switch_to_block(left);
-        self.b.ins().return_(&[how_left, how_left]);
+        self.returns(how, how);
         self.b.switch_to_block(back);
         let depth = self.load(given, offset_of!(Context, depth));
         let depth = self.b.ins().iadd_imm_s(depth, -1);
@@ -822,8 +875,8 @@ impl<'a> Lower<'a> {
                 };
                 let odd = self.ask(stub, args, at, self.frame);
                 let (next, other, rest) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
-                self.b.set_cold_block(other);
-                self.b.set_cold_block(rest);
+                self.cold(other);
+                self.cold(rest);
                 self.b.ins().brif(odd, other, &[], next, &[]);
                 self.b.switch_to_block(other);
                 let (due, failed, leave) = (self.leaves_as(from + 1, left::DUE), self.leaves_as(from, left::FAILED), self.planned(from));
@@ -851,7 +904,7 @@ impl<'a> Lower<'a> {
                 let dst = self.b.ins().iconst(I64, i64::from(dst));
                 self.ask(Stub::StepBack, at, dst, dst);
                 let yielded = self.b.ins().iconst(I64, left::YIELDED as i64);
-                self.b.ins().return_(&[yielded, value]);
+                self.returns(yielded, value);
             }
             Op::This { dst } | Op::Callee { dst } | Op::Mode { dst } => {
                 let at = match op {
@@ -991,7 +1044,7 @@ impl<'a> Lower<'a> {
             }
             Op::DefineProperty { object, site, src } => {
                 let leave = self.planned(from);
-                self.put(object, site, src, Stub::DefineProperty, leave);
+                self.put(object, site, src, Stub::Define, leave);
             }
             Op::SwitchText { src, table, words } => {
                 let region = self.own().region;
@@ -1054,7 +1107,7 @@ impl<'a> Lower<'a> {
         let how = self.ask(Stub::StepInto, iterator, next, place);
         let (is_item, is_done) = (self.target(from, item), self.target(from, done));
         let (goes, other, over, back, left) = (self.b.create_block(), self.b.create_block(), self.b.create_block(), self.b.create_block(), self.b.create_block());
-        self.b.set_cold_block(left);
+        self.cold(left);
         let is_step = self.b.ins().icmp_imm_u(IntCC::Equal, how, helpers::STEPS as i64);
         self.b.ins().brif(is_step, goes, &[], other, &[]);
 
@@ -1080,7 +1133,7 @@ impl<'a> Lower<'a> {
         let slots = i64::from(self.own().function.slots);
         let slots = self.b.ins().iconst(I64, slots);
         self.ask(Stub::StepLeft, at, self.frame, slots);
-        self.b.ins().return_(&[gave, gave]);
+        self.returns(gave, gave);
 
         // One of the runtime's, which is done.
         self.b.switch_to_block(other);
@@ -1100,6 +1153,6 @@ impl<'a> Lower<'a> {
 
     fn gives_back(&mut self, value: Value) {
         let returned = self.b.ins().iconst(I64, left::RETURNED as i64);
-        self.b.ins().return_(&[returned, value]);
+        self.returns(returned, value);
     }
 }

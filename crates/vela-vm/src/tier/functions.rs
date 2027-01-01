@@ -2384,6 +2384,8 @@ impl Vm {
             ways: functions.ways.get()?.as_ref()?.as_ptr().cast(),
             captured: self.heap.captured.data.as_ptr(),
             chains: self.heap.chain_counts().cast(),
+            shared: self.heap.shared_tables().0,
+            written: self.heap.shared_tables().1,
             constructing: self.heap.construct_call.into(),
             stubs: functions.stubs.get(),
             slots: slots as u64,
@@ -2395,6 +2397,7 @@ impl Vm {
             limits: (&raw const *limits).cast(),
             program: (&raw const *program).cast(),
             helpers: &HELPERS,
+            strs: program.pool().strs.as_ptr().cast(),
             handlers: (&raw mut self.handlers).cast(),
             ..Context::NONE
         };
