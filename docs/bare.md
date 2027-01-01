@@ -41,8 +41,9 @@ So that the C compiler can do many elements at once, a loop that counts to what 
 first as far as all arrays that it has `[i]` of have an element, where nothing is checked, and then the rest. So is the
 innermost of several for an index that goes up evenly with its counter, as `pixels[(y * w + x) * 4 + 1]`, also by way of
 a `const` in the loop: the first and the last are looked at once, before it. The array and the numbers can be fields of
-an object, `this.pixels[y * this.width + x]`, if the loop gives no field of that name another value and calls nothing
-but `Math` and `BigInt`. With
+an object, `this.pixels[y * this.width + x]`, if neither the loop nor a function that it calls gives a field of that
+name another value (one of C's may). A function or a method that is one expression, or an `if` and a few `const`s before
+one, is put in the place of its calls first, so `this.at(x, y)` costs no more than what it does. With
 `f32`s, JavaScript counts in 64 bits and rounds what is stored, which is slower than 32 bits all along. Where that is
 enough, `Math.fround` around each step says so, and gives the same in Node:
 

@@ -16,6 +16,8 @@ use swc_ecma_ast as ast;
 use swc_ecma_parser::{Syntax, TsSyntax, parse_file_as_module};
 use swc_ecma_visit::{Visit, VisitWith};
 
+mod small;
+
 /// The C of a program, and the header of what it exports.
 pub struct Made {
     pub code: String,
@@ -113,6 +115,18 @@ impl Whole {
             Whole::U64 => "u64",
         }
     }
+}
+
+/// The type of a number that `vela:ffi` has by this name.
+fn number_type(name: &str) -> Option<Type> {
+    Some(match name {
+        "f64" => Type::F64,
+        "f32" => Type::F32,
+        _ => {
+            let all = [Whole::I8, Whole::U8, Whole::I16, Whole::U16, Whole::I32, Whole::U32, Whole::Usize, Whole::I64, Whole::U64];
+            Type::Whole(all.into_iter().find(|whole| whole.name() == name)?)
+        }
+    })
 }
 
 /// A class: its number, and its name in C.
@@ -369,6 +383,8 @@ struct Function {
     body: Body,
     /// The parameters whose arrays it writes to, or gives to a function that does.
     writes: HashSet<usize>,
+    /// The names of the fields that it can give other values, and `None` when that is not known.
+    changes: Option<HashSet<String>>,
 }
 
 /// Whose a function is.
@@ -440,8 +456,20 @@ pub fn compile(main: &Path, loader: &LoaderConfig) -> std::result::Result<Made, 
         return Err(program.problems);
     }
     program.writes();
+    program.changes();
     let made = program.made(main);
-    if program.problems.is_empty() { Ok(made) } else { Err(program.problems) }
+    if !program.problems.is_empty() {
+        return Err(program.problems);
+    }
+    // What is wrong was told of the program as it is written, and it is one that can be made.
+    if program.put_small() {
+        program.changes();
+        let code = program.made(main).code;
+        if program.problems.is_empty() {
+            return Ok(Made { code, ..made });
+        }
+    }
+    Ok(made)
 }
 
 impl Program<'_> {
@@ -865,7 +893,7 @@ impl Program<'_> {
         };
         // What is not seen can write to all it is given.
         let writes = if elsewhere { (0..read.len()).collect() } else { HashSet::default() };
-        self.functions.push(Function { module: at, c, parameters: read, result, body, writes });
+        self.functions.push(Function { module: at, c, parameters: read, result, body, writes, changes: None });
         if let Kept::Method(_) = kept {
             return Ok(());
         }
@@ -908,26 +936,18 @@ impl Program<'_> {
                     return self.refuse(at, reference.span, "this type needs a runtime", None);
                 };
                 let name = &*name.sym;
+                // One that was made here, and not written.
+                if let Some(made) = name.strip_prefix('#') {
+                    return number_type(made).ok_or(Refused);
+                }
                 if let Some(&of) = self.modules[at].types.get(name) {
                     return Ok(of);
                 }
                 if let Some(native) = self.modules[at].native.get(name) {
-                    return match native.as_str() {
-                        "f64" => Ok(Type::F64),
-                        "f32" => Ok(Type::F32),
-                        "i8" => Ok(Type::Whole(Whole::I8)),
-                        "u8" => Ok(Type::Whole(Whole::U8)),
-                        "i16" => Ok(Type::Whole(Whole::I16)),
-                        "u16" => Ok(Type::Whole(Whole::U16)),
-                        "i32" => Ok(Type::Whole(Whole::I32)),
-                        "u32" => Ok(Type::Whole(Whole::U32)),
-                        "usize" => Ok(Type::Whole(Whole::Usize)),
-                        "i64" => Ok(Type::Whole(Whole::I64)),
-                        "u64" => Ok(Type::Whole(Whole::U64)),
-                        other => {
-                            let message = format!("{other} is not a type of programs without a runtime yet");
-                            self.refuse(at, reference.span, message, None)
-                        }
+                    let native = native.clone();
+                    return match number_type(&native) {
+                        Some(of) => Ok(of),
+                        None => self.refuse(at, reference.span, format!("{native} is not a type of programs without a runtime yet"), None),
                     };
                 }
                 if let Some(element) = Element::of(name) {
@@ -1332,44 +1352,6 @@ fn root(expression: &ast::Expr) -> Option<&str> {
         ast::Expr::Member(member) if member.prop.is_ident() => root(&member.obj),
         _ => None,
     }
-}
-
-/// Whether the field that `member` is stays what it is in `body`: no field of that name is given another value
-/// there, and no function is called that could do so.
-fn keeps(member: &ast::MemberExpr, body: &ast::Stmt) -> bool {
-    struct Changes<'a>(&'a str, bool);
-    impl Changes<'_> {
-        fn given(&mut self, target: &ast::Expr) {
-            self.1 |= matches!(unwrapped(target), ast::Expr::Member(member) if member.prop.as_ident().is_some_and(|name| &*name.sym == self.0));
-        }
-    }
-    impl Visit for Changes<'_> {
-        fn visit_assign_expr(&mut self, assign: &ast::AssignExpr) {
-            match &assign.left {
-                ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(_)) => {}
-                ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(member)) => self.1 |= member.prop.as_ident().is_some_and(|name| &*name.sym == self.0),
-                ast::AssignTarget::Simple(ast::SimpleAssignTarget::TsNonNull(inner)) => self.given(&inner.expr),
-                _ => self.1 = true,
-            }
-            assign.visit_children_with(self);
-        }
-        fn visit_update_expr(&mut self, update: &ast::UpdateExpr) {
-            self.given(&update.arg);
-            update.visit_children_with(self);
-        }
-        fn visit_call_expr(&mut self, call: &ast::CallExpr) {
-            let known = call.callee.as_expr().and_then(|callee| callee.as_member()).and_then(|member| member.obj.as_ident());
-            self.1 |= !known.is_some_and(|name| matches!(&*name.sym, "Math" | "BigInt"));
-            call.visit_children_with(self);
-        }
-        fn visit_new_expr(&mut self, _: &ast::NewExpr) {
-            self.1 = true;
-        }
-    }
-    let Some(name) = member.prop.as_ident().filter(|_| root(&member.obj).is_some()) else { return false };
-    let mut changes = Changes(&name.sym, false);
-    body.visit_with(&mut changes);
-    !changes.1
 }
 
 /// The elements of arrays that `body` has, where `index` is a loop's counter.
@@ -2200,8 +2182,12 @@ impl<'p, 'a> Lower<'p, 'a> {
                     self.program.problems.truncate(told);
                     matches!(array, Ok(Some(Local { kind: Kind::Array(_), .. })))
                 };
-                length || keeps(member, body)
+                length || {
+                    let name = member.prop.as_ident().filter(|_| root(&member.obj).is_some());
+                    name.is_some_and(|name| !self.program.can_change(self.module, &name.sym, body))
+                }
             }
+            ast::Expr::TsAs(cast) => self.settled(&cast.expr, body),
             ast::Expr::Bin(binary) => {
                 use ast::BinaryOp as Op;
                 matches!(binary.op, Op::Add | Op::Sub | Op::Mul | Op::Div | Op::RShift | Op::ZeroFillRShift | Op::BitAnd | Op::BitOr)
@@ -2512,6 +2498,8 @@ impl<'p, 'a> Lower<'p, 'a> {
                 let sign = match operation { "sum" => "+", "difference" => "-", _ => "*" };
                 Some(Line { first, last, any: format!("(({}) {sign} ({}))", left.any, right.any), by })
             }
+            // It is the same number, which is shown where it is used.
+            ast::Expr::TsAs(cast) => self.line(&cast.expr, names, counter, body),
             ast::Expr::Lit(_) => written(expression).map(|known| Line::still(format!("INT64_C({known})"))),
             ast::Expr::Ident(_) | ast::Expr::Member(_) => {
                 let stays = match expression {
@@ -2904,7 +2892,8 @@ impl<'p, 'a> Lower<'p, 'a> {
         }
         let of = self.program.type_of(self.module, of)?;
         let code = self.converted(&value, of, span)?;
-        Ok(if of == Type::F64 { value } else { self.read(of, code) })
+        // It can be known to be less than all that the type has.
+        Ok(if of == Type::F64 || matches!(value.kind, Kind::Int(..)) { value } else { self.read(of, code) })
     }
 
     fn name(&mut self, name: &ast::Ident) -> Result<Value> {
