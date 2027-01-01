@@ -2,7 +2,7 @@
 //! [vela_sys::embedded]). A host may refuse some, as Node's permission model does.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -10,6 +10,8 @@ use std::sync::OnceLock;
 thread_local! {
     /// What was there of all that was looked for, while [seen] asks.
     static SEEN: RefCell<Option<BTreeSet<PathBuf>>> = const { RefCell::new(None) };
+    /// What is read in place of files, by their paths without links.
+    static STAND_INS: RefCell<BTreeMap<PathBuf, String>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 /// Runs `look`: what it makes, and the system's files and folders that it found.
@@ -27,6 +29,17 @@ fn see(path: &Path) {
             seen.insert(path.to_owned());
         }
     });
+}
+
+/// From now on this thread reads `text` for the file `path`, which is there: a build puts what calls a
+/// library's machine code in place of its TypeScript.
+pub fn stand_in(path: PathBuf, text: String) {
+    STAND_INS.with_borrow_mut(|all| all.insert(path, text));
+}
+
+/// What stands in for the file `path`.
+pub fn stands_in(path: &Path) -> Option<String> {
+    STAND_INS.with_borrow(|all| all.get(path).cloned())
 }
 
 /// Whether the program may read a file. One for the process, as what it guards is.
@@ -52,7 +65,11 @@ pub(crate) fn read(path: &Path) -> io::Result<Vec<u8>> {
     }
     match own::read(path) {
         Some(found) => found.map(<[u8]>::to_vec),
-        None => std::fs::read(path).inspect(|_| see(path)),
+        None => match stands_in(path) {
+            Some(text) => Ok(text.into_bytes()),
+            None => std::fs::read(path),
+        }
+        .inspect(|_| see(path)),
     }
 }
 
@@ -63,7 +80,7 @@ pub fn read_to_string(path: &Path) -> io::Result<String> {
     }
     match own::read(path) {
         Some(found) => std::str::from_utf8(found?).map(str::to_owned).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
-        None => std::fs::read_to_string(path).inspect(|_| see(path)),
+        None => stands_in(path).map_or_else(|| std::fs::read_to_string(path), Ok).inspect(|_| see(path)),
     }
 }
 
@@ -92,7 +109,10 @@ pub(crate) fn ancestors(path: &Path) -> impl Iterator<Item = &Path> {
 pub(crate) fn length(path: &Path) -> io::Result<usize> {
     match own::read(path) {
         Some(found) => found.map(<[u8]>::len),
-        None => Ok(path.metadata()?.len() as usize),
+        None => match stands_in(path) {
+            Some(text) => Ok(text.len()),
+            None => Ok(path.metadata()?.len() as usize),
+        },
     }
 }
 

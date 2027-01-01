@@ -229,6 +229,14 @@ enum Command {
     #[cfg(feature = "node")]
     #[command(hide = true)]
     NativeModule { asked: String },
+    /// Makes the library without a runtime that a package is, as `vela build` asks of itself.
+    #[cfg(feature = "node")]
+    #[command(hide = true)]
+    LibraryModule { asked: String },
+    /// Makes an executable without a runtime, as `vela build` asks of itself.
+    #[cfg(feature = "node")]
+    #[command(hide = true)]
+    BareExecutable { asked: String },
     /// Print what Vela makes of a file, for work on Vela.
     Dump {
         /// Which form of the program.
@@ -1268,6 +1276,10 @@ fn run(
         }
         #[cfg(feature = "node")]
         Command::NativeModule { asked } => return native::module(&asked, style),
+        #[cfg(feature = "node")]
+        Command::LibraryModule { asked } => return bare::module(&asked, style),
+        #[cfg(feature = "node")]
+        Command::BareExecutable { asked } => return bare::executable(&asked, style),
         Command::Dump { form, compile } => (compile, Action::Dump(form)),
         Command::RunIr { file, entry } => {
             let rt = Rt::new();

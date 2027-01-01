@@ -15,7 +15,7 @@ mod apart;
 pub mod asked;
 pub mod bare;
 pub mod ffi;
-mod files;
+pub mod files;
 pub mod graph;
 mod commonjs;
 mod constant;

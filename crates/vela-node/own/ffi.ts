@@ -1,4 +1,9 @@
-// `vela:ffi`: the C types that a .d.ts of C functions says, where `number` is not enough. Types only.
+// `vela:ffi`: the C types that a .d.ts of C functions says, where `number` is not enough, and what
+// programs without a runtime have of the machine (docs/bare.md).
+
+import { TextEncoder } from 'node:internal/encoding';
+
+const { Error } = primordials;
 
 export type i8 = number;
 export type u8 = number;
@@ -19,3 +24,22 @@ declare const pointee: unique symbol;
 export interface Ptr<Name extends string> {
   readonly [pointee]: Name;
 }
+
+/** A register of the hardware: each read and write of its value is done, once and in its place. */
+export interface Register<T extends number> {
+  value: T;
+}
+
+/** The register at an address: `register<u32>(0x09000000)`. There is one only in a program without a runtime. */
+export function register<T extends number>(address: number): Register<T> {
+  throw new Error(`register(${address}): only a program without a runtime can have the hardware to itself`);
+}
+
+/** The bytes of a text, in UTF-8. */
+export function bytes(text: string): Uint8Array {
+  return new TextEncoder().encode(text);
+}
+
+const exported = { register, bytes };
+export { exported as 'module.exports' };
+export default exported;

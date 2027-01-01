@@ -71,6 +71,8 @@ Parts that depend on nothing can be beside `options`; `build` gives those that d
 | `generate` | by module name, a function (below) |
 | `native` | C libraries, by the name the program imports: sources, header, libraries and frameworks ([ffi.md](ffi.md)) |
 | `executables` | by name: `main`, `output` (`dist/` and the name), `include`, `conditions`, `nodeOptions`, as the options of `vela build` for a file, and `needs` |
+| `library` | with `optimize.runtime` of `none`: `main`, and `output` for C ([bare.md](bare.md)) |
+| `optimize.runtime` | `none`: the package's library, and executables with `sources`, `entry`, `target`, `flags` or `link`, have no runtime in them ([bare.md](bare.md)) |
 | `optimize.native` | machine code when it is built, as `--native`; in release unless said otherwise. With `'only'`, a program that is not all machine code is not built, and what has none is listed. No program passes yet, as Vela's own library does not. The interpreter is still in the executable: machine code goes back to it when a collection is due, when something throws, in very deep calls, and for operands it has no way for. With `'only'` the executable also runs with `--disallow-code-generation-from-strings`: `eval` and `new Function` throw an `EvalError`, but for [texts that are known](#functions-made-from-written-text) |
 | `optimize.level`, `lto`, `strip` | for C: `none`, `speed` or `size` (`speed` in release and `none` otherwise), and two that are on or off |
 | `optimize.link` | `separate` (the default), or `whole`: one link of the runtime, the machine code and the C ([aot.md](aot.md)) |

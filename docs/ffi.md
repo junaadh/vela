@@ -50,7 +50,7 @@ needs a small C function around it.
 | Field | |
 |---|---|
 | `header` | what the `.d.ts` is checked against |
-| `sources` | `.c` and `.m` files; a file's name can have `*` |
+| `sources` | `.c`, `.m`, `.S` and `.s` files; a file's name can have `*` |
 | `link` | `libraries`, `frameworks` (a name, or `{ name, path, weak }`), `pkgConfig`, `objects`, `searchPaths`, `script` (Linux only), `args` |
 | `level` | `none` (`-O0`), `speed` (`-O3`) or `size` (`-Os`) |
 | `lto`, `strip` | for the library |

@@ -82,6 +82,19 @@ export interface Executable<N extends string = string> {
   readonly conditions?: readonly string[];
   /** Options the program always runs with, as in NODE_OPTIONS. */
   readonly nodeOptions?: string;
+  /**
+   * With `optimize.runtime` of `none`: a program of `main`'s functions and these files of C and assembly, as
+   * `boot/*.S`, where it starts. A name can have `*`.
+   */
+  readonly sources?: readonly string[];
+  /** The symbol it starts at, when that is not C's `main`. */
+  readonly entry?: string;
+  /** What it is for, as the C compiler names it, when that is not this system: `aarch64-none-elf`. */
+  readonly target?: string;
+  /** For the C compiler. */
+  readonly flags?: readonly string[];
+  /** The linker script, and more for the linker. */
+  readonly link?: { readonly script?: string; readonly args?: readonly string[] };
   /** What it waits for that the files do not show, and `package#step` of a direct dependency. */
   readonly needs?: readonly (NoInfer<N> | `${string}#${string}`)[];
 }
@@ -90,6 +103,11 @@ export interface Executable<N extends string = string> {
 export type Level = 'none' | 'speed' | 'size';
 
 export interface Optimize {
+  /**
+   * `none`: the package's library has no runtime in it, and is a strict part of TypeScript. Packages that
+   * import it call its machine code when they are built, and C can too. `linked` if not said.
+   */
+  readonly runtime?: 'linked' | 'none';
   /** `whole` links the runtime, the machine code and the C into one executable. `separate` if not said. */
   readonly link?: 'whole' | 'separate';
   /**
@@ -121,7 +139,7 @@ export interface Link {
 /** What of a C library can differ by system. */
 export interface NativePart {
   readonly header?: string;
-  /** `.c` and `.m` files; a file's name can have `*`. */
+  /** `.c`, `.m`, `.S` and `.s` files; a file's name can have `*`. */
   readonly sources?: readonly string[];
   readonly link?: Link;
   readonly level?: Level;
@@ -139,6 +157,14 @@ export interface Native<N extends string = string> extends NativePart {
   readonly linux?: NativePart;
 }
 
+/** A package as a library without a runtime: what its main file exports, as machine code (docs/bare.md). */
+export interface Library {
+  /** The file that `exports` in package.json names, unless given. */
+  readonly main?: string;
+  /** For C, each with a header beside it: `.a`, `.so`, `.dylib`, `.o` or `.c`. `dist/lib<name>.a` unless given. */
+  readonly output?: string | readonly string[];
+}
+
 /** A module's exports: the fields of what it returns, as JSON. */
 export type Generator = (given: StepGiven) => unknown;
 
@@ -150,6 +176,8 @@ export interface Parts<S extends string = string, E extends string = string> {
   readonly executables?: Readonly<Record<E, Executable<S | E>>>;
   /** C libraries, by the name the program imports. */
   readonly native?: Readonly<Record<`#${string}`, Native<S | E>>>;
+  /** With `optimize.runtime` of `none`. */
+  readonly library?: Library;
   readonly optimize?: Optimize;
 }
 
@@ -250,6 +278,17 @@ export interface PlannedExecutable {
   readonly native: boolean | 'only';
   /** `optimize.link` is `whole`. */
   readonly whole: boolean;
+  /** One without a runtime, and what it is made of besides `main`. */
+  readonly bare: Bare | null;
+}
+
+export interface Bare {
+  readonly sources: readonly string[];
+  readonly entry: string | null;
+  readonly target: string | null;
+  readonly flags: readonly string[];
+  readonly script: string | null;
+  readonly args: readonly string[];
 }
 
 export interface PlannedNative {
@@ -261,6 +300,8 @@ export interface PlannedNative {
   readonly optimize: { readonly level: unknown; readonly lto: unknown; readonly strip: unknown };
   /** The files that are said to go into it. */
   readonly reads: readonly string[];
+  /** It is made of the package's own TypeScript: the main file, and what is made for C. */
+  readonly library?: { readonly main: string; readonly outputs: readonly string[] };
 }
 
 export type Task = (PlannedStep | PlannedExecutable | PlannedNative | PlannedExternal) & {
@@ -303,9 +344,13 @@ const isTexts = (value: unknown): value is string[] => {
 };
 const listed = (names: readonly string[]): string => ArrayPrototypeJoin(names, ', ');
 
-const PARTS = ['steps', 'generate', 'native', 'executables', 'optimize'];
+const PARTS = ['steps', 'generate', 'native', 'executables', 'library', 'optimize'];
+/** The package's own library among its C libraries, which a program does not import by this name. */
+const LIBRARY = '#library';
+/** The fields of an executable that only one without a runtime has. */
+const BARE = ['sources', 'entry', 'target', 'flags', 'link'];
 const NATIVE = ['header', 'sources', 'link', 'level', 'lto', 'strip', 'flags'];
-export const OPTIMIZE = ['native', 'level', 'lto', 'strip', 'link'];
+export const OPTIMIZE = ['runtime', 'native', 'level', 'lto', 'strip', 'link'];
 const LINK = ['libraries', 'frameworks', 'pkgConfig', 'objects', 'searchPaths', 'script', 'args'];
 const LEVELS = ['none', 'speed', 'size'];
 /** Names a module cannot declare, or that the build is given besides the options. */
@@ -502,13 +547,34 @@ class Reader {
     return steps;
   }
 
-  executables(value: unknown, native: boolean | 'only', whole: boolean): Task[] {
+  /** What `fields` says of an executable without a runtime, `null` for another. */
+  bare(fields: Fields, at: string, runtime: unknown): Bare | null {
+    const said = ArrayPrototypeFilter(BARE, (name: string) => fields[name] !== undefined);
+    if (said.length === 0) return null;
+    if (runtime !== 'none') this.wrong(`${at}.${said[0]} is for an executable without a runtime, which optimize: { runtime: 'none' } says`);
+    const others = ['include', 'nodeOptions'];
+    for (let i = 0; i < others.length; i++) {
+      if (fields[others[i]!] !== undefined) this.wrong(`${at}.${others[i]} is for an executable with a runtime, and ${said[0]} for one without`);
+    }
+    const optional = (value: unknown, name: string): string | null => value === undefined ? null : this.text(value, `${at}.${name}`);
+    const link = this.fields(fields.link, `${at}.link`, ['script', 'args']);
+    return {
+      sources: this.texts(fields.sources, `${at}.sources`),
+      entry: optional(fields.entry, 'entry'),
+      target: optional(fields.target, 'target'),
+      flags: this.texts(fields.flags, `${at}.flags`),
+      script: optional(link.script, 'link.script'),
+      args: this.texts(link.args, `${at}.link.args`),
+    };
+  }
+
+  executables(value: unknown, native: boolean | 'only', whole: boolean, runtime: unknown): Task[] {
     const executables: Task[] = [];
     const entries = this.entries(value, 'executables');
     for (let i = 0; i < entries.length; i++) {
       const name = entries[i]![0];
       const at = `executables.${name}`;
-      const known = ['main', 'output', 'include', 'conditions', 'nodeOptions', 'needs'];
+      const known = ['main', 'output', 'include', 'conditions', 'nodeOptions', 'needs', ...BARE];
       const fields = this.fields(entries[i]![1] ?? null, at, known);
       const executable: Task = {
         kind: 'executable',
@@ -520,6 +586,7 @@ class Reader {
         nodeOptions: fields.nodeOptions === undefined ? null : this.text(fields.nodeOptions, `${at}.nodeOptions`),
         native,
         whole,
+        bare: this.bare(fields, at, runtime),
         needs: this.texts(fields.needs, `${at}.needs`),
         after: [],
       };
@@ -556,6 +623,32 @@ class Reader {
     }
     if (fields.lto !== undefined && typeof fields.lto !== 'boolean') this.wrong(`${at}.lto is not true or false`);
     if (fields.strip !== undefined && typeof fields.strip !== 'boolean') this.wrong(`${at}.strip is not true or false`);
+  }
+
+  /** The package's own library without a runtime. */
+  own(fields: Fields, asked: Asked, alone: boolean): Task | null {
+    const manifest: unknown = JSONParse(readFileSync('package.json', 'utf8') as string);
+    const { name, exports } = isFields(manifest) ? manifest : {} as Fields;
+    let main = fields.main === undefined ? undefined : this.text(fields.main, 'library.main');
+    // `"exports": "./src/index.ts"`, or the same under "." and a condition.
+    let offered: unknown = exports;
+    const keys = ['.', 'default', 'import'];
+    for (let i = 0; i < keys.length; i++) {
+      if (isFields(offered) && offered[keys[i]!] !== undefined) offered = offered[keys[i]!];
+    }
+    if (main === undefined && typeof offered === 'string' && RegExpPrototypeExec(SOURCE, offered) !== null) main = offered;
+    if (main === undefined) {
+      // An executable without a runtime is enough.
+      if (!alone) return null;
+      this.wrong("optimize.runtime is none, and nothing says the library's main file: library.main, or exports in package.json with TypeScript");
+    }
+    const plain = typeof name === 'string' ? StringPrototypeSlice(name, StringPrototypeIndexOf(name, '/') + 1) : 'library';
+    const { output = `dist/lib${plain}.a` } = fields;
+    const outputs = typeof output === 'string' ? [output] : this.texts(output, 'library.output');
+    return {
+      kind: 'native', name: LIBRARY, types: '', module: {}, optimize: { level: undefined, lto: undefined, strip: undefined },
+      reads: [main ?? ''], needs: [], after: [], library: { main: main ?? '', outputs: asked.dependency ? [] : outputs },
+    };
   }
 
   /** One part of a C library: the files that go into it. */
@@ -774,13 +867,13 @@ class Reader {
   }
 }
 
-const at = (task: Task): string => task.kind === 'native' ? `native['${task.name}']` : `${task.kind}s.${task.name}`;
+const at = (task: Task): string => task.name === LIBRARY ? 'library' : task.kind === 'native' ? `native['${task.name}']` : `${task.kind}s.${task.name}`;
 /** The module of a C library. */
 const made = (library: PlannedNative): string => `.vela/gen/${StringPrototypeSlice(library.name, 1)}.js`;
 const readBy = (task: Task): readonly string[] =>
   task.kind === 'step' ? task.inputs
     : task.kind === 'native' ? task.reads
-      : task.kind === 'executable' ? [task.main, ...task.include] : [];
+      : task.kind === 'executable' ? [task.main, ...task.include, ...task.bare?.sources ?? []] : [];
 
 /** A build file, and those it extends. */
 interface Source {
@@ -797,7 +890,9 @@ interface Entry {
   readonly by: Source;
 }
 
-const SECTIONS = ['steps', 'generate', 'native', 'executables', 'optimize'];
+const SECTIONS = ['steps', 'generate', 'native', 'executables', 'library', 'optimize'];
+
+const SOURCE = /\.(?:ts|mts|cts|tsx)$/;
 
 /** The programs that the `bin` of a `package.json` names by their TypeScript, each with its main file. One
  * that names JavaScript is made already, by another tool or for npm. */
@@ -806,7 +901,7 @@ export function programs(manifest: unknown): Record<string, string> {
   if (!isFields(manifest)) return made;
   const { bin, name } = manifest;
   const add = (name: string, main: unknown): void => {
-    if (typeof main === 'string' && RegExpPrototypeExec(/\.(?:ts|mts|cts|tsx)$/, main) !== null) made[name] = main;
+    if (typeof main === 'string' && RegExpPrototypeExec(SOURCE, main) !== null) made[name] = main;
   };
   // As npm names it: the package's name without its scope.
   if (typeof bin === 'string' && typeof name === 'string') add(StringPrototypeSlice(name, StringPrototypeIndexOf(name, '/') + 1), bin);
@@ -886,9 +981,13 @@ function library(folder: string, fields: Fields): Fields {
 
 /** A part as it is read: with paths from the package's folder. */
 function placed(section: string, folder: string, value: unknown): unknown {
+  if (folder !== '' && section === 'library') return ArrayIsArray(value) ? fromAll(folder, value) : from(folder, value);
   if (folder === '' || !isFields(value)) return value;
   if (section === 'steps') return rebased(folder, value, ['inputs', 'outputs']);
-  if (section === 'executables') return rebased(folder, value, ['main', 'output', 'include']);
+  if (section === 'executables') {
+    const made = rebased(folder, value, ['main', 'output', 'include', 'sources']);
+    return isFields(made.link) ? { ...made, link: rebased(folder, made.link, ['script']) } : made;
+  }
   return section === 'native' ? library(folder, value) : value;
 }
 
@@ -996,11 +1095,21 @@ export async function plan(build: unknown, asked: Asked): Promise<Plan> {
   if (typeof native !== 'boolean' && native !== 'only') reader.wrong('optimize.native is one of true, false, only');
   const steps = reader.steps(sections.steps, folders);
   named(sections.executables as Fields);
-  const executables = reader.executables(sections.executables, makes, optimize.link === 'whole');
+  const { runtime = 'linked' } = reader.fields(sections.optimize, 'optimize', OPTIMIZE);
+  const executables = reader.executables(sections.executables, makes, optimize.link === 'whole', runtime);
   const generate = reader.generate(sections.generate, options.text !== null, folders);
   reader.compiling(optimize, 'optimize');
   const compiling = { level: optimize.level ?? (asked.release ? 'speed' : 'none'), lto: optimize.lto, strip: optimize.strip };
   const natives = reader.natives(sections.native, compiling, asked.target.os, generate);
+  const library = reader.fields(sections.library, 'library', ['main', 'output']);
+  // Each package says it of itself: one without a library would have nothing to be.
+  if (defaults.runtime !== undefined) reader.wrong("the workspace's defaults cannot have runtime, which each package says of its own library");
+  if (runtime !== 'linked' && runtime !== 'none') reader.wrong('optimize.runtime is one of linked, none');
+  if (runtime === 'none') {
+    const alone = !ArrayPrototypeSome(executables, (task: Task) => task.kind === 'executable' && task.bare !== null);
+    const own = reader.own(library, asked, alone);
+    if (own !== null) ArrayPrototypePush(natives, own);
+  } else if (ObjectKeys(library).length > 0) reader.wrong("library: one that is made has no runtime, which optimize: { runtime: 'none' } says");
   const all = [...steps, ...natives, ...executables];
   const nothing = all.length === 0 && generate.length === 0;
   if (nothing && !asked.prepare && !asked.dependency && !asked.several && reader.problems.length === 0) {

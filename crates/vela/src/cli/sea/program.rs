@@ -61,6 +61,10 @@ pub struct Program {
     /// Link Vela's runtime library, the program's machine code and its C into one executable.
     #[arg(long, conflicts_with = "runtime")]
     link_whole: bool,
+    /// What `vela build` of a package adds for each library without a runtime that it uses: the library's main
+    /// file, and the file that is read in place of it.
+    #[arg(long, hide = true, num_args = 2, value_names = ["FILE", "BY"], action = clap::ArgAction::Append)]
+    stand_in: Vec<PathBuf>,
     /// Make a library for C of what the file exports, with no runtime in it: a strict part of TypeScript
     /// (docs/bare.md). `--output` ends in .a (unless given), .o, .c, or .so or .dylib.
     #[arg(long, conflicts_with_all = ["include", "node_options", "link_whole", "runtime", "release", "prepare", "set", "step", "package"])]
@@ -246,6 +250,10 @@ pub fn compile(program: &Program, mut options: Vec<String>, style: Style) -> Res
     let functions_ahead = (program.constant_options || program.native()) && !refuses_code_from_text(&options);
     let options = application_options(options, program.refuses_code());
 
+    for pair in program.stand_in.chunks_exact(2) {
+        let text = std::fs::read_to_string(&pair[1]).map_err(|error| format!("{}: {error}", pair[1].display()))?;
+        vela_front::files::stand_in(pair[0].canonicalize()?, text);
+    }
     let mut rt = Rt::new();
     let mut loader = LoaderConfig { conditions: program.conditions.clone(), option_constants: program.constant_options, functions_ahead, ..Default::default() };
     // What the options say of how it starts: `--node-options` takes none that start it otherwise.
@@ -314,7 +322,7 @@ pub fn compile(program: &Program, mut options: Vec<String>, style: Style) -> Res
         // The rest is above the program, where it does not look.
         let Some(name) = within(path, &root).filter(|name| !name.is_empty()) else { continue };
         match item {
-            Item::File => contents.push((name, std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?)),
+            Item::File => contents.push((name, vela_front::files::stands_in(path).map_or_else(|| std::fs::read(path), |text| Ok(text.into_bytes())).map_err(|error| format!("{}: {error}", path.display()))?)),
             Item::Folder => drop(names.insert(name)),
             Item::Link(to) => links.extend(within(to, &root).map(|to| (name, to))),
         }

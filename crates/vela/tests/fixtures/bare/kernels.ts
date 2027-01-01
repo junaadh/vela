@@ -1,4 +1,4 @@
-import type { f32, f64, i32, u32, u8, usize } from 'vela:ffi';
+import type { f32, f64, i32, u32, usize } from 'vela:ffi';
 import { clamp, SCALE } from './helper.ts';
 
 export function mean(values: Float64Array, count: usize): f64 {
@@ -56,3 +56,8 @@ export function pixels(out: Uint8ClampedArray, w: i32, h: i32): void {
   }
 }
 export function while_(n: number): number { let c = 0; while (n !== 1) { n = n % 2 === 0 ? n / 2 : n * 3 + 1; c++; if (c > 5000) break; } do { c += 0.5; } while (c < 3); return c; }
+export function divided(a: usize, b: u32, c: number): number {
+  let sum = 0;
+  if (b > 0) { const q = (a / b) >>> 0; sum += q + Math.floor(a / b) + Math.trunc(a / b) * 2 + (a / b | 0) + Math.ceil(a / b); }
+  return sum + Math.floor(a / c) + (c / (b + 1) | 0) + a / (b + 1) + Math.floor(c / 3) + (b % 7) * (b % 5);
+}

@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, globSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { declarable, isManifest, load, plan } from 'vela:build';
 import type { Asked, Generator, Plan, StepGiven, Task } from 'vela:build';
 import { takeDependencies } from 'vela:node/process';
@@ -22,6 +23,7 @@ const {
   NumberIsFinite,
   ObjectEntries,
   ObjectGetPrototypeOf,
+  ObjectIs,
   ObjectKeys,
   ObjectPrototype,
   RegExpPrototypeExec,
@@ -46,7 +48,11 @@ export interface Request extends Asked {
   readonly path: string;
   /** The declarations of Vela's own modules, for editors. */
   readonly types: string;
+  /** Of the packages built before: the main file of each library without a runtime, and what is read for it. */
+  readonly standIns: readonly StandIn[];
 }
+
+type StandIn = readonly [string, string];
 
 /** And is told. */
 export interface Outcome {
@@ -56,6 +62,8 @@ export interface Outcome {
   readonly steps: readonly string[];
   /** By step, what one that needs it puts in its key. */
   readonly stamps: Readonly<Record<string, string>>;
+  /** Those of the packages before, and this one's. */
+  readonly standIns: readonly StandIn[];
 }
 
 /** A file and the hash of its content. */
@@ -320,6 +328,7 @@ class Run {
   private readonly known = new SafeSet<string>();
   /** By task, what a step that needs it puts in its key. */
   readonly stamps = new SafeMap<Task, string>();
+  readonly standIns: StandIn[] = [];
 
   constructor(readonly request: Request, readonly plan: Plan) {
     this.known.add(resolve(request.file));
@@ -430,12 +439,20 @@ class Run {
 
   executable(task: Task & { kind: 'executable' }): void {
     mkdirSync(dirname(task.output), { recursive: true });
+    if (task.bare !== null) {
+      const { main, output, bare } = task;
+      const ran = spawnSync(process.execPath, ['bare-executable', JSONStringify({ main, output, ...bare })], { stdio: 'inherit' });
+      if (ran.status !== 0) throw new Failed('', ran.status ?? 1);
+      this.stamps.set(task, hashed(task.output));
+      return;
+    }
     const args = ['build', '--output', task.output];
     for (let i = 0; i < task.include.length; i++) ArrayPrototypePush(args, `--include=${task.include[i]}`);
     for (let i = 0; i < task.conditions.length; i++) ArrayPrototypePush(args, `--conditions=${task.conditions[i]}`);
     if (task.nodeOptions !== null) ArrayPrototypePush(args, `--node-options=${task.nodeOptions}`);
     if (task.native) ArrayPrototypePush(args, task.native === 'only' ? '--native=only' : '--native');
     if (task.whole) ArrayPrototypePush(args, '--link-whole');
+    for (let i = 0; i < this.standIns.length; i++) ArrayPrototypePush(args, '--stand-in', this.standIns[i]![0], this.standIns[i]![1]);
     // A release leaves out what the options make unreachable.
     if (this.plan.given.mode === 'release') ArrayPrototypePush(args, '--constant-options');
     // A path, and so not the name of an executable, whatever is there.
@@ -446,13 +463,16 @@ class Run {
     this.stamps.set(task, hashed(task.output));
   }
 
-  native(task: Task & { kind: 'native' }): void {
-    const { name, types, module, optimize } = task;
-    const ran = spawnSync(process.execPath, ['native-module', JSONStringify({ name, types, module, ...optimize })], { stdio: 'inherit' });
+  async native(task: Task & { kind: 'native' }): Promise<void> {
+    const { name, types, module, optimize, library } = task;
+    const asked = library === undefined ? ['native-module', JSONStringify({ name, types, module, ...optimize })]
+      : ['library-module', JSONStringify({ ...library, constants: await constants(library.main) })];
+    const ran = spawnSync(process.execPath, asked, { stdio: 'inherit' });
     // It said why.
     if (ran.status !== 0) throw new Failed('', ran.status ?? 1);
     // The module names its functions and its library, which changes with what is in it.
     const folder = `.vela/native/${StringPrototypeSlice(name, 1)}`;
+    if (library !== undefined) ArrayPrototypePush(this.standIns, [resolve(library.main), resolve('.vela/gen/library.standin.js')]);
     this.stamps.set(task, hash(JSONStringify(withHashes(files([`${folder}/lib*`, `.vela/gen/${StringPrototypeSlice(name, 1)}.js`])))));
   }
 
@@ -474,21 +494,40 @@ class Run {
       const task = tasks[i];
       if (task === undefined) break;
       if (task.kind === 'step') await this.step(task);
-      else if (task.kind === 'native') this.native(task);
+      else if (task.kind === 'native') await this.native(task);
       else if (task.kind === 'external') this.external(task);
       else this.executable(task);
     }
   }
 }
 
+/** What a library without a runtime exports besides functions: numbers, true and false, as JavaScript. It does
+ * nothing when it is loaded, as nothing outside functions can. */
+async function constants(main: string): Promise<[string, string][]> {
+  const made: [string, string][] = [];
+  let exported: [string, unknown][];
+  try {
+    exported = ObjectEntries(await import(pathToFileURL(resolve(main)).href) as Record<string, unknown>);
+  } catch {
+    // What is wrong with it is told when it is compiled.
+    return made;
+  }
+  for (let i = 0; i < exported.length; i++) {
+    const { 0: name, 1: value } = exported[i]!;
+    if (typeof value === 'number' || typeof value === 'boolean') ArrayPrototypePush(made, [name, ObjectIs(value, -0) ? '-0' : `${value}`]);
+  }
+  return made;
+}
+
 /** Does what `build`, the default export of the build file, says and `request` asks for. */
 async function run(build: unknown, request: Request): Promise<Outcome> {
   const made = await plan(build, request);
   const stamps: Record<string, string> = {};
-  const outcome = (problems: readonly string[], code: number): Outcome =>
-    ({ problems, code, steps: made.steps, stamps });
-  if (made.problems.length > 0) return outcome(made.problems, 1);
   const run = new Run(request, made);
+  for (let i = 0; i < request.standIns.length; i++) ArrayPrototypePush(run.standIns, request.standIns[i]!);
+  const outcome = (problems: readonly string[], code: number): Outcome =>
+    ({ problems, code, steps: made.steps, stamps, standIns: run.standIns });
+  if (made.problems.length > 0) return outcome(made.problems, 1);
   try {
     await run.all();
   } catch (error) {

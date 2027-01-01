@@ -21,15 +21,24 @@ pub struct Made {
     pub code: String,
     pub header: String,
     /// The functions in the header.
-    pub functions: Vec<String>,
+    pub functions: Vec<Exported>,
+    /// The functions as C has them, for `vela:ffi`: a `.d.ts`.
+    pub declarations: String,
     /// The files it was made of.
     pub files: Vec<PathBuf>,
 }
 
+/// A function that the program exports.
+pub struct Exported {
+    pub name: String,
+    /// For each parameter, whether it is an array, which C is given with its length.
+    pub arrays: Vec<bool>,
+}
+
 /// The largest whole number below which all are `f64`s.
 const SAFE: i64 = (1 << 53) - 1;
-/// More than any array has: an address has fewer bits.
-const LONGEST: i64 = 1 << 47;
+/// As many elements as an array has in Node at most.
+const LONGEST: i64 = 1 << 33;
 /// The bytes that the arrays a function makes can have: they are on the stack.
 const STACK: i64 = 64 << 10;
 
@@ -108,6 +117,20 @@ impl Element {
         })
     }
 
+    fn name(self) -> &'static str {
+        match self {
+            Element::F64 => "Float64Array",
+            Element::F32 => "Float32Array",
+            Element::Whole(Whole::I8) => "Int8Array",
+            Element::Whole(Whole::U8) => "Uint8Array",
+            Element::Whole(Whole::I16) => "Int16Array",
+            Element::Whole(Whole::U16) => "Uint16Array",
+            Element::Whole(Whole::I32) => "Int32Array",
+            Element::Whole(Whole::U32 | Whole::Usize) => "Uint32Array",
+            Element::Clamped => "Uint8ClampedArray",
+        }
+    }
+
     fn c(self) -> &'static str {
         match self {
             Element::F64 => "double",
@@ -148,6 +171,18 @@ enum Type {
 }
 
 impl Type {
+    /// It in a `.d.ts` of C functions.
+    fn name(self) -> &'static str {
+        match self {
+            Type::F64 => "f64",
+            Type::F32 => "f32",
+            Type::Whole(whole) => whole.name(),
+            Type::Bool => "boolean",
+            Type::Array(element) => element.name(),
+            Type::Void => "void",
+        }
+    }
+
     fn c(self) -> &'static str {
         match self {
             Type::F64 => "double",
@@ -168,6 +203,8 @@ enum Kind {
     Int(i64, i64),
     Bool,
     Array(Element),
+    /// A register of the hardware: its C is the address.
+    Register(Whole),
     Void,
     /// What was refused already.
     Wrong,
@@ -182,11 +219,13 @@ struct Value {
     word: Option<String>,
     /// It is a `float`'s value.
     single: bool,
+    /// Its whole part, when that is known without making it.
+    whole: Option<Box<Value>>,
 }
 
 impl Value {
     fn new(code: impl Into<String>, kind: Kind) -> Self {
-        Value { code: code.into(), kind, word: None, single: false }
+        Value { code: code.into(), kind, word: None, single: false, whole: None }
     }
 
     fn float(&self) -> String {
@@ -480,8 +519,8 @@ impl Program<'_> {
                     };
                     let mut lower = Lower::new(self, at, Type::Void);
                     let value = lower.expression(init)?;
-                    if !lower.out.is_empty() || !(value.is_number() || value.kind == Kind::Bool) {
-                        return self.refuse(at, init.span(), "a const outside functions is a number here, or true or false", None);
+                    if !lower.out.is_empty() || !(value.is_number() || matches!(value.kind, Kind::Bool | Kind::Register(_))) {
+                        return self.refuse(at, init.span(), "a const outside functions is a number here, true or false, or a register", None);
                     }
                     let value = match of {
                         Some(of) => {
@@ -550,7 +589,8 @@ impl Program<'_> {
             ast::TsType::TsKeywordType(keyword) => match keyword.kind {
                 ast::TsKeywordTypeKind::TsNumberKeyword => return Ok(Type::F64),
                 ast::TsKeywordTypeKind::TsBooleanKeyword => return Ok(Type::Bool),
-                ast::TsKeywordTypeKind::TsVoidKeyword => return Ok(Type::Void),
+                // A function that never returns is for C one that returns nothing.
+                ast::TsKeywordTypeKind::TsVoidKeyword | ast::TsKeywordTypeKind::TsNeverKeyword => return Ok(Type::Void),
                 ast::TsKeywordTypeKind::TsAnyKeyword | ast::TsKeywordTypeKind::TsUnknownKeyword => "a value of any type needs a runtime, which knows what it is",
                 ast::TsKeywordTypeKind::TsStringKeyword => "a string needs a runtime",
                 ast::TsKeywordTypeKind::TsBigIntKeyword => "a bigint needs a runtime",
@@ -722,7 +762,7 @@ impl Program<'_> {
 
     fn made(&mut self, main: &Path) -> Made {
         let local = |at: usize, name: &str| format!("{}_{at}", plain(name));
-        let mut code = String::from(HELPERS);
+        let mut code = String::new();
         for function in &self.functions {
             let _ = writeln!(code, "static {} {}({});", function.result.c(), function.c, self.parameters(function, local));
         }
@@ -757,6 +797,7 @@ impl Program<'_> {
         let mut names = Vec::new();
         self.all_exported(0, &mut names, &mut HashSet::default());
         let mut header = format!("/* Made by `vela build` from {}. */\n#pragma once\n\n#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n\n#ifdef __cplusplus\nextern \"C\" {{\n#endif\n\n", main.file_name().unwrap_or_default().to_string_lossy());
+        let mut declarations = String::from("import type { i8, u8, i16, u16, i32, u32, usize, f32, f64 } from 'vela:ffi';\n");
         let mut functions = Vec::new();
         for name in names {
             let Some((module, original)) = self.exported(0, &name, 0) else {
@@ -784,13 +825,24 @@ impl Program<'_> {
                 .collect();
             let gives = if function.result == Type::Void { "" } else { "return " };
             let _ = write!(code, "\nV_EXPORT {declared} {{\n  {gives}{}({});\n}}\n", function.c, given.join(", "));
-            functions.push(name);
+            let typed: Vec<String> = function
+                .parameters
+                .iter()
+                .enumerate()
+                .map(|(at, (_, of, _))| {
+                    let length = if let Type::Array(_) = of { format!(", a{at}_length: usize") } else { String::new() };
+                    format!("a{at}: {}{length}", of.name())
+                })
+                .collect();
+            let _ = writeln!(declarations, "export function {name}({}): {};", typed.join(", "), function.result.name());
+            functions.push(Exported { name, arrays: function.parameters.iter().map(|(_, of, _)| matches!(of, Type::Array(_))).collect() });
         }
+        code = [HEAD, ALONE, &helpers(&code), "\n", &code].concat();
         header.push_str("\n#ifdef __cplusplus\n}\n#endif\n");
         if functions.is_empty() && self.problems.is_empty() {
             self.problems.push(CompileError { source: main.display().to_string(), message: "it exports no function".into(), ..CompileError::default() });
         }
-        Made { code, header, functions, files: self.modules.iter().map(|module| module.path.clone()).collect() }
+        Made { code, header, functions, declarations, files: self.modules.iter().map(|module| module.path.clone()).collect() }
     }
 }
 
@@ -804,12 +856,26 @@ fn ends(statements: &[ast::Stmt]) -> bool {
     statements.iter().any(|statement| match statement {
         ast::Stmt::Return(_) => true,
         ast::Stmt::Block(block) => ends(&block.stmts),
+        ast::Stmt::While(of) => matches!(&*of.test, ast::Expr::Lit(ast::Lit::Bool(known)) if known.value) && !leaves(&of.body),
         ast::Stmt::If(branch) => {
             let ends = |one: &ast::Stmt| ends(std::slice::from_ref(one));
             ends(&branch.cons) && branch.alt.as_ref().is_some_and(|other| ends(other))
         }
         _ => false,
     })
+}
+
+/// Whether `body` has a `break`, of whatever loop.
+fn leaves(body: &ast::Stmt) -> bool {
+    struct Breaks(bool);
+    impl Visit for Breaks {
+        fn visit_break_stmt(&mut self, _: &ast::BreakStmt) {
+            self.0 = true;
+        }
+    }
+    let mut breaks = Breaks(false);
+    body.visit_with(&mut breaks);
+    breaks.0
 }
 
 /// Whether a variable of this name is given a value in what is visited: also one of the same name
@@ -856,7 +922,7 @@ fn mentions(name: &str, expression: &ast::Expr) -> bool {
 }
 
 /// The functions of C that the made code calls.
-const CALLED: &[&str] = &["copysign", "fabs", "floor", "ceil", "trunc", "sqrt", "fmod", "round", "main"];
+const CALLED: &[&str] = &["copysign", "fabs", "floor", "ceil", "trunc", "sqrt", "fmod", "round", "main", "memcpy", "memmove", "memset"];
 
 /// Whether an exported function can have this name in C.
 fn is_free(name: &str) -> bool {
@@ -1027,7 +1093,7 @@ impl<'p, 'a> Lower<'p, 'a> {
         let name = format!("t{}", self.number());
         let said = format!("const {of} {name} = {};\n", value.code);
         self.out.insert_str(at, &said);
-        Value { code: name, word: None, ..value }
+        Value { code: name, word: None, whole: None, ..value }
     }
 
     /// Two expressions, of which the first is done first.
@@ -1158,6 +1224,11 @@ impl<'p, 'a> Lower<'p, 'a> {
         if let ast::Expr::New(new) = &**init {
             return self.array(new, c);
         }
+        if let Some(call) = init.as_call()
+            && self.native_name(call) == Some("bytes")
+        {
+            return self.bytes(call, c);
+        }
         let value = self.expression(init)?;
         if let Some(of) = of {
             let code = self.converted(&value, of, init.span())?;
@@ -1178,6 +1249,10 @@ impl<'p, 'a> Lower<'p, 'a> {
                 Ok(Self::local(c, Type::Bool, false))
             }
             Kind::Array(_) => self.refuse(init.span(), "an array has one name here", None),
+            Kind::Register(_) => {
+                let _ = writeln!(self.out, "const uintptr_t {c} = {};", value.code);
+                Ok(Local { c, kind: value.kind, of: None, constant: true, below: None })
+            }
             Kind::Void | Kind::Wrong => self.refuse(init.span(), "this has no value", None),
         }
     }
@@ -1202,6 +1277,81 @@ impl<'p, 'a> Lower<'p, 'a> {
         }
         let _ = writeln!(self.out, "{} {c}[{size}] = {{0}};\nconst size_t {c}_length = {size};\n(void){c}_length;", element.c());
         Ok(Self::local(c, Type::Array(element), true))
+    }
+
+    /// The name that `call` has in `vela:ffi`, when it calls something of that.
+    fn native_name(&self, call: &ast::CallExpr) -> Option<&str> {
+        let name = call.callee.as_expr()?.as_ident()?;
+        self.program.modules[self.module].native.get(&*name.sym).map(String::as_str)
+    }
+
+    /// `bytes('a text')`: its UTF-8, in an array of this call of the function.
+    fn bytes(&mut self, call: &ast::CallExpr, c: String) -> Result<Local> {
+        let text = match &*call.args {
+            [text] if text.spread.is_none() => match &*text.expr {
+                ast::Expr::Lit(ast::Lit::Str(text)) => text.value.as_str().map(str::to_owned),
+                ast::Expr::Tpl(text) if text.exprs.is_empty() => text.quasis[0].cooked.as_ref().and_then(|text| text.as_str()).map(str::to_owned),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(text) = text.filter(|text| !text.is_empty()) else {
+            return self.refuse(call.span, "bytes takes a text that is written here, and not an empty one", None);
+        };
+        self.made = self.made.saturating_add(text.len() as i64);
+        if self.made > STACK {
+            return self.refuse(call.span, format!("the arrays of a function are on the stack, and have {} KiB at most", STACK >> 10), None);
+        }
+        let bytes: Vec<String> = text.bytes().map(|byte| byte.to_string()).collect();
+        let _ = writeln!(self.out, "uint8_t {c}[] = {{{}}};\nconst size_t {c}_length = {};\n(void){c}_length;", bytes.join(","), text.len());
+        Ok(Self::local(c, Type::Array(Element::Whole(Whole::U8)), true))
+    }
+
+    /// `register<u32>(0x09000000)`.
+    fn register(&mut self, call: &ast::CallExpr) -> Result<Value> {
+        let of = match call.type_args.as_deref().map(|of| &*of.params) {
+            Some([of]) => self.program.type_of(self.module, of)?,
+            _ => return self.refuse(call.span, "the type of the register is not said", Some("for example register<u32>(0x09000000)")),
+        };
+        let Type::Whole(whole) = of else {
+            return self.refuse(call.span, "a register is one of the whole types of 'vela:ffi'", Some("for example register<u32>(0x09000000)"));
+        };
+        let [address] = &*call.args else { return self.refuse(call.span, "a register is given its address", None) };
+        // One at the top of the addresses is more than a number counts to, and yet exact.
+        if let ast::Expr::Lit(ast::Lit::Num(number)) = &*address.expr
+            && number.value >= 0.0
+            && number.value < 18446744073709551616.0
+            && number.value.fract() == 0.0
+        {
+            return Ok(Value::new(format!("UINT64_C({:#x})", number.value as u64), Kind::Register(whole)));
+        }
+        let value = self.expression(&address.expr)?;
+        match value.kind {
+            Kind::Int(low, _) if low >= 0 => Ok(Value::new(value.code, Kind::Register(whole))),
+            _ => self.refuse(address.expr.span(), "an address is a whole number that is not below 0", Some("say that it is one: (...) >>> 0")),
+        }
+    }
+
+    /// The register that `member` is the `value` of.
+    fn registered(&mut self, member: &ast::MemberExpr) -> Result<Option<(String, Whole)>> {
+        let value = match &*member.obj {
+            ast::Expr::Ident(name) => match self.find(name)? {
+                Some(local) => Some((local.c, local.kind)),
+                None => self.program.named(self.module, &name.sym, 0).and_then(|(module, name)| {
+                    self.program.modules[module].constants.get(&name).map(|value| (value.code.clone(), value.kind))
+                }),
+            },
+            ast::Expr::Call(call) if self.native_name(call) == Some("register") => {
+                let value = self.register(call)?;
+                Some((value.code, value.kind))
+            }
+            _ => None,
+        };
+        let Some((code, Kind::Register(whole))) = value else { return Ok(None) };
+        if member.prop.as_ident().is_none_or(|name| &*name.sym != "value") {
+            return self.refuse(member.prop.span(), "a register has only its value", None);
+        }
+        Ok(Some((format!("*(volatile {} *)(uintptr_t)({code})", whole.c()), whole)))
     }
 
     /// What the counter of a loop is, when that is a whole number in a known range.
@@ -1392,7 +1542,7 @@ impl<'p, 'a> Lower<'p, 'a> {
                         })
                     }
                     ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(member)) => {
-                        self.store(member, |lower, before| {
+                        self.store(member, operator.is_some(), |lower, before| {
                             let Some(operator) = operator else { return lower.expression(&assign.right) };
                             let at = lower.out.len();
                             let right = lower.expression(&assign.right)?;
@@ -1408,7 +1558,7 @@ impl<'p, 'a> Lower<'p, 'a> {
                 let one = || Value::new("INT64_C(1)", Kind::Int(1, 1));
                 match &*update.arg {
                     ast::Expr::Ident(name) => self.assign(name, update.span, |lower, before| lower.operated(operator, before, one(), update.span)),
-                    ast::Expr::Member(member) => self.store(member, |lower, before| lower.operated(operator, before, one(), update.span)),
+                    ast::Expr::Member(member) => self.store(member, true, |lower, before| lower.operated(operator, before, one(), update.span)),
                     other => self.refuse(other.span(), "only a variable or an element of an array can be given a value here", None),
                 }
             }
@@ -1444,7 +1594,21 @@ impl<'p, 'a> Lower<'p, 'a> {
     }
 
     /// `array[index] = value`, where the value can be made of what is there.
-    fn store(&mut self, member: &ast::MemberExpr, value: impl FnOnce(&mut Self, Value) -> Result<Value>) -> Result<()> {
+    fn store(&mut self, member: &ast::MemberExpr, reads: bool, value: impl FnOnce(&mut Self, Value) -> Result<Value>) -> Result<()> {
+        if let Some((register, whole)) = self.registered(member)? {
+            // It is read only when what is written is made of that: reading can do something too.
+            let before = if reads {
+                let name = format!("t{}", self.number());
+                let _ = writeln!(self.out, "const {} {name} = {register};", whole.c());
+                self.read(Type::Whole(whole), name)
+            } else {
+                Value::new("0", Kind::Int(0, 0))
+            };
+            let value = value(self, before)?;
+            let code = self.converted(&value, Type::Whole(whole), member.span)?;
+            let _ = writeln!(self.out, "{register} = {code};");
+            return Ok(());
+        }
         let (array, element, index, known) = self.place(member)?;
         let before = Self::element(&array, element, &index, known);
         let at = self.out.len();
@@ -1508,6 +1672,7 @@ impl<'p, 'a> Lower<'p, 'a> {
             kind: Kind::F64,
             word: element.range().map(|_| format!("v_{name}_word({c}, {c}_length, {at})")),
             single: element == Element::F32,
+            whole: None,
         }
     }
 
@@ -1562,6 +1727,11 @@ impl<'p, 'a> Lower<'p, 'a> {
                         };
                         return Ok(literal(known));
                     }
+                }
+                if let Some((register, whole)) = self.registered(member)? {
+                    let name = format!("t{}", self.number());
+                    let _ = writeln!(self.out, "const {} {name} = {register};", whole.c());
+                    return Ok(self.read(Type::Whole(whole), name));
                 }
                 let (array, element, index, known) = self.place(member)?;
                 Ok(Self::element(&array, element, &index, known))
@@ -1712,7 +1882,14 @@ impl<'p, 'a> Lower<'p, 'a> {
                 .filter(|((a, _), (c, _))| *a >= 0 && *c >= 0)
                 .and_then(|((a, b), (c, d))| whole("*", a * c, b * d))
                 .unwrap_or_else(|| float("*")),
-            Op::Div => float("/"),
+            Op::Div => match ranges {
+                // Of two below 2^53 the quotient is not rounded up to the next whole number.
+                Some(((a, b), (c, d))) if a >= 0 && c > 0 => {
+                    let whole = Value::new(format!("(({}) / ({}))", left.code, right.code), Kind::Int((a / d) as i64, (b / c) as i64));
+                    Value { word: Some(whole.word()), whole: Some(Box::new(whole)), ..float("/") }
+                }
+                _ => float("/"),
+            },
             Op::Mod => match ranges {
                 Some(((a, b), (c, d))) if a >= 0 && c > 0 => Value::new(format!("(({}) % ({}))", left.code, right.code), Kind::Int(0, b.min(d - 1) as i64)),
                 _ => Value::new(format!("v_mod({}, {})", left.float(), right.float()), Kind::F64),
@@ -1791,6 +1968,11 @@ impl<'p, 'a> Lower<'p, 'a> {
         if self.find(name)?.is_some() {
             return self.refuse(name.span, format!("{} is no function", name.sym), None);
         }
+        match self.native_name(call) {
+            Some("register") => return self.register(call),
+            Some("bytes") => return self.refuse(call.span, "an array has a name here", Some("const text = bytes('...')")),
+            _ => {}
+        }
         let found = self.program.named(self.module, &name.sym, 0);
         let function = found.and_then(|(module, name)| self.program.modules[module].functions.get(&name).copied());
         let Some(function) = function else {
@@ -1827,15 +2009,17 @@ impl<'p, 'a> Lower<'p, 'a> {
         }
         let float = |name: &str, value: &Value| Value { single: value.single, ..Value::new(format!("{name}({})", value.float()), Kind::F64) };
         Ok(match (name, &*values) {
-            ("sqrt", [value]) => Value::new(format!("sqrt({})", value.float()), Kind::F64),
+            ("sqrt", [value]) => Value::new(format!("__builtin_sqrt({})", value.float()), Kind::F64),
             ("abs", [value]) => match value.kind {
                 Kind::Int(low, high) => Value::new(format!("v_whole_abs({})", value.code), Kind::Int(if low > 0 { low } else if high < 0 { -high } else { 0 }, high.max(-low))),
-                _ => float("fabs", value),
+                _ => float("__builtin_fabs", value),
             },
             ("floor" | "ceil" | "trunc" | "round", [value]) => match (value.kind, name) {
                 (Kind::Int(..), _) => value.clone(),
+                // Not below 0, where the two are the same.
+                (_, "floor" | "trunc") if value.whole.is_some() => value.whole.as_deref().expect("it is there").clone(),
                 (_, "round") => float("v_round", value),
-                _ => float(name, value),
+                _ => float(&format!("v_{name}"), value),
             },
             ("fround", [value]) => Value { single: true, ..Value::new(format!("(double)(float)({})", value.float()), Kind::F64) },
             ("imul", [left, right]) => Value::new(format!("(int64_t)(int32_t)((uint32_t)({}) * (uint32_t)({}))", left.word(), right.word()), I32),
@@ -1874,9 +2058,9 @@ fn at_of(index: &Value) -> String {
     }
 }
 
-/// What the C of every program begins with.
-const HELPERS: &str = r#"#include <math.h>
-#include <stdbool.h>
+/// What the C of every program begins with. Without an operating system under it there is no library of C:
+/// what the compiler itself may call is here then, and what it has an instruction for it is asked for.
+const HEAD: &str = r#"#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -1888,10 +2072,36 @@ const HELPERS: &str = r#"#include <math.h>
 #define V_EXPORT
 #define V_INLINE static inline
 #endif
-#define v_nan ((double)NAN)
-#define v_infinity ((double)INFINITY)
+"#;
 
-/* JavaScript's ToInt32. */
+const ALONE: &str = r#"
+#if !__STDC_HOSTED__
+#define V_WEAK __attribute__((weak, used))
+V_WEAK void *memcpy(void *to, const void *from, size_t size) {
+  volatile unsigned char *a = to; const unsigned char *b = from;
+  while (size--) *a++ = *b++;
+  return to;
+}
+V_WEAK void *memmove(void *to, const void *from, size_t size) {
+  volatile unsigned char *a = to; const unsigned char *b = from;
+  if ((uintptr_t)a <= (uintptr_t)b) while (size--) *a++ = *b++;
+  else while (size--) a[size] = b[size];
+  return to;
+}
+V_WEAK void *memset(void *to, int value, size_t size) {
+  volatile unsigned char *a = to;
+  while (size--) *a++ = (unsigned char)value;
+  return to;
+}
+#endif
+"#;
+
+/// What a program's C can use, each by its name and after those it uses: only what it does use is in it, so
+/// that one without fractions has no instruction for them.
+const HELPERS: &[(&str, &str)] = &[
+    ("v_nan", "#define v_nan __builtin_nan(\"\")\n"),
+    ("v_infinity", "#define v_infinity __builtin_inf()\n"),
+    ("v_word_slow", r#"/* JavaScript's ToInt32. */
 static int32_t v_word_slow(double value) {
   union { double number; uint64_t bits; } as = { value };
   int by = (int)((as.bits >> 52) & 0x7ff) - 1075;
@@ -1900,50 +2110,113 @@ static int32_t v_word_slow(double value) {
   uint32_t word = by >= 0 ? (uint32_t)(digits << by) : by > -53 ? (uint32_t)(digits >> -by) : 0;
   return (int32_t)(as.bits >> 63 ? 0u - word : word);
 }
-V_INLINE int32_t v_word(double value) {
+"#),
+    ("v_word", r#"V_INLINE int32_t v_word(double value) {
   return value > -2147483649.0 && value < 2147483648.0 ? (int32_t)value : v_word_slow(value);
 }
-V_INLINE uint64_t v_index(double value) {
+"#),
+    ("v_index", r#"V_INLINE uint64_t v_index(double value) {
   return value >= 0 && value < 9007199254740992.0 && (double)(uint64_t)value == value ? (uint64_t)value : UINT64_MAX;
 }
-V_INLINE bool v_true(double value) { return value != 0 && value == value; }
-V_INLINE double v_min(double a, double b) { return a < b ? a : b < a ? b : a == b ? (signbit(a) ? a : b) : v_nan; }
-V_INLINE double v_max(double a, double b) { return a > b ? a : b > a ? b : a == b ? (signbit(a) ? b : a) : v_nan; }
-/* Most numbers are whole, for which a division of integers is many times quicker. */
+"#),
+    ("v_true", "V_INLINE bool v_true(double value) { return value != 0 && value == value; }\n"),
+    // To a whole number: with the library of C by its own, which is an instruction where there is one.
+    ("v_trunc", r#"V_INLINE double v_trunc(double value) {
+#if __STDC_HOSTED__ || defined(__aarch64__) || defined(__SSE4_1__)
+  return __builtin_trunc(value);
+#else
+  if (!(__builtin_fabs(value) < 4503599627370496.0)) return value;
+  return __builtin_copysign((double)(int64_t)value, value);
+#endif
+}
+"#),
+    ("v_floor", r#"V_INLINE double v_floor(double value) {
+#if __STDC_HOSTED__ || defined(__aarch64__) || defined(__SSE4_1__)
+  return __builtin_floor(value);
+#else
+  double whole = v_trunc(value);
+  return whole > value ? whole - 1 : whole;
+#endif
+}
+"#),
+    ("v_ceil", r#"V_INLINE double v_ceil(double value) {
+#if __STDC_HOSTED__ || defined(__aarch64__) || defined(__SSE4_1__)
+  return __builtin_ceil(value);
+#else
+  double whole = v_trunc(value);
+  return __builtin_copysign(whole < value ? whole + 1 : whole, value);
+#endif
+}
+"#),
+    ("v_rest", r#"/* The remainder of two that are not both whole: exact, as fmod is. */
+static double v_rest(double a, double b) {
+#if __STDC_HOSTED__
+  return __builtin_fmod(a, b);
+#else
+  double left = __builtin_fabs(a), by = __builtin_fabs(b);
+  if (!(left < v_infinity) || !(by > 0)) return v_nan;
+  while (left >= by) {
+    double part = by;
+    while (part <= left / 2) part *= 2;
+    left -= part;
+  }
+  return __builtin_copysign(left, a);
+#endif
+}
+"#),
+    ("v_mod", r#"/* Most numbers are whole, for which a division of integers is many times quicker. */
 V_INLINE double v_mod(double a, double b) {
   if (a > 0 && a < 9007199254740992.0 && b > 0 && b < 9007199254740992.0 && (double)(int64_t)a == a && (double)(int64_t)b == b)
     return (double)((int64_t)a % (int64_t)b);
-  return fmod(a, b);
+  return v_rest(a, b);
 }
-V_INLINE int64_t v_whole_min(int64_t a, int64_t b) { return a < b ? a : b; }
-V_INLINE int64_t v_whole_max(int64_t a, int64_t b) { return a > b ? a : b; }
-V_INLINE int64_t v_whole_abs(int64_t a) { return a < 0 ? -a : a; }
-V_INLINE double v_round(double value) {
-  double whole = floor(value);
-  return copysign(value - whole >= 0.5 ? whole + 1 : whole, value);
+"#),
+    ("v_min", "V_INLINE double v_min(double a, double b) { return a < b ? a : b < a ? b : a == b ? (__builtin_signbit(a) ? a : b) : v_nan; }\n"),
+    ("v_max", "V_INLINE double v_max(double a, double b) { return a > b ? a : b > a ? b : a == b ? (__builtin_signbit(a) ? b : a) : v_nan; }\n"),
+    ("v_whole_min", "V_INLINE int64_t v_whole_min(int64_t a, int64_t b) { return a < b ? a : b; }\n"),
+    ("v_whole_max", "V_INLINE int64_t v_whole_max(int64_t a, int64_t b) { return a > b ? a : b; }\n"),
+    ("v_whole_abs", "V_INLINE int64_t v_whole_abs(int64_t a) { return a < 0 ? -a : a; }\n"),
+    ("v_round", r#"V_INLINE double v_round(double value) {
+  double whole = v_floor(value);
+  return __builtin_copysign(value - whole >= 0.5 ? whole + 1 : whole, value);
 }
-V_INLINE int64_t v_zeros(int32_t value) {
-  return value ? __builtin_clz((uint32_t)value) : 32;
-}
-V_INLINE uint8_t v_clamped(double value) {
+"#),
+    ("v_zeros", "V_INLINE int64_t v_zeros(int32_t value) { return value ? __builtin_clz((uint32_t)value) : 32; }\n"),
+    ("v_clamped", r#"V_INLINE uint8_t v_clamped(double value) {
   if (!(value > 0)) return 0;
   if (value >= 255) return 255;
-  double whole = floor(value), over = value - whole;
+  double whole = v_floor(value), over = value - whole;
   return (uint8_t)(over > 0.5 || (over == 0.5 && ((int)whole & 1)) ? whole + 1 : whole);
 }
-#define V_ELEMENT(of) \
-  V_INLINE double v_##of##_at(const of *array, size_t length, uint64_t at) { return at < length ? (double)array[at] : v_nan; }
-#define V_WHOLE(of) \
-  V_ELEMENT(of) \
-  V_INLINE int32_t v_##of##_word(const of *array, size_t length, uint64_t at) { return at < length ? (int32_t)array[at] : 0; }
-V_ELEMENT(double)
-V_ELEMENT(float)
-V_WHOLE(int8_t)
-V_WHOLE(uint8_t)
-V_WHOLE(int16_t)
-V_WHOLE(uint16_t)
-V_WHOLE(int32_t)
-V_WHOLE(uint32_t)
+"#),
+];
 
-"#;
+/// The helpers that `code` uses, and those that these use.
+fn helpers(code: &str) -> String {
+    let mut used = vec![String::new(); HELPERS.len()];
+    // One is after those it uses.
+    for (at, (name, text)) in HELPERS.iter().enumerate().rev() {
+        if uses(code, name) || used.iter().any(|one| uses(one, name)) {
+            used[at] = (*text).to_owned();
+        }
+    }
+    let mut made = used.concat();
+    for element in ["double", "float", "int8_t", "uint8_t", "int16_t", "uint16_t", "int32_t", "uint32_t"] {
+        if uses(code, &format!("v_{element}_at")) {
+            if !uses(&made, "v_nan") {
+                made.insert_str(0, HELPERS[0].1);
+            }
+            let _ = writeln!(made, "V_INLINE double v_{element}_at(const {element} *array, size_t length, uint64_t at) {{ return at < length ? (double)array[at] : v_nan; }}");
+        }
+        if uses(code, &format!("v_{element}_word")) {
+            let _ = writeln!(made, "V_INLINE int32_t v_{element}_word(const {element} *array, size_t length, uint64_t at) {{ return at < length ? (int32_t)array[at] : 0; }}");
+        }
+    }
+    made
+}
 
+/// Whether the C `code` has the name `name`.
+fn uses(code: &str, name: &str) -> bool {
+    let part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    code.match_indices(name).any(|(at, _)| !code[..at].ends_with(part) && !code[at + name.len()..].starts_with(part))
+}

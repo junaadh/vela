@@ -20,7 +20,7 @@ const MACOS: bool = cfg!(target_os = "macos");
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct Module {
     pub header: Option<PathBuf>,
-    /// `.c` and `.m` files; the file's name can have `*`.
+    /// `.c`, `.m`, `.S` and `.s` files; the file's name can have `*`.
     pub sources: Vec<String>,
     pub link: Link,
     pub level: Option<Level>,
@@ -283,7 +283,7 @@ fn compile(
 }
 
 /// The sources a pattern names, in order.
-fn sources(root: &Path, pattern: &str) -> Result<Vec<PathBuf>, Error> {
+pub(super) fn sources(root: &Path, pattern: &str) -> Result<Vec<PathBuf>, Error> {
     let path = root.join(pattern);
     let found = match (path.parent(), path.file_name().and_then(OsStr::to_str)) {
         (Some(folder), Some(name)) if name.contains('*') => {
@@ -303,8 +303,8 @@ fn sources(root: &Path, pattern: &str) -> Result<Vec<PathBuf>, Error> {
         _ => vec![path],
     };
     for file in &found {
-        if !file.extension().is_some_and(|extension| extension == "c" || extension == "m") {
-            return Err(format!("{}: a source is a .c or a .m file", file.display()).into());
+        if !file.extension().is_some_and(|extension| ["c", "m", "S", "s"].iter().any(|known| extension == *known)) {
+            return Err(format!("{}: a source is C (.c), Objective-C (.m) or assembly (.S, .s)", file.display()).into());
         }
     }
     Ok(found)

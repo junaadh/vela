@@ -187,6 +187,65 @@ fn the_bin_of_a_package_is_its_programs() {
     assert_eq!(says(server), "true 4 m\n");
 }
 
+/// A package without a runtime is imported as any other: from its source by a run, and as machine code by what
+/// is built. C has it as well.
+#[test]
+fn a_package_without_a_runtime_is_machine_code_in_those_that_import_it() {
+    let dir = folder("bare", &[
+        ("package.json", ROOT),
+        ("apps/server/package.json", r#"{ "name": "server", "type": "module", "bin": "./src/main.ts", "dependencies": { "@acme/stats": "workspace:*" } }"#),
+        ("apps/server/src/main.ts", "import { mean } from '@acme/stats';\nconsole.log(mean([1, 2, 6]));\n"),
+        ("packages/stats/package.json", r#"{ "name": "@acme/stats", "type": "module", "exports": "./index.ts", "dependencies": { "@acme/math": "workspace:*" } }"#),
+        ("packages/stats/index.ts", "import { SCALE, ON, scaled, sum } from '@acme/math';\nexport function mean(values: number[]): string { const out = new Float64Array(values.length); scaled(Float64Array.from(values), out); return [sum(out) / SCALE / values.length, SCALE, ON, scaled.length, out.join()].join(' '); }\n"),
+        ("packages/math/package.json", r#"{ "name": "@acme/math", "type": "module", "exports": { ".": { "default": "./src/index.ts" } }, "vela": { "build": "./build.ts" } }"#),
+        ("packages/math/build.ts", &build_file("{ optimize: { runtime: 'none' }, library: { output: ['dist/libmath.a', 'dist/libmath.c'] } }")),
+        ("packages/math/src/index.ts", "export { sum } from './sum.ts';\nexport const SCALE = 1 / 4, ON = true;\nexport function scaled(values: Float64Array, out: Float64Array): void { for (let i = 0; i < values.length; i++) out[i] = values[i]! * SCALE; }\n"),
+        ("packages/math/src/sum.ts", "export const sum = (values: Float64Array): number => { let total = 0; for (let i = 0; i < values.length; i++) total += values[i]!; return total; };\n"),
+    ]);
+    link(&dir, "@acme/stats", "packages/stats");
+    link(&dir, "@acme/math", "packages/math");
+    let ran = vela(&dir.join("apps/server"), &["src/main.ts"]);
+    assert_eq!(String::from_utf8(ran.stdout).unwrap(), "3 0.25 true 2 0.25,0.5,1.5\n", "{}", String::from_utf8_lossy(&ran.stderr));
+
+    built(&dir.join("apps/server"), &["build"]);
+    assert!(!dir.join("packages/math/dist").exists(), "for C only when it is asked for");
+    let server = dir.join("server");
+    std::fs::rename(dir.join("apps/server/dist/server"), &server).unwrap();
+    let bytes = std::fs::read(&server).unwrap();
+    let has = |text: &str| bytes.windows(text.len()).any(|at| at == text.as_bytes());
+    assert!(has("calls the machine code of this package") && !has("total += values[i]!"), "its TypeScript is not in there");
+    built(&dir.join("packages/math"), &["build"]);
+    for made in ["libmath.a", "math.h", "libmath.c"] {
+        assert!(dir.join("packages/math/dist").join(made).exists(), "{made}");
+    }
+    // What is wrong in it is told with its place, by a build of what imports it too.
+    put(&dir, "packages/math/src/sum.ts", "export const sum = (values: number[]): number => values.length;\n");
+    assert!(refused(&dir.join("apps/server"), &["build"]).contains("sum.ts:1:29"));
+    std::fs::remove_dir_all(dir.join("packages")).unwrap();
+    assert_eq!(says(server), "3 0.25 true 2 0.25,0.5,1.5\n");
+}
+
+#[test]
+fn what_is_wrong_with_a_library_without_a_runtime_is_told() {
+    let dir = folder("bare-wrong", &[
+        ("package.json", r#"{ "name": "math", "type": "module", "vela": { "build": "./build.ts" } }"#),
+        ("index.ts", "export function f(a: number): number { return a; }"),
+    ]);
+    for (build, said) in [
+        ("{ optimize: { runtime: 'none' } }", "nothing says the library's main file"),
+        ("{ optimize: { runtime: 'small' } }", "optimize.runtime is one of linked, none"),
+        ("{ library: { main: 'index.ts' } }", "one that is made has no runtime"),
+        ("{ optimize: { runtime: 'none' }, library: { main: 'index.ts', output: 'dist/math' } }", "a library for C ends in .a, .o, .c, .so or .dylib"),
+    ] {
+        put(&dir, "build.ts", &build_file(build));
+        let error = refused(&dir, &["build"]);
+        assert!(error.contains(said), "{build}: {error}");
+    }
+    put(&dir, "build.ts", &build_file("{ optimize: { runtime: 'none' }, library: { main: 'index.ts' } }"));
+    built(&dir, &["build"]);
+    assert!(dir.join("dist/libmath.a").exists());
+}
+
 /// With a build file too: it says more of a program of `bin`, or adds others.
 #[test]
 fn a_build_file_adds_to_the_bin() {

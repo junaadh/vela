@@ -1,0 +1,6 @@
+{
+  "name": "kernel",
+  "private": true,
+  "type": "module",
+  "vela": { "build": "./build.ts" }
+}

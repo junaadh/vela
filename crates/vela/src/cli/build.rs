@@ -99,6 +99,9 @@ struct Outcome {
     problems: Vec<String>,
     code: i32,
     steps: Vec<String>,
+    /// The libraries without a runtime made so far: the main file, and what is read in place of it.
+    #[serde(rename = "standIns")]
+    stand_ins: Vec<(PathBuf, PathBuf)>,
 }
 
 /// The folders being built, which a `vela build` started by one of their steps must not build again.
@@ -178,6 +181,7 @@ pub fn packages(asked: &Asked) -> Result<i32, Error> {
     // The folders with the `node` of each package's PATH, which live as long as it can be asked for a step.
     let mut shims = Vec::new();
     let mut steps: Vec<Vec<String>> = Vec::new();
+    let mut stand_ins = Vec::new();
     let file = |index: usize| temporary.path().join(format!("request-{index}.json"));
     for (index, member) in found.packages.iter().enumerate() {
         let (shim, path) = super::package::search_path(&member.folder)?;
@@ -207,6 +211,7 @@ pub fn packages(asked: &Asked) -> Result<i32, Error> {
             "types": vela_node::TYPES,
             "version": env!("CARGO_PKG_VERSION"),
             "path": path.to_string_lossy(),
+            "standIns": stand_ins,
         });
         std::fs::write(file(index), serde_json::to_vec(&request)?)?;
         let code = format!("import {{ main }} from 'vela:build_run'; await main({});", serde_json::json!(file(index)));
@@ -228,6 +233,7 @@ pub fn packages(asked: &Asked) -> Result<i32, Error> {
             return Ok(outcome.code);
         }
         steps.push(outcome.steps);
+        stand_ins = outcome.stand_ins;
     }
     Ok(0)
 }

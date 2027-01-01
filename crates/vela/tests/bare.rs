@@ -94,6 +94,9 @@ fn what_needs_a_runtime_is_refused_with_its_place() {
         ("export function f(a: number): number { return g(a); }", "g is no function of this program"),
         ("export function f(a: i64): number { return 1; }", "i64 is not a type of programs without a runtime yet"),
         ("export function floor(a: number): number { return a; }", "C cannot have a function named floor"),
+        ("import { register } from 'vela:ffi'; const R = register<number>(1); export function f(): number { return 1; }", "a register is one of the whole types"),
+        ("import { register } from 'vela:ffi'; const R = register<i32>(4); export function f(a: number): void { R.value = a; }", "this number may not be an i32"),
+        ("import { bytes } from 'vela:ffi'; function g(a: Uint8Array): number { return a.length; } export function f(): number { return g(bytes('a')); }", "an array has a name here"),
         ("import { readFileSync } from 'node:fs'; export function f(a: number): number { return a; }", "'node:fs' is a part of Vela's runtime"),
         ("let count = 0; export function f(): number { return count; }", "a variable outside functions is state"),
         ("console.log(1); export function f(): number { return 1; }", "code outside functions runs when a program starts"),
@@ -109,4 +112,61 @@ fn what_needs_a_runtime_is_refused_with_its_place() {
     // All of it is told at once.
     std::fs::write(dir.join("main.ts"), "export function f(a: any): number { return 1; }\nexport function g(a: string): number { return 1; }\n").unwrap();
     assert!(text(&vela(&dir, &["build", "main.ts", "--no-runtime"]).stderr).contains("2 problems"));
+}
+
+/// A program of this system: C starts it, and calls TypeScript.
+#[test]
+fn an_executable_can_be_without_a_runtime() {
+    let dir = folder("program");
+    for (name, text) in [
+        ("package.json", r#"{ "name": "add", "type": "module", "vela": { "build": "./build.ts" } }"#),
+        ("build.ts", "import { defineBuild } from 'vela:build';\nexport default defineBuild({ optimize: { runtime: 'none' }, executables: { add: { main: 'add.ts', sources: ['main.c'] } } });\n"),
+        ("add.ts", "import type { i32 } from 'vela:ffi';\nexport const add = (a: i32, b: i32): i32 => (a + b) | 0;\n"),
+        ("main.c", "#include <stdio.h>\n#include \"program.h\"\nint main(void) { printf(\"%d\\n\", add(40, 2)); return 0; }\n"),
+    ] {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let made = vela(&dir, &["build"]);
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    assert_eq!(text(&Command::new(dir.join("dist/add")).output().unwrap().stdout), "42\n");
+    // It says so itself.
+    std::fs::write(dir.join("build.ts"), "import { defineBuild } from 'vela:build';\nexport default defineBuild({ executables: { add: { main: 'add.ts', sources: ['main.c'] } } });\n").unwrap();
+    assert!(text(&vela(&dir, &["build"]).stderr).contains("executables.add.sources is for an executable without a runtime"));
+}
+
+/// Whether `program` is here and does what it is asked.
+fn has(program: &str, args: &[&str]) -> bool {
+    Command::new(program).args(args).output().is_ok_and(|output| output.status.success())
+}
+
+/// The kernel of examples/kernel, where there is a compiler for its machine, and QEMU to be that.
+#[test]
+fn a_kernel_boots_into_typescript() {
+    let dir = folder("kernel");
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/kernel");
+    for path in ["package.json", "build.ts", "boot/boot.S", "boot/kernel.ld", "src/kernel.ts", "src/uart.ts"] {
+        std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+        std::fs::copy(example.join(path), dir.join(path)).unwrap();
+    }
+    std::fs::write(dir.join("empty.c"), "").unwrap();
+    if !has("cc", &["--target=aarch64-none-elf", "-c", "-o", "/dev/null", dir.join("empty.c").to_str().unwrap()]) {
+        eprintln!("left out: this C compiler makes no code for aarch64-none-elf");
+        return;
+    }
+    let made = vela(&dir, &["build", "kernel"]);
+    if text(&made.stderr).contains("there is no linker for") {
+        eprintln!("left out: {}", text(&made.stderr));
+        return;
+    }
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    if !has("qemu-system-aarch64", &["--version"]) {
+        eprintln!("built, and not started: there is no QEMU");
+        return;
+    }
+    // One that does not come to its end is stopped.
+    let qemu = ["-e", "alarm 60; exec @ARGV", "qemu-system-aarch64", "-M", "virt", "-cpu", "cortex-a57", "-nographic", "-kernel", "dist/kernel.elf"];
+    let ran = Command::new("perl").args(qemu).current_dir(&dir).stdin(std::process::Stdio::null()).output().unwrap();
+    assert!(ran.status.success(), "{ran:?}");
+    // The sum is what Node gives for the same words.
+    assert_eq!(text(&ran.stdout).replace('\r', ""), "hello from TypeScript, with no runtime\npages: 256, checksum: 4027056128\n");
 }
