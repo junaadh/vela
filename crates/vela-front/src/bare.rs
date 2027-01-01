@@ -1105,6 +1105,9 @@ impl Program<'_> {
                     if result != Type::Void && !ends(statements) {
                         let end = Span::new(span.hi - BytePos(1), span.hi);
                         let _ = lower.refuse::<()>(end, "a way through the function ends without a return", None);
+                    } else if result != Type::Void && matches!(statements.last(), Some(ast::Stmt::Switch(_))) {
+                        // The C compiler does not see that one of the cases is always taken.
+                        lower.out.push_str("__builtin_unreachable();\n");
                     }
                 }
                 Body::Expression(expression) => {
@@ -1318,7 +1321,7 @@ fn indexed(index: &str, body: &ast::Stmt) -> (Vec<ast::Ident>, bool) {
 }
 
 /// The functions of C that the made code calls.
-const CALLED: &[&str] = &["copysign", "fabs", "floor", "ceil", "trunc", "sqrt", "fmod", "round", "main", "memcpy", "memmove", "memset"];
+const CALLED: &[&str] = &["copysign", "fma", "pow", "fabs", "floor", "ceil", "trunc", "sqrt", "fmod", "round", "main", "memcpy", "memmove", "memset"];
 
 /// Whether an exported function can have this name in C.
 fn is_free(name: &str) -> bool {
@@ -2708,7 +2711,7 @@ impl<'p, 'a> Lower<'p, 'a> {
                 Value::new(format!("(int64_t)(({}) >> {})", left.word(), shift()), kind)
             }
             Op::ZeroFillRShift => Value::new(format!("(int64_t)((uint32_t)({}) >> {})", left.word(), shift()), Kind::Int(0, u32::MAX.into())),
-            Op::Exp => return self.refuse(span, "** is not there yet without a runtime", Some("multiply")),
+            Op::Exp => Value::new(format!("v_pow({}, {})", left.float(), right.float()), Kind::F64),
             _ => return self.refuse(span, "this needs a runtime", None),
         };
         if made.kind == Kind::F64 && made.word.is_none() {
@@ -2829,7 +2832,7 @@ impl<'p, 'a> Lower<'p, 'a> {
             return self.refuse(call.args[at].expr.span(), "this is not a number", None);
         }
         let float = |name: &str, value: &Value| Value { single: value.single, ..Value::new(format!("{name}({})", value.float()), Kind::F64) };
-        Ok(match (name, &*values) {
+        let made = match (name, &*values) {
             ("sqrt", [value]) => Value::new(format!("__builtin_sqrt({})", value.float()), Kind::F64),
             ("abs", [value]) => match value.kind {
                 Kind::Int(low, high) => Value::new(format!("v_whole_abs({})", value.code), Kind::Int(if low > 0 { low } else if high < 0 { -high } else { 0 }, high.max(-low))),
@@ -2852,12 +2855,30 @@ impl<'p, 'a> Lower<'p, 'a> {
                 }
                 _ => Value { single: left.single && right.single, ..Value::new(format!("v_{name}({}, {})", left.float(), right.float()), Kind::F64) },
             }),
-            _ => return self.refuse(call.span, format!("Math.{name} is not there yet without a runtime: it has to give the same as in Node to the last bit"), None),
-        })
+            ("sign", [Value { kind: Kind::Int(low, high), code, .. }]) => Value::new(format!("v_whole_sign({code})"), Kind::Int((*low).clamp(-1, 1), (*high).clamp(-1, 1))),
+            ("f16round", [value]) => float("v_half", value),
+            (name, [value]) if ONE_NUMBER.contains(&name) => Value::new(format!("v_{name}({})", value.float()), Kind::F64),
+            ("atan2" | "pow", [left, right]) => Value::new(format!("v_{name}({}, {})", left.float(), right.float()), Kind::F64),
+            ("hypot", [_, ..]) => {
+                let given: Vec<String> = values.iter().map(Value::float).collect();
+                Value::new(format!("v_hypot((const double[]){{ {} }}, {})", given.join(", "), given.len()), Kind::F64)
+            }
+            _ => return self.refuse(call.span, format!("Math.{name} is not there without a runtime, or not with {} arguments", values.len()), None),
+        };
+        if made.kind == Kind::F64 {
+            self.program.fraction(self.module, call.span, format!("Math.{name} gives a number that can be a fraction"), "make it of whole numbers, with + - * / and | 0");
+        }
+        Ok(made)
     }
 }
 
 const I32: Kind = Kind::Int(i32::MIN as i64, i32::MAX as i64);
+
+/// The functions of `Math` that [MATHS] has by their names, of one number.
+const ONE_NUMBER: &[&str] = &[
+    "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "exp", "expm1", "log", "log1p", "log2",
+    "log10", "cbrt", "sign",
+];
 
 fn literal(number: f64) -> Value {
     if number.fract() == 0.0 && number.abs() <= SAFE as f64 && !(number == 0.0 && number.is_sign_negative()) {
@@ -3001,6 +3022,7 @@ V_INLINE double v_mod(double a, double b) {
     ("v_whole_min", "V_INLINE int64_t v_whole_min(int64_t a, int64_t b) { return a < b ? a : b; }\n"),
     ("v_whole_max", "V_INLINE int64_t v_whole_max(int64_t a, int64_t b) { return a > b ? a : b; }\n"),
     ("v_whole_rest", "V_INLINE int64_t v_whole_rest(int64_t a, int64_t b) { return b ? a % b : 0; }\n"),
+    ("v_whole_sign", "V_INLINE int64_t v_whole_sign(int64_t a) { return (a > 0) - (a < 0); }\n"),
     ("v_whole_abs", "V_INLINE int64_t v_whole_abs(int64_t a) { return a < 0 ? -a : a; }\n"),
     ("v_round", r#"V_INLINE double v_round(double value) {
   double whole = v_floor(value);
@@ -3017,14 +3039,23 @@ V_INLINE double v_mod(double a, double b) {
 "#),
 ];
 
+/// More of them, which are long: each after a line `//: name`, and before them who wrote the first of them.
+const MATHS: &str = include_str!("bare/math.c");
+
 /// The helpers that `code` uses, and those that these use.
 fn helpers(code: &str) -> String {
-    let mut used = vec![String::new(); HELPERS.len()];
+    let mut maths = MATHS.split("//: ");
+    let from = maths.next().unwrap_or_default();
+    let all: Vec<(&str, &str)> = HELPERS.iter().copied().chain(maths.filter_map(|part| part.split_once('\n'))).collect();
+    let mut used = vec![""; all.len()];
     // One is after those it uses.
-    for (at, (name, text)) in HELPERS.iter().enumerate().rev() {
+    for (at, (name, text)) in all.iter().enumerate().rev() {
         if uses(code, name) || used.iter().any(|one| uses(one, name)) {
-            used[at] = (*text).to_owned();
+            used[at] = text;
         }
+    }
+    if used[HELPERS.len()..].iter().any(|one| !one.is_empty()) {
+        used.insert(HELPERS.len(), from);
     }
     let mut made = used.concat();
     for element in ["double", "float", "int8_t", "uint8_t", "int16_t", "uint16_t", "int32_t", "uint32_t"] {

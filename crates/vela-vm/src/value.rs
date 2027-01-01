@@ -1338,10 +1338,15 @@ pub(crate) fn to_int32(n: f64) -> i32 {
     }
 }
 
-/// `a ** b`. Unlike `powf`, `1 ** NaN` and `(-1) ** Infinity` are NaN.
+/// `a ** b`. Unlike `powf`, `1 ** NaN` and `(-1) ** Infinity` are NaN, and as in V8 a square and a
+/// square root are the nearest numbers, which a system's `pow` need not give.
 pub(crate) fn pow(a: f64, b: f64) -> f64 {
     if b.is_nan() || (a.abs() == 1.0 && b.is_infinite()) {
         f64::NAN
+    } else if b == 2.0 {
+        a * a
+    } else if b == 0.5 {
+        if a == f64::NEG_INFINITY { f64::INFINITY } else { (a + 0.0).sqrt() }
     } else {
         a.powf(b)
     }

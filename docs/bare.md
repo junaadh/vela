@@ -172,9 +172,13 @@ keeps a table of pages, is woken by the clock, and switches the machine off.
 | Functions | with the types of all parameters and of the result; also `const f = (a: number): number => ...`; of other files and packages, by `import` |
 | Statements | `let`, `const`, `if`, `for`, `while`, `do`, `switch` over numbers, `break`, `continue`, labels, `return` |
 | Classes | fields of numbers, `boolean`, typed arrays of a known size and other objects; a constructor; methods |
-| `Math` | `sqrt`, `abs`, `floor`, `ceil`, `trunc`, `round`, `min`, `max`, `fround`, `imul`, `clz32`, and the constants |
+| `Math` | all but `random`, and `**`: as in Node to the last bit, also `sin`, `exp` and the like (below) |
 | Memory | arrays that the caller gives; `new Float64Array(16)` of a known size, `bytes('text')`, objects and tables of them: on the stack, 64 KiB a function at most, or outside functions |
 
 All else is refused with its place: `any`, strings, objects that are not of a class, growing arrays, closures, `async`,
-errors, modules of Node, and `let` outside functions. Not there yet, and possible: `Math.sin` and the like (they have to
-give what Node gives), `**`, and 64-bit integers.
+errors, modules of Node, and `let` outside functions. Not there yet, and possible: 64-bit integers.
+
+**`Math`.** `sin`, `exp`, `log` and the others are V8's own functions, in C, and only those that are used are in the
+library. For `**` and `Math.pow` Node asks the system's library of C, and so does the library made here: link it with
+`-lm` where the system needs that. With a `target` there is none, and `**` gives the nearest number, which can be
+another than Node's in the last bit.

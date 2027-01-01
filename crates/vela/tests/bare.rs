@@ -57,6 +57,37 @@ fn a_function_gives_in_c_what_it_gives_in_node() {
     }
 }
 
+/// The functions of `Math`, over many numbers; `maths.txt` is what Node prints on a Mac with an ARM processor, and
+/// elsewhere its last bits are others, as are Vela's.
+#[test]
+fn the_functions_of_math_give_the_same_to_the_last_bit() {
+    let dir = folder("maths");
+    for name in ["maths.ts", "maths.mjs", "maths.c"] {
+        std::fs::copy(fixtures().join(name), dir.join(name)).unwrap();
+    }
+    let run = vela(&dir, &["maths.mjs"]);
+    assert!(run.status.success(), "{run:?}");
+    let expected = text(&run.stdout);
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        assert_eq!(expected, std::fs::read_to_string(fixtures().join("maths.txt")).unwrap());
+    }
+    let made = vela(&dir, &["build", "maths.ts", "--no-runtime"]);
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    cc(&dir, &["maths.c", "libmaths.a", "-lm", "-o", "maths"]);
+    assert_eq!(text(&Command::new(dir.join("maths")).output().unwrap().stdout), expected);
+    assert!(vela(&dir, &["build", "maths.ts", "--no-runtime", "-o", "made/program.c"]).status.success());
+    std::fs::copy(dir.join("maths.h"), dir.join("made/maths.h")).unwrap();
+    let checked = ["-Imade", "-std=c11", "-Wall", "-Wextra", "-Werror", "-fsanitize=undefined", "-fno-sanitize-recover=undefined", "-ffp-contract=off"];
+    cc(&dir, &[&checked[..], &["made/program.c", "maths.c", "-lm", "-o", "checked"]].concat());
+    let output = Command::new(dir.join("checked")).output().unwrap();
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), expected);
+    // Where there is no system, all is its own: nothing is asked of a library of C.
+    cc(&dir, &["-std=c11", "-O2", "-ffreestanding", "-fno-stack-protector", "-ffp-contract=off", "-fno-math-errno", "-c", "made/program.c", "-o", "alone.o"]);
+    let names = Command::new("nm").args(["-u", "alone.o"]).current_dir(&dir).output().unwrap();
+    assert_eq!(text(&names.stdout).split_whitespace().filter(|name| *name != "U" && *name != "_GLOBAL_OFFSET_TABLE_").collect::<Vec<_>>(), Vec::<&str>::new());
+}
+
 /// Objects, in tables and in one another, with methods and under two names; `objects.txt` is what Node prints.
 #[test]
 fn objects_are_structures_of_c() {
@@ -113,7 +144,7 @@ fn what_needs_a_runtime_is_refused_with_its_place() {
         ("export function f(a: number): number { console.log(a); return a; }", "console.log needs a runtime"),
         ("export function f(a: number): number { const o = { a }; return o.a; }", "an object that is not of a class needs a runtime"),
         ("export function f(a: number): number { throw a; }", "errors need a runtime"),
-        ("export function f(a: number): number { return Math.sin(a); }", "Math.sin is not there yet without a runtime"),
+        ("export function f(a: number): number { return a * Math.random(); }", "Math.random is not there without a runtime"),
         ("export function f(a: number): i32 { return a; }", "this number may not be an i32"),
         ("export function f(a: i32): i32 { return a + 1; }", "say how it is made one: (...) | 0"),
         ("export function f(a: f32): f32 { return a * 2; }", "this number may not be an f32"),
