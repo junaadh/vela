@@ -165,6 +165,8 @@ pub struct Helpers {
     /// Whether the first is surely an array to go through by index, or with the second a
     /// string; [bits::HOLE] when that takes more than a look.
     pub plain_array: Helper,
+    /// Spreads the last argument of a call.
+    pub spread: Helper,
 }
 
 pub mod helpers {
@@ -173,11 +175,11 @@ pub mod helpers {
     pub const AGAIN: u64 = FOUND + 1;
 }
 
-static HELPERS: Helpers = Helpers { unit_at, length, same, alike, free, truthy, is, property, method, set_property, look_up, call_other, getter, construct_super, make, add, element, set_element, construct, constructed, super_property, asks: ASKS, define_property, find_case, try_enter, try_exit, plain_array };
+static HELPERS: Helpers = Helpers { unit_at, length, same, alike, free, truthy, is, property, method, set_property, look_up, call_other, getter, construct_super, make, add, element, set_element, construct, constructed, super_property, asks: ASKS, define_property, find_case, try_enter, try_exit, plain_array, spread };
 
 /// In the order of [Ask].
 const ASKS: [Helper; Ask::COUNT] =
-    [type_of, instance_of, has, private_get, for_in_still, walk_next, walk_item, iterator_method, array_push, private_set, private_add];
+    [type_of, instance_of, has, private_get, for_in_still, walk_next, walk_item, iterator_method, array_push, array_extend, private_set, private_add];
 
 /// # Safety
 ///
@@ -591,6 +593,34 @@ extern "C" fn array_push(context: *mut Context, array: u64, value: u64, _: u64) 
     if pushed { array } else { bits::HOLE }
 }
 
+extern "C" fn array_extend(context: *mut Context, array: u64, from: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let heap = unsafe { heap(context) };
+    let (target, from) = (Val::from_raw(array), Val::from_raw(from));
+    if !from.is_array() || heap.apply_array(from).is_none_or(|(_, holey)| holey) {
+        return bits::HOLE;
+    }
+    let added = heap.append_array(target, from).is_ok();
+    // SAFETY: as in `property`.
+    unsafe { made(context, heap) };
+    if added { array } else { bits::HOLE }
+}
+
+/// Puts the elements of an array, the last of the `count` arguments at `args`, in its place: how
+/// many arguments that makes, or [bits::HOLE] when it is no plain array or there is no room.
+extern "C" fn spread(context: *mut Context, args: u64, count: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let heap = unsafe { heap(context) };
+    // SAFETY: there is room for as many above every frame.
+    let args = unsafe { std::slice::from_raw_parts_mut(args as *mut Val, ABOVE) };
+    let lead = count as usize - 1;
+    let Some((array, false)) = heap.apply_array(args[lead]) else { return bits::HOLE };
+    let given = heap.elements(array);
+    let Some(places) = args[lead..].get_mut(..given.len()) else { return bits::HOLE };
+    places.copy_from_slice(given);
+    (lead + given.len()) as u64
+}
+
 fn put_private(context: *mut Context, target: u64, key: u64, value: u64, adds: bool) -> u64 {
     // SAFETY: as in `unit_at`.
     let heap = unsafe { heap(context) };
@@ -777,6 +807,18 @@ extern "C" fn make(context: *mut Context, what: u64, from: u64, count: u64) -> u
     new.map_or(bits::HOLE, Val::raw_bits)
 }
 
+/// The arguments in slots `lead`, then those in the array in slot `array`, for an [Op::Call].
+fn spread_list(names: &mut Names, lead: &[u32], array: u32) -> Option<(u32, u16)> {
+    let first = names.lists.len() as u32;
+    if lead.len() >= ABOVE {
+        return None;
+    }
+    for &slot in lead.iter().chain([&array]) {
+        names.lists.push(u16::try_from(slot).ok()?);
+    }
+    Some((first, lead.len() as u16 + 1))
+}
+
 /// The step of `insn`, one that only whole functions have code for.
 pub(super) fn op(program: &Program, insn: Insn, pc: usize, start: usize, names: &mut Names) -> Option<Op> {
     let operand = |at: u32| program.operands.get(at as usize).copied();
@@ -817,7 +859,7 @@ pub(super) fn op(program: &Program, insn: Insn, pc: usize, start: usize, names: 
             let Insn::CallThis { dst, args } = program.insn(pc + 1)? else { return None };
             let callee = Callee::Super { class: slot(args)?, this: slot(args + 1)? };
             let (args, count) = list(args + 2)?;
-            Op::Call { dst, callee, args, count }
+            Op::Call { dst, callee, args, count, spread: false }
         }
         Insn::ConstructResult { dst, value, obj } => Op::Constructed { dst, value, object: obj },
         Insn::NewObject { dst } => Op::Make { dst, what: Make::Object, args: 0, count: 0 },
@@ -836,23 +878,35 @@ pub(super) fn op(program: &Program, insn: Insn, pc: usize, start: usize, names: 
             let callee = Val::function(operand(args)?).raw_bits();
             let (args, count) = list(args + 1)?;
             let callee = Callee::Known(names.value(callee));
-            Op::Call { dst, callee, args, count }
+            Op::Call { dst, callee, args, count, spread: false }
         }
         Insn::CallValue { dst, args } => {
             let callee = Callee::Slot(slot(args)?);
             let (args, count) = list(args + 1)?;
-            Op::Call { dst, callee, args, count }
+            Op::Call { dst, callee, args, count, spread: false }
         }
         Insn::CallThis { dst, args } => {
             let callee = Callee::On { callee: slot(args)?, this: slot(args + 1)? };
             let (args, count) = list(args + 2)?;
-            Op::Call { dst, callee, args, count }
+            Op::Call { dst, callee, args, count, spread: false }
         }
         Insn::CallMethod { dst, args } => {
             let (first, count) = list(args + 1)?;
             let (object, _, site) = names.site(operand(args)?)?;
-            Op::Call { dst, callee: Callee::Method { object, site }, args: first, count }
+            Op::Call { dst, callee: Callee::Method { object, site }, args: first, count, spread: false }
         }
+        Insn::CallSpread { dst, args } => {
+            let callee = Callee::On { callee: slot(args)?, this: slot(args + 1)? };
+            let lead = program.operands.get(args as usize + 4..)?.get(..operand(args + 3)? as usize)?;
+            let (args, count) = spread_list(names, lead, operand(args + 2)?)?;
+            Op::Call { dst, callee, args, count, spread: true }
+        }
+        Insn::CallMethodSpread { dst, args } => {
+            let (object, _, site) = names.site(operand(args)?)?;
+            let (args, count) = spread_list(names, &[], operand(args + 1)?)?;
+            Op::Call { dst, callee: Callee::Method { object, site }, args, count, spread: true }
+        }
+        Insn::ArrayExtend { dst, array, src } => Op::Ask { what: Ask::ArrayExtend, dst, a: array, b: src, c: src },
         Insn::TypeOf { dst, src } => Op::Ask { what: Ask::TypeOf, dst, a: src, b: src, c: src },
         Insn::InstanceOf { dst, value, class } => Op::Ask { what: Ask::InstanceOf, dst, a: value, b: class, c: class },
         Insn::HasProp { dst, key, obj } => Op::Ask { what: Ask::Has, dst, a: key, b: obj, c: obj },
@@ -907,7 +961,7 @@ fn read_by_getter(program: &Program, sites: &[Site], pc: usize, from: i32, names
         return None;
     }
     let (object, _, site) = names.site(site)?;
-    Some(vec![Step { from, leave: from, op: Op::Call { dst, callee: Callee::Getter { object, site }, args: 0, count: 0 } }])
+    Some(vec![Step { from, leave: from, op: Op::Call { dst, callee: Callee::Getter { object, site }, args: 0, count: 0, spread: false } }])
 }
 
 /// Where the interpreter may go on after the instruction at `pc`, which is left to it: `None` for
@@ -1434,8 +1488,8 @@ impl Vm {
         let slot = |slot: u32| self.regs.get(base + slot as usize).copied();
         let callee = match program.insn(pc) {
             Some(Insn::Call { args, .. }) => operand(args).map(Val::function),
-            Some(Insn::CallValue { args, .. } | Insn::CallThis { args, .. }) => operand(args).and_then(slot),
-            Some(Insn::CallMethod { args, .. }) => operand(args).and_then(|site| {
+            Some(Insn::CallValue { args, .. } | Insn::CallThis { args, .. } | Insn::CallSpread { args, .. }) => operand(args).and_then(slot),
+            Some(Insn::CallMethod { args, .. } | Insn::CallMethodSpread { args, .. }) => operand(args).and_then(|site| {
                 let site = self.sites.get(site as usize)?;
                 self.heap.value_cached(slot(site.obj.into())?, site.ic)
             }),

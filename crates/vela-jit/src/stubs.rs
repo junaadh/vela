@@ -60,6 +60,7 @@ pub(crate) enum Stub {
     TryEnter,
     TryExit,
     PlainArray,
+    Spread,
 }
 
 /// Those that are written here, in order.
@@ -96,6 +97,7 @@ impl Stub {
             Self::TryEnter => offset_of!(Helpers, try_enter),
             Self::TryExit => offset_of!(Helpers, try_exit),
             Self::PlainArray => offset_of!(Helpers, plain_array),
+            Self::Spread => offset_of!(Helpers, spread),
         })
     }
 }
@@ -122,7 +124,7 @@ pub(crate) struct Called {
 }
 
 impl Called {
-    const COUNT: i64 = 16;
+    pub(crate) const COUNT: i64 = 16;
     const SLOTS: i64 = 32;
     const RUNTIMES: i64 = 48;
 

@@ -21,6 +21,13 @@ use std::mem::offset_of;
 use vela_vm::tier::orders::{EQUAL, LOOSE, STRICT};
 use vela_vm::tier::{Arith, Ask, Bitwise, Callee, Cases, Context, Frame, Helpers, Kind, Make, Op, Operand, Region, bits, layout, leaves, left, ways};
 
+/// How many arguments a call has: known, or found when it runs, as with a spread.
+#[derive(Clone, Copy)]
+enum Count {
+    Known(usize),
+    Found(Value),
+}
+
 /// What only a function's code has.
 pub(crate) struct Whole<'a> {
     pub(crate) region: &'a Region,
@@ -684,7 +691,7 @@ impl<'a> Lower<'a> {
         let next = self.blocks[&(from + 3)];
         self.b.ins().jump(next, &[]);
         self.b.switch_to_block(enters);
-        self.call(from, from + 2, result, constructor, object, args.1);
+        self.call(from, from + 2, result, constructor, object, Count::Known(args.1));
     }
 
     /// The getter that `site` finds for `object`. Where it is a property like any other, that is read
@@ -734,11 +741,19 @@ impl<'a> Lower<'a> {
     ///
     /// The frame's record is the interpreter's, and the code is called as code is: a return goes
     /// where the processor expects it. When what is called leaves, so does this.
-    fn call(&mut self, from: i32, to: i32, dst: u16, callee: Value, this: Value, count: usize) {
+    fn call(&mut self, from: i32, to: i32, dst: u16, callee: Value, this: Value, count: Count) {
         let given = self.given;
         let slots = self.own().function.slots as u16;
-        let call = Called { dst, count: count as u16, slots, runtimes: to == from + 1 };
-        let call = self.bits(call.word());
+        let (count, more) = match count {
+            Count::Known(count) => (count as u16, None),
+            Count::Found(count) => (0, Some(count)),
+        };
+        let call = Called { dst, count, slots, runtimes: to == from + 1 };
+        let mut call = self.bits(call.word());
+        if let Some(more) = more {
+            let more = self.b.ins().ishl_imm_u(more, Called::COUNT);
+            call = self.b.ins().bor(call, more);
+        }
         let back = self.instruction(to);
         let enter = self.stub_code(Stub::Enter);
         let signature = self.own().enters;
@@ -849,7 +864,7 @@ impl<'a> Lower<'a> {
                 }
                 switch.emit(&mut self.b, value, default);
             }
-            Op::Call { dst, callee, args, count } => {
+            Op::Call { dst, callee, args, count, spread } => {
                 let takes = callee.takes();
                 let undefined = self.bits(bits::UNDEFINED);
                 let (callee, this) = match callee {
@@ -876,8 +891,19 @@ impl<'a> Lower<'a> {
                         (self.find(object, site, Stub::Method, leave), object)
                     }
                 };
-                self.put_above((args as usize, count.into()));
-                self.call(from, from + takes, dst, callee, this, count.into());
+                let above = self.put_above((args as usize, count.into()));
+                let mut given = Count::Known(count.into());
+                if spread {
+                    let leave = self.planned(from);
+                    let count = self.b.ins().iconst(I64, i64::from(count));
+                    let count = self.ask(Stub::Spread, above, count, count);
+                    let none = self.is(count, bits::HOLE);
+                    let next = self.b.create_block();
+                    self.b.ins().brif(none, leave, &[], next, &[]);
+                    self.b.switch_to_block(next);
+                    given = Count::Found(count);
+                }
+                self.call(from, from + takes, dst, callee, this, given);
             }
             Op::Given { dst, at } => {
                 let value = self.given_value(at);
@@ -909,7 +935,7 @@ impl<'a> Lower<'a> {
                 if !what.writes() {
                     self.set(dst, Side::Boxed(answer));
                 }
-                if matches!(what, Ask::ArrayPush | Ask::PrivateAdd) {
+                if matches!(what, Ask::ArrayPush | Ask::ArrayExtend | Ask::PrivateAdd) {
                     self.collects(from + 1);
                 }
             }

@@ -200,7 +200,8 @@ pub enum Op {
     Callee { dst: u16 },
     /// Calls it with the `count` slots from `args` on in [Region::lists]; it returns to the
     /// instruction after ([Callee::takes]), one of [Region::entries], with `dst` written.
-    Call { dst: u16, callee: Callee, args: u32, count: u16 },
+    /// With `spread` the last argument is an array of the last ones.
+    Call { dst: u16, callee: Callee, args: u32, count: u16, spread: bool },
     Return { src: u16 },
     ReturnIs { bits: u64 },
     /// The `length` of an array or a string, or the property that `site` is for.
@@ -254,6 +255,8 @@ pub enum Ask {
     IteratorMethod,
     /// Adds `b` to array `a`, which it gives.
     ArrayPush,
+    /// Adds the elements of array `b`.
+    ArrayExtend,
     PrivateSet,
     PrivateAdd,
 }
@@ -571,7 +574,7 @@ impl Op {
             Op::UnitAt { point, dst, text, at } => [25, dst.into(), text.into(), at.into(), point.into(), 0],
             Op::This { dst } => [26, dst.into(), 0, 0, 0, 0],
             Op::Callee { dst } => [27, dst.into(), 0, 0, 0, 0],
-            Op::Call { dst, callee, args, count } => {
+            Op::Call { dst, callee, args, count, spread } => {
                 let (kind, a, b) = match callee {
                     Callee::Known(at) => (28, at.into(), 0),
                     Callee::Slot(slot) => (29, slot.into(), 0),
@@ -580,7 +583,7 @@ impl Op {
                     Callee::Getter { object, site } => (39, object.into(), site.into()),
                     Callee::Super { class, this } => (40, class.into(), this.into()),
                 };
-                [kind, dst.into(), a, b, args.into(), count.into()]
+                [kind, dst.into(), a, b, args.into(), u64::from(count) | u64::from(spread) << 16]
             }
             Op::Return { src } => [32, src.into(), 0, 0, 0, 0],
             Op::ReturnIs { bits } => [33, bits, 0, 0, 0, 0],

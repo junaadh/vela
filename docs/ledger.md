@@ -422,7 +422,8 @@ React `renderToString` of 150 rows went from 2.79 to 2.75 ms. A LOS login went f
    | a ray tracer | 244 | 182 | 9 |
    | Richards | 189 | 84 | 6 |
 
-   - *What it does not have:* the step into a generator or an `await`, calls with a spread, `forEach` and its kin, `call`, `apply` and bound functions. Loops of the first two are 10 to 15% slower than in the interpreter, as they go in and out each time. No function is put into another, which is most of what Node still has over this.
+   - *Spread:* the array's elements are put above the frame, and the rest is a call like any other. 200,000 calls `f(...a)`: 3.6 ms in the interpreter, 2.4 with code.
+   - *What it does not have:* the step into a generator or an `await`, `forEach` and its kin, `call`, `apply` and bound functions. Loops of the first two are 10 to 15% slower than in the interpreter, as they go in and out each time. No function is put into another, which is most of what Node still has over this.
 5. **All of a program ahead of time. Begun 2027-01-01:**
    - Functions of the archive are in place from the first run of each, also those of files that `require` loads. What differs each time a program is loaded (strings, numbers of functions, tables) is not in the code: it gets them when it runs.
    - An archive finds a function by 16 bytes of hash. TypeScript is 14,459 functions and loops in 72 MB, 5 KB each. It starts no sooner than one without, by more than the noise; its first parse is 6 to 28% shorter, later ones are about the same.
