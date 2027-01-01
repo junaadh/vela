@@ -1,0 +1,51 @@
+whole 0 5a0b65a8eb1b5fe2
+below 0 cd78eaeeb2b4af00
+whole 1 4af4219a54c89c13
+below 1 1041602862c6725e
+whole 2 4d46d042a1c89f7a
+below 2 85ec54e3c5098ede
+whole 3 a37fc70312a27263
+below 3 ebf0df2988017290
+whole 4 91a2e7f1aaa7ebca
+below 4 4fde85746bfc1a4f
+whole 5 38a1c4ce992801f2
+below 5 c24bd00e9330366f
+whole 6 6ad153506ff9141f
+below 6 2e7f7994bbf4ac4e
+whole 7 b406a853be67a841
+below 7 56dbc45519a6d819
+whole 8 73bd927b8a2554f1
+below 8 c8df6ee16b31a919
+whole 9 f955536841303df6
+below 9 68f3c84bb7540110
+whole 10 4937f3743b976afa
+below 10 3e75bd15743c01d4
+whole 11 3c4d32573c44996d
+below 11 d6da164babe57148
+whole 12 3d27351f08c28204
+below 12 1699190945193ba7
+whole 13 2d42e5ccd129d438
+below 13 e68409c4df3fb89c
+whole 14 a02d79183a923617
+below 14 405314fd5b916701
+whole 15 a68a817e688ec6f
+below 15 2a9339515e7053bb
+whole 16 90eea2b2d5f32d60
+below 16 d2119e6f803a5ec
+whole 17 706a213ca5a6af84
+below 17 15562acf9d280153
+whole 18 e58d47ca8d37ba14
+below 18 8eab72e67bed57c6
+whole 19 6b69e84935c7e9be
+below 19 2b39d8c9a2e607cb
+whole 20 a9474d94d2fac5f4
+below 20 ed6cb93a7772baf2
+whole 21 598a0258e6e013c1
+below 21 b2c03c16e5ec9962
+whole 22 1bf1a4ecabc1f98
+below 22 0
+numbers 5fa3ee4b81927ef6
+hash abf9f3c440b288b6
+arrays b792b985ec84636e
+kept 6abdb635539a2e77
+stops 915be37498cc6059

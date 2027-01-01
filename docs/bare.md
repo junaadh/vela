@@ -168,7 +168,7 @@ keeps a table of pages, is woken by the clock, and switches the machine off.
 
 | | |
 | --- | --- |
-| Types | `number`, `boolean`, `void`; `f64`, `f32`, `i8` to `i32`, `u8` to `u32`, `usize` of `vela:ffi`; typed arrays but those of bigints; names for these (`type Id = u32`) |
+| Types | `number`, `boolean`, `void`; `f64`, `f32`, `i8` to `i64`, `u8` to `u64`, `usize` of `vela:ffi`; typed arrays; names for these (`type Id = u32`) |
 | Functions | with the types of all parameters and of the result; also `const f = (a: number): number => ...`; of other files and packages, by `import` |
 | Statements | `let`, `const`, `if`, `for`, `while`, `do`, `switch` over numbers, `break`, `continue`, labels, `return` |
 | Classes | fields of numbers, `boolean`, typed arrays of a known size and other objects; a constructor; methods |
@@ -176,7 +176,26 @@ keeps a table of pages, is woken by the clock, and switches the machine off.
 | Memory | arrays that the caller gives; `new Float64Array(16)` of a known size, `bytes('text')`, objects and tables of them: on the stack, 64 KiB a function at most, or outside functions |
 
 All else is refused with its place: `any`, strings, objects that are not of a class, growing arrays, closures, `async`,
-errors, modules of Node, and `let` outside functions. Not there yet, and possible: 64-bit integers.
+errors, modules of Node, and `let` outside functions.
+
+**64 bits.** An `i64` and a `u64` are `bigint`s, as in C libraries ([ffi.md](ffi.md)), and here one integer of the
+processor. A `bigint` in JavaScript has as many bits as it needs, so the code says where it has 64:
+
+```ts
+import type { u64 } from 'vela:ffi';
+
+export function hash(bytes: Uint8Array): u64 {
+  let sum: u64 = 0xcbf29ce484222325n;
+  for (let i = 0; i < bytes.length; i++) sum = BigInt.asUintN(64, (sum ^ BigInt(bytes[i]!)) * 0x100000001b3n);
+  return sum;
+}
+```
+
+`BigInt.asUintN(64, ...)` and `BigInt.asIntN(64, ...)` keep the last 64 bits, and cost nothing. Without them
+`total += 1n` is for a `u64` too: when 64 bits do not hold what one `+`, `-` or `*` gives, the program stops, where
+JavaScript would go on with more bits. It stops too for a `/` or `%` by `0n`, and for an element that is read where
+an array of bigints has none, as JavaScript throws for these. A longer expression that may need more bits is refused.
+`Number(...)` and `BigInt(...)` make one of the other; `Number(x & 0xffffffffn)` is a whole number.
 
 **`Math`.** `sin`, `exp`, `log` and the others are V8's own functions, in C, and only those that are used are in the
 library. For `**` and `Math.pow` Node asks the system's library of C, and so does the library made here: link it with

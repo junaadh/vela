@@ -515,6 +515,7 @@ async function constants(main: string): Promise<[string, string][]> {
   for (let i = 0; i < exported.length; i++) {
     const { 0: name, 1: value } = exported[i]!;
     if (typeof value === 'number' || typeof value === 'boolean') ArrayPrototypePush(made, [name, ObjectIs(value, -0) ? '-0' : `${value}`]);
+    else if (typeof value === 'bigint') ArrayPrototypePush(made, [name, `${value}n`]);
   }
   return made;
 }

@@ -56,10 +56,13 @@ enum Whole {
     I32,
     U32,
     Usize,
+    /// The two that are `bigint`s.
+    I64,
+    U64,
 }
 
 impl Whole {
-    fn range(self) -> (i64, i64) {
+    fn range(self) -> (i128, i128) {
         match self {
             Whole::I8 => (i8::MIN.into(), i8::MAX.into()),
             Whole::U8 => (0, u8::MAX.into()),
@@ -67,8 +70,20 @@ impl Whole {
             Whole::U16 => (0, u16::MAX.into()),
             Whole::I32 => (i32::MIN.into(), i32::MAX.into()),
             Whole::U32 => (0, u32::MAX.into()),
-            Whole::Usize => (0, SAFE),
+            Whole::Usize => (0, SAFE.into()),
+            Whole::I64 => (i64::MIN.into(), i64::MAX.into()),
+            Whole::U64 => (0, u64::MAX.into()),
         }
+    }
+
+    fn is_big(self) -> bool {
+        matches!(self, Whole::I64 | Whole::U64)
+    }
+
+    /// What a value of this type is.
+    fn kind(self) -> Kind {
+        let (low, high) = self.range();
+        if self.is_big() { Kind::Big(low, high) } else { Kind::Int(low as i64, high as i64) }
     }
 
     fn c(self) -> &'static str {
@@ -80,6 +95,8 @@ impl Whole {
             Whole::I32 => "int32_t",
             Whole::U32 => "uint32_t",
             Whole::Usize => "size_t",
+            Whole::I64 => "int64_t",
+            Whole::U64 => "uint64_t",
         }
     }
 
@@ -92,6 +109,8 @@ impl Whole {
             Whole::I32 => "i32",
             Whole::U32 => "u32",
             Whole::Usize => "usize",
+            Whole::I64 => "i64",
+            Whole::U64 => "u64",
         }
     }
 }
@@ -125,6 +144,8 @@ impl Element {
             "Uint16Array" => Element::Whole(Whole::U16),
             "Int32Array" => Element::Whole(Whole::I32),
             "Uint32Array" => Element::Whole(Whole::U32),
+            "BigInt64Array" => Element::Whole(Whole::I64),
+            "BigUint64Array" => Element::Whole(Whole::U64),
             "Uint8ClampedArray" => Element::Clamped,
             _ => return None,
         })
@@ -140,6 +161,8 @@ impl Element {
             Element::Whole(Whole::U16) => "Uint16Array",
             Element::Whole(Whole::I32) => "Int32Array",
             Element::Whole(Whole::U32 | Whole::Usize) => "Uint32Array",
+            Element::Whole(Whole::I64) => "BigInt64Array",
+            Element::Whole(Whole::U64) => "BigUint64Array",
             Element::Clamped => "Uint8ClampedArray",
             Element::Object(_) => "object[]",
         }
@@ -157,7 +180,7 @@ impl Element {
 
     fn size(self) -> i64 {
         match self {
-            Element::F64 => 8,
+            Element::F64 | Element::Whole(Whole::I64 | Whole::U64) => 8,
             Element::F32 | Element::Whole(Whole::I32 | Whole::U32) => 4,
             Element::Whole(Whole::I16 | Whole::U16) => 2,
             // Only for what a field can have.
@@ -165,12 +188,12 @@ impl Element {
         }
     }
 
-    /// The range of its elements, when they are whole numbers.
-    fn range(self) -> Option<(i64, i64)> {
+    /// The type of its elements, when they are whole numbers.
+    fn whole(self) -> Option<Whole> {
         match self {
             Element::F64 | Element::F32 | Element::Object(_) => None,
-            Element::Whole(whole) => Some(whole.range()),
-            Element::Clamped => Some(Whole::U8.range()),
+            Element::Whole(whole) => Some(whole),
+            Element::Clamped => Some(Whole::U8),
         }
     }
 }
@@ -221,6 +244,9 @@ enum Kind {
     F64,
     /// A whole number from the first to the second, and not -0: its C is an `int64_t`.
     Int(i64, i64),
+    /// A `bigint` from the first to the second. Its C is a `uint64_t` that has its last 64 bits, also when it
+    /// may have more of them.
+    Big(i128, i128),
     Bool,
     Array(Element),
     /// A register of the hardware: its C is the address.
@@ -243,11 +269,31 @@ struct Value {
     single: bool,
     /// Its whole part, when that is known without making it.
     whole: Option<Box<Value>>,
+    /// A `bigint` that is `add`, `sub` or `mul` of two that 64 bits hold: these in C, of their types.
+    made: Option<(&'static str, String, String)>,
 }
 
 impl Value {
     fn new(code: impl Into<String>, kind: Kind) -> Self {
-        Value { code: code.into(), kind, word: None, single: false, whole: None }
+        Value { code: code.into(), kind, word: None, single: false, whole: None, made: None }
+    }
+
+    /// A `bigint`, by its range: `None` when that is not known.
+    fn big(code: String, range: Option<(i128, i128)>) -> Self {
+        let (low, high) = range.unwrap_or((i128::MIN, i128::MAX));
+        let code = if low == high { format!("UINT64_C({:#x})", low as u64) } else { code };
+        Value::new(code, Kind::Big(low, high))
+    }
+
+    /// Done still when its value is known, unless it always `ends`: dividing by 0 does not.
+    fn unless_fixed(self, code: &str, ends: bool) -> Self {
+        if ends { self } else { Value { code: code.to_owned(), ..self } }
+    }
+
+    /// The type of 64 bits that holds this `bigint`.
+    fn held_by(&self) -> Option<Whole> {
+        let Kind::Big(low, high) = self.kind else { return None };
+        [Whole::U64, Whole::I64].into_iter().find(|whole| low >= whole.range().0 && high <= whole.range().1)
     }
 
     fn float(&self) -> String {
@@ -272,6 +318,10 @@ impl Value {
 
     fn is_number(&self) -> bool {
         matches!(self.kind, Kind::F64 | Kind::Int(..))
+    }
+
+    fn is_big(&self) -> bool {
+        matches!(self.kind, Kind::Big(..))
     }
 }
 
@@ -630,7 +680,7 @@ impl Program<'_> {
                         continue;
                     }
                     let value = lower.expression(init)?;
-                    if !lower.out.is_empty() || !(value.is_number() || matches!(value.kind, Kind::Bool | Kind::Register(_))) {
+                    if !lower.out.is_empty() || !(value.is_number() || matches!(value.kind, Kind::Bool | Kind::Big(..) | Kind::Register(_))) {
                         return self.refuse(at, init.span(), "a const outside functions is a number here, true or false, or a register", None);
                     }
                     let value = match of {
@@ -716,6 +766,7 @@ impl Program<'_> {
                     let of = match (said, first.kind) {
                         (Some(of), _) => of,
                         (None, Kind::Bool) => Type::Bool,
+                        (None, Kind::Big(..)) => return self.refuse(at, field.key.span(), format!("the type of {name} is not said"), Some(format!("{name}: u64"))),
                         _ => Type::F64,
                     };
                     let code = lower.converted(&first, of, value.span())?;
@@ -836,7 +887,9 @@ impl Program<'_> {
                 ast::TsKeywordTypeKind::TsVoidKeyword | ast::TsKeywordTypeKind::TsNeverKeyword => return Ok(Type::Void),
                 ast::TsKeywordTypeKind::TsAnyKeyword | ast::TsKeywordTypeKind::TsUnknownKeyword => "a value of any type needs a runtime, which knows what it is",
                 ast::TsKeywordTypeKind::TsStringKeyword => "a string needs a runtime",
-                ast::TsKeywordTypeKind::TsBigIntKeyword => "a bigint needs a runtime",
+                ast::TsKeywordTypeKind::TsBigIntKeyword => {
+                    return self.refuse(at, keyword.span, "a bigint of any size needs a runtime", Some("take a u64 or an i64: import type { u64 } from 'vela:ffi'".into()));
+                }
                 _ => "this type needs a runtime",
             },
             // One of objects is a table of them, whose places always have the same.
@@ -869,6 +922,8 @@ impl Program<'_> {
                         "i32" => Ok(Type::Whole(Whole::I32)),
                         "u32" => Ok(Type::Whole(Whole::U32)),
                         "usize" => Ok(Type::Whole(Whole::Usize)),
+                        "i64" => Ok(Type::Whole(Whole::I64)),
+                        "u64" => Ok(Type::Whole(Whole::U64)),
                         other => {
                             let message = format!("{other} is not a type of programs without a runtime yet");
                             self.refuse(at, reference.span, message, None)
@@ -881,7 +936,7 @@ impl Program<'_> {
                 if name == "Array" || name == "ReadonlyArray" {
                     return self.refuse(at, reference.span, "an array that grows needs a runtime", array);
                 }
-                let help = matches!(name, "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "usize" | "f32" | "f64").then(|| format!("import type {{ {name} }} from 'vela:ffi'"));
+                let help = matches!(name, "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "i64" | "u64" | "usize" | "f32" | "f64").then(|| format!("import type {{ {name} }} from 'vela:ffi'"));
                 return self.refuse(at, reference.span, format!("{name} is no type that can be without a runtime"), help);
             }
             _ => "this type needs a runtime",
@@ -1066,7 +1121,7 @@ impl Program<'_> {
         self.classes[of.class].fields.iter().all(|field| match field.of {
             Type::Object(of) => self.zeros(of),
             Type::Array(_) => true,
-            _ => ["0.0", "false"].contains(&&*field.first) || field.first.ends_with("(INT64_C(0))") || field.first == "(float)(0.0)",
+            _ => ["0.0", "false"].contains(&&*field.first) || field.first.ends_with("(INT64_C(0))") || field.first.ends_with("(UINT64_C(0x0))") || field.first == "(float)(0.0)",
         })
     }
 
@@ -1124,7 +1179,7 @@ impl Program<'_> {
         let mut names = Vec::new();
         self.all_exported(0, &mut names, &mut HashSet::default());
         let mut header = format!("/* Made by `vela build` from {}. */\n#pragma once\n\n#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n\n#ifdef __cplusplus\nextern \"C\" {{\n#endif\n\n", main.file_name().unwrap_or_default().to_string_lossy());
-        let mut declarations = String::from("import type { i8, u8, i16, u16, i32, u32, usize, f32, f64 } from 'vela:ffi';\n");
+        let mut declarations = String::from("import type { i8, u8, i16, u16, i32, u32, i64, u64, usize, f32, f64 } from 'vela:ffi';\n");
         let mut functions = Vec::new();
         let (mut shared, mut declared_all) = (HashSet::default(), String::new());
         for name in names {
@@ -1389,7 +1444,7 @@ impl<'p, 'a> Lower<'p, 'a> {
     fn local(c: String, of: Type, constant: bool) -> Local {
         let kind = match of {
             Type::F64 | Type::F32 => Kind::F64,
-            Type::Whole(whole) => Kind::Int(whole.range().0, whole.range().1),
+            Type::Whole(whole) => whole.kind(),
             Type::Bool => Kind::Bool,
             Type::Array(element) => Kind::Array(element),
             Type::Object(of) => Kind::Object(of),
@@ -1490,7 +1545,7 @@ impl<'p, 'a> Lower<'p, 'a> {
         match of {
             Type::F64 => Value::new(code, Kind::F64),
             Type::F32 => Value { single: true, ..Value::new(format!("(double)({code})"), Kind::F64) },
-            Type::Whole(whole) => Value::new(format!("(int64_t)({code})"), Kind::Int(whole.range().0, whole.range().1)),
+            Type::Whole(whole) => Value::new(format!("({})({code})", if whole.is_big() { "uint64_t" } else { "int64_t" }), whole.kind()),
             Type::Bool => Value::new(code, Kind::Bool),
             Type::Array(element) => Value::new(code, Kind::Array(element)),
             Type::Object(of) => Value::new(code, Kind::Object(of)),
@@ -1509,11 +1564,25 @@ impl<'p, 'a> Lower<'p, 'a> {
                 }
                 self.refuse(span, "this number may not be an f32", Some("say that it is made one: Math.fround(...)"))
             }
+            (Type::Whole(whole), Kind::Big(low, high)) if whole.is_big() => {
+                let (least, most) = whole.range();
+                if low >= least && high <= most {
+                    return Ok(format!("({})({})", whole.c(), value.code));
+                }
+                if let Some((operation, left, right)) = &value.made {
+                    // JavaScript goes on with more bits, and here the program stops.
+                    return Ok(format!("v_sure_{operation}({left}, {right}, {})", whole.c()));
+                }
+                let help = if whole == Whole::U64 { "say how it is made one: BigInt.asUintN(64, ...)" } else { "say how it is made one: BigInt.asIntN(64, ...)" };
+                self.refuse(span, format!("this bigint may not be {} {}", if whole == Whole::I64 { "an" } else { "a" }, whole.name()), Some(help))
+            }
+            (Type::Whole(whole), Kind::F64 | Kind::Int(..)) if whole.is_big() => self.refuse(span, "this is a number, and not a bigint", Some("say that it is made one: BigInt(...), or 0n for 0")),
+            (Type::F64 | Type::F32 | Type::Whole(_), Kind::Big(..)) => self.refuse(span, "this is a bigint, and not a number", Some("say that it is made one: Number(...)")),
             (Type::Whole(whole), Kind::F64 | Kind::Int(..)) => {
                 let (least, most) = whole.range();
                 if let Kind::Int(low, high) = value.kind
-                    && low >= least
-                    && high <= most
+                    && i128::from(low) >= least
+                    && i128::from(high) <= most
                 {
                     return Ok(format!("({})({})", whole.c(), value.code));
                 }
@@ -1524,7 +1593,7 @@ impl<'p, 'a> Lower<'p, 'a> {
                     Whole::U16 => "say how it is made one: (...) & 65535",
                     Whole::I8 => "say how it is made one: (...) << 24 >> 24",
                     Whole::I16 => "say how it is made one: (...) << 16 >> 16",
-                    Whole::Usize => "say how it is made one, such as (...) >>> 0, or make the variable a number",
+                    Whole::Usize | Whole::I64 | Whole::U64 => "say how it is made one, such as (...) >>> 0, or make the variable a number",
                 };
                 self.refuse(span, format!("this number may not be {} {}", if matches!(whole, Whole::I8 | Whole::I16 | Whole::I32) { "an" } else { "a" }, whole.name()), Some(help))
             }
@@ -1566,6 +1635,7 @@ impl<'p, 'a> Lower<'p, 'a> {
         let of = match value.kind {
             Kind::F64 => "double".to_owned(),
             Kind::Int(low, high) if low != high => "int64_t".into(),
+            Kind::Big(low, high) if low != high => "uint64_t".into(),
             Kind::Bool => "bool".into(),
             Kind::Object(of) => {
                 let name = format!("t{}", self.number());
@@ -1578,7 +1648,7 @@ impl<'p, 'a> Lower<'p, 'a> {
         let name = format!("t{}", self.number());
         let said = format!("const {of} {name} = {};\n", value.code);
         self.out.insert_str(at, &said);
-        Value { code: name, word: None, whole: None, ..value }
+        Value { code: name, word: None, whole: None, made: None, ..value }
     }
 
     /// Two expressions, of which the first is done first.
@@ -1665,7 +1735,7 @@ impl<'p, 'a> Lower<'p, 'a> {
     /// `switch`: which case it is, as JavaScript finds it, and then C's own over that.
     fn choice(&mut self, choice: &ast::SwitchStmt) -> Result<()> {
         let value = self.expression(&choice.discriminant)?;
-        if !value.is_number() {
+        if !value.is_number() && !value.is_big() {
             return self.refuse(choice.discriminant.span(), "a switch here is over a number", None);
         }
         self.out.push_str("{\n");
@@ -1676,7 +1746,7 @@ impl<'p, 'a> Lower<'p, 'a> {
             let Some(test) = &case.test else { continue };
             let (test, before) = self.apart(|lower| lower.expression(test));
             let test = test?;
-            if !before.is_empty() || !test.is_number() {
+            if !before.is_empty() || !(test.is_number() || test.is_big()) {
                 return self.refuse(case.span, "a case here is a number that is known without doing anything", None);
             }
             let same = self.operated(ast::BinaryOp::EqEqEq, value.clone(), test, case.span)?;
@@ -1705,7 +1775,7 @@ impl<'p, 'a> Lower<'p, 'a> {
                 self.out.push_str("return;\n");
             }
             (Some(value), result) => {
-                let made = self.expression(value)?;
+                let made = self.valued(value, result)?;
                 let code = self.converted(&made, result, value.span())?;
                 let _ = writeln!(self.out, "return {code};");
             }
@@ -1748,7 +1818,10 @@ impl<'p, 'a> Lower<'p, 'a> {
                 _ => Ok(local),
             };
         }
-        let value = self.expression(init)?;
+        let value = match of {
+            Some(of) => self.valued(init, of)?,
+            None => self.expression(init)?,
+        };
         if let Some(of) = of {
             let code = self.converted(&value, of, init.span())?;
             let _ = writeln!(self.out, "{} {c} = {code};", of.c());
@@ -1759,6 +1832,11 @@ impl<'p, 'a> Lower<'p, 'a> {
                 let _ = writeln!(self.out, "const int64_t {c} = {};", value.code);
                 Ok(Local { c, kind: Kind::Int(low, high), of: None, constant: false, below: Vec::new() })
             }
+            Kind::Big(..) if stays => {
+                let _ = writeln!(self.out, "const uint64_t {c} = {};", value.code);
+                Ok(Local { c, kind: value.kind, of: None, constant: false, below: Vec::new() })
+            }
+            Kind::Big(..) => self.refuse(ident.id.span, format!("the type of {} is not said", ident.id.sym), Some(&format!("let {}: u64", ident.id.sym))),
             Kind::F64 | Kind::Int(..) => {
                 let name = &ident.id.sym;
                 let help = if value.kind == Kind::F64 { "say how it is a whole number: (...) | 0 or >>> 0".to_owned() } else { format!("say its type: let {name}: i32") };
@@ -1783,6 +1861,22 @@ impl<'p, 'a> Lower<'p, 'a> {
                 Ok(Local { c, kind: value.kind, of: None, constant: true, below: Vec::new() })
             }
             Kind::Void | Kind::Wrong => self.refuse(init.span(), "this has no value", None),
+        }
+    }
+
+    /// `expression`, which is to be of type `of`. Of a `bigint` each side of a choice is made one by itself.
+    fn valued(&mut self, expression: &ast::Expr, of: Type) -> Result<Value> {
+        match (unwrapped(expression), of) {
+            (ast::Expr::Cond(choice), Type::Whole(whole)) if whole.is_big() => {
+                let side = |lower: &mut Self, side: &ast::Expr| {
+                    let value = lower.valued(side, of)?;
+                    let code = lower.converted(&value, of, side.span())?;
+                    Ok(lower.read(of, code))
+                };
+                let test = self.test(&choice.test)?;
+                self.chosen(test, |lower| side(lower, &choice.cons), |lower| side(lower, &choice.alt), choice.span)
+            }
+            _ => self.expression(expression),
         }
     }
 
@@ -1977,6 +2071,7 @@ impl<'p, 'a> Lower<'p, 'a> {
         let value = self.expression(&address.expr)?;
         match value.kind {
             Kind::Int(low, _) if low >= 0 => Ok(Value::new(value.code, Kind::Register(whole))),
+            Kind::Big(..) if value.held_by() == Some(Whole::U64) => Ok(Value::new(value.code, Kind::Register(whole))),
             _ => self.refuse(address.expr.span(), "an address is a whole number that is not below 0", Some("say that it is one: (...) >>> 0")),
         }
     }
@@ -2277,10 +2372,17 @@ impl<'p, 'a> Lower<'p, 'a> {
             }
             ast::Expr::Update(update) => {
                 let operator = if update.op == ast::UpdateOp::PlusPlus { ast::BinaryOp::Add } else { ast::BinaryOp::Sub };
-                let one = || Value::new("INT64_C(1)", Kind::Int(1, 1));
+                // As what it is added to.
+                let one = |before: &Value| if before.is_big() { Value::big(String::new(), Some((1, 1))) } else { Value::new("INT64_C(1)", Kind::Int(1, 1)) };
                 match unwrapped(&update.arg) {
-                    ast::Expr::Ident(name) => self.assign(name, update.span, |lower, before| lower.operated(operator, before, one(), update.span)),
-                    ast::Expr::Member(member) => self.store(member, true, |lower, before| lower.operated(operator, before, one(), update.span)),
+                    ast::Expr::Ident(name) => self.assign(name, update.span, |lower, before| {
+                        let one = one(&before);
+                        lower.operated(operator, before, one, update.span)
+                    }),
+                    ast::Expr::Member(member) => self.store(member, true, |lower, before| {
+                        let one = one(&before);
+                        lower.operated(operator, before, one, update.span)
+                    }),
                     other => self.refuse(other.span(), "only a variable or an element of an array can be given a value here", None),
                 }
             }
@@ -2354,12 +2456,16 @@ impl<'p, 'a> Lower<'p, 'a> {
         let at = self.out.len();
         let value = value(self, before)?;
         let index = if self.out.len() > at { self.kept(index, at) } else { index };
-        if !value.is_number() {
-            return self.refuse(member.span, "an element is a number", None);
+        let wide = element.whole().is_some_and(Whole::is_big);
+        if !(if wide { value.is_big() } else { value.is_number() }) {
+            let (message, help) = if wide { ("an element of this array is a bigint", "BigInt(...)") } else { ("an element of this array is a number", "Number(...)") };
+            return self.refuse(member.span, message, value.is_big().then_some(help).or(value.is_number().then_some(help)));
         }
         let stored = match element {
             Element::F64 => value.float(),
             Element::F32 => format!("(float)({})", value.float()),
+            // Its last 64 bits, as JavaScript keeps them there.
+            Element::Whole(whole) if whole.is_big() => format!("({})({})", whole.c(), value.code),
             Element::Whole(whole) => format!("({})({})", whole.c(), value.word()),
             Element::Clamped => format!("v_clamped({})", value.float()),
             Element::Object(_) => unreachable!("it is refused above"),
@@ -2418,20 +2524,25 @@ impl<'p, 'a> Lower<'p, 'a> {
         }
         if known {
             let code = format!("{c}[{}]", index.code);
-            return match element.range() {
-                Some((low, high)) => Value::new(format!("(int64_t){code}"), Kind::Int(low, high)),
+            return match element.whole() {
+                Some(whole) => Value::new(format!("({}){code}", if whole.is_big() { "uint64_t" } else { "int64_t" }), whole.kind()),
                 None => Value { single: element == Element::F32, ..Value::new(format!("(double){code}"), Kind::F64) },
             };
         }
-        // What is not there is undefined, which as a number is NaN, and as a whole one 0.
         let at = at_of(index);
+        if let Some(whole) = element.whole().filter(|whole| whole.is_big()) {
+            // What is not there is undefined, with which JavaScript throws for a bigint: here the program stops.
+            return Value::new(format!("(uint64_t){c}[v_there({at}, {c}_length)]"), whole.kind());
+        }
+        // What is not there is undefined, which as a number is NaN, and as a whole one 0.
         let name = element.c();
         Value {
             code: format!("v_{name}_at({c}, {c}_length, {at})"),
             kind: Kind::F64,
-            word: element.range().map(|_| format!("v_{name}_word({c}, {c}_length, {at})")),
+            word: element.whole().map(|_| format!("v_{name}_word({c}, {c}_length, {at})")),
             single: element == Element::F32,
             whole: None,
+            made: None,
         }
     }
 
@@ -2446,6 +2557,10 @@ impl<'p, 'a> Lower<'p, 'a> {
             Kind::Bool => Ok(value.code.clone()),
             Kind::Int(..) => Ok(format!("({}) != 0", value.code)),
             Kind::F64 => Ok(format!("v_true({})", value.code)),
+            Kind::Big(..) => {
+                self.holds(value, span)?;
+                Ok(format!("({}) != 0", value.code))
+            }
             _ => self.refuse(span, "this is not true or false", None),
         }
     }
@@ -2457,6 +2572,10 @@ impl<'p, 'a> Lower<'p, 'a> {
             ast::Expr::TsSatisfies(cast) => self.cast(&cast.expr, &cast.type_ann, cast.span),
             ast::Expr::TsNonNull(inner) => self.expression(&inner.expr),
             ast::Expr::Lit(ast::Lit::Num(number)) => Ok(literal(number.value)),
+            ast::Expr::Lit(ast::Lit::BigInt(number)) => match number.value.to_string().parse() {
+                Ok(known) => Ok(Value::big(String::new(), Some((known, known)))),
+                Err(_) => self.refuse(number.span, "this bigint is more than 64 bits hold", None),
+            },
             ast::Expr::Lit(ast::Lit::Bool(known)) => Ok(Value::new(if known.value { "true" } else { "false" }, Kind::Bool)),
             ast::Expr::Lit(ast::Lit::Str(_)) | ast::Expr::Tpl(_) => self.refuse(expression.span(), "a string needs a runtime", None),
             ast::Expr::Ident(name) => self.name(name),
@@ -2559,6 +2678,8 @@ impl<'p, 'a> Lower<'p, 'a> {
         let value = self.expression(&unary.arg)?;
         match unary.op {
             ast::UnaryOp::Bang => Ok(Value::new(format!("!({})", self.truth(&value, unary.arg.span())?), Kind::Bool)),
+            ast::UnaryOp::Minus if let Kind::Big(low, high) = value.kind => Ok(Value::big(format!("(UINT64_C(0) - ({}))", value.code), high.checked_neg().zip(low.checked_neg()))),
+            ast::UnaryOp::Tilde if let Kind::Big(low, high) = value.kind => Ok(Value::big(format!("(~({}))", value.code), Some((!high, !low)))),
             _ if !value.is_number() => self.refuse(unary.arg.span(), "this is not a number", None),
             ast::UnaryOp::Plus => Ok(value),
             ast::UnaryOp::Minus => Ok(match value.kind {
@@ -2580,6 +2701,7 @@ impl<'p, 'a> Lower<'p, 'a> {
             (Kind::Bool, Kind::Bool) => (Kind::Bool, "bool".to_owned(), yes.code, no.code, false),
             (Kind::Object(of), Kind::Object(other)) if of == other => (yes.kind, format!("{} *", of.c), yes.code, no.code, false),
             (Kind::Int(a, b), Kind::Int(c, d)) => (Kind::Int(a.min(c), b.max(d)), "int64_t".into(), yes.code, no.code, false),
+            (Kind::Big(a, b), Kind::Big(c, d)) => (Kind::Big(a.min(c), b.max(d)), "uint64_t".into(), yes.code, no.code, false),
             _ if yes.is_number() && no.is_number() => (Kind::F64, "double".into(), yes.float(), no.float(), yes.single && no.single),
             _ => return self.refuse(span, "the two sides are of different types", None),
         };
@@ -2626,6 +2748,9 @@ impl<'p, 'a> Lower<'p, 'a> {
         {
             let sign = if matches!(op, Op::EqEqEq | Op::EqEq) { "==" } else { "!=" };
             return Ok(Value::new(format!("(({}) {sign} ({}))", left.code, right.code), Kind::Bool));
+        }
+        if left.is_big() || right.is_big() {
+            return self.big(op, &left, &right, span);
         }
         if !left.is_number() || !right.is_number() {
             return self.refuse(span, "this is not done with two numbers", None);
@@ -2725,6 +2850,155 @@ impl<'p, 'a> Lower<'p, 'a> {
         Ok(made)
     }
 
+    /// The type of 64 bits that holds the `bigint` `value`, which something is done with that is not only of its
+    /// last bits.
+    fn holds(&mut self, value: &Value, span: Span) -> Result<Whole> {
+        match value.held_by() {
+            Some(whole) => Ok(whole),
+            None => self.refuse(span, "a bigint here may be more than 64 bits hold", Some("say how it is kept to them: BigInt.asUintN(64, ...) or BigInt.asIntN(64, ...)")),
+        }
+    }
+
+    /// `left op right` of two `bigint`s.
+    fn big(&mut self, op: ast::BinaryOp, left: &Value, right: &Value, span: Span) -> Result<Value> {
+        use ast::BinaryOp as Op;
+        let (Kind::Big(a, b), Kind::Big(c, d)) = (left.kind, right.kind) else {
+            return self.refuse(span, "a bigint and a number are not mixed", Some("make one of them the other: BigInt(...) or Number(...)"));
+        };
+        let (l, r) = (&left.code, &right.code);
+        // The least and the most of what the ends of both give, if all of that is known.
+        let hull = |of: &dyn Fn(i128, i128) -> Option<i128>| -> Option<(i128, i128)> {
+            let all = [of(a, c)?, of(a, d)?, of(b, c)?, of(b, d)?];
+            Some((*all.iter().min()?, *all.iter().max()?))
+        };
+        let operated = |sign: &str, operation: &'static str, range: Option<(i128, i128)>| {
+            let made = left.held_by().zip(right.held_by()).filter(|(one, other)| operation != "mul" || one == other);
+            Value { made: made.map(|(one, other)| (operation, format!("({})({l})", one.c()), format!("({})({r})", other.c()))), ..Value::big(format!("(({l}) {sign} ({r}))"), range) }
+        };
+        // How many bits a number has, with its sign.
+        let bits = |number: i128| 129 - if number < 0 { !number } else { number }.leading_zeros();
+        let signed = [a, b, c, d].into_iter().map(bits).max().unwrap_or(128);
+        let signed = (signed < 128).then(|| (-(1_i128 << (signed - 1)), (1_i128 << (signed - 1)) - 1));
+        let point = a == b && c == d;
+        Ok(match op {
+            Op::Add => operated("+", "add", a.checked_add(c).zip(b.checked_add(d))),
+            Op::Sub => operated("-", "sub", a.checked_sub(d).zip(b.checked_sub(c))),
+            Op::Mul => operated("*", "mul", hull(&i128::checked_mul)),
+            Op::BitAnd => {
+                let most = [(a, b), (c, d)].into_iter().filter(|(low, _)| *low >= 0).map(|(_, high)| high).min();
+                let range = if point { Some((a & c, a & c)) } else { most.map(|most| (0, most)).or(signed) };
+                Value::big(format!("(({l}) & ({r}))"), range)
+            }
+            Op::BitOr | Op::BitXor => {
+                let (sign, known) = if op == Op::BitOr { ("|", a | c) } else { ("^", a ^ c) };
+                let range = if point {
+                    Some((known, known))
+                } else if a >= 0 && c >= 0 {
+                    signed.map(|(_, most)| (0, most))
+                } else {
+                    signed
+                };
+                Value::big(format!("(({l}) {sign} ({r}))"), range)
+            }
+            Op::LShift | Op::RShift => {
+                if self.holds(right, span)? != Whole::U64 {
+                    return self.refuse(span, "a shift by less than 0 goes the other way: this one may be", Some("say that it is not: shift by a u64"));
+                }
+                if op == Op::LShift {
+                    let range = hull(&|number, by| if number == 0 { Some(0) } else { u32::try_from(by).ok().filter(|by| *by < 126).and_then(|by| number.checked_mul(1 << by)) });
+                    return Ok(Value::big(format!("v_big_left({l}, {r})"), range));
+                }
+                let name = if self.holds(left, span)? == Whole::U64 { "v_big_right" } else { "v_big_right_signed" };
+                Value::big(format!("{name}({l}, {r})"), hull(&|number, by| Some(number >> by.min(127))))
+            }
+            Op::Div | Op::Mod => {
+                let signed = match (self.holds(left, span)?, self.holds(right, span)?) {
+                    (Whole::U64, Whole::U64) => "",
+                    _ if b <= i64::MAX.into() && d <= i64::MAX.into() => "_signed",
+                    _ => return self.refuse(span, "one of these may be below 0, and the other more than an i64", Some("make both of one type: BigInt.asIntN(64, ...)")),
+                };
+                let most = a.abs().max(b.abs());
+                if op == Op::Mod {
+                    let most = most.min(c.abs().max(d.abs()) - 1).max(0);
+                    return Ok(Value::big(format!("v_big_rest{signed}({l}, {r})"), Some((if a < 0 { -most } else { 0 }, if b > 0 { most } else { 0 }))).unless_fixed(&format!("v_big_rest{signed}({l}, {r})"), c > 0 || d < 0));
+                }
+                // 0 is none to divide by: the program stops then.
+                let range = if c > 0 { (if a < 0 { a / c } else { a / d }, if b < 0 { b / d } else { b / c }) } else if d < 0 { (-(most / -d), most / -d) } else if a >= 0 && c >= 0 { (0, b) } else { (-most, most) };
+                let code = format!("v_big_over{signed}({l}, {r})");
+                Value::big(code.clone(), Some(range)).unless_fixed(&code, c > 0 || d < 0)
+            }
+            Op::Exp if point => match u32::try_from(c).ok().and_then(|by| a.checked_pow(by)) {
+                Some(known) => Value::big(String::new(), Some((known, known))),
+                None => return self.refuse(span, "this bigint is more than 64 bits hold, or none", None),
+            },
+            Op::Exp => return self.refuse(span, "** of bigints that are not written here is not there without a runtime", Some("multiply")),
+            Op::ZeroFillRShift => return self.refuse(span, "bigints have no >>>", Some("use >> of a u64")),
+            Op::EqEqEq | Op::EqEq | Op::NotEqEq | Op::NotEq | Op::Lt | Op::LtEq | Op::Gt | Op::GtEq => {
+                let sign = match op {
+                    Op::EqEqEq | Op::EqEq => "==",
+                    Op::NotEqEq | Op::NotEq => "!=",
+                    Op::Lt => "<",
+                    Op::LtEq => "<=",
+                    Op::Gt => ">",
+                    _ => ">=",
+                };
+                let code = match (self.holds(left, span)?, self.holds(right, span)?) {
+                    (Whole::U64, Whole::U64) => format!("(({l}) {sign} ({r}))"),
+                    _ if b <= i64::MAX.into() && d <= i64::MAX.into() => format!("((int64_t)({l}) {sign} (int64_t)({r}))"),
+                    (one, other) => format!("(v_big_compared({l}, {}, {r}, {}) {sign} 0)", one == Whole::I64, other == Whole::I64),
+                };
+                Value::new(code, Kind::Bool)
+            }
+            _ => return self.refuse(span, "this needs a runtime", None),
+        })
+    }
+
+    /// `BigInt(value)`, `Number(value)`.
+    fn made_of(&mut self, name: &str, call: &ast::CallExpr) -> Result<Value> {
+        let [value] = &*self.arguments(&call.args)? else { return self.refuse(call.span, format!("{name} is given one value here"), None) };
+        match (name, value.kind) {
+            ("BigInt", Kind::Big(..)) | ("Number", Kind::Int(..) | Kind::F64) => Ok(value.clone()),
+            ("BigInt", Kind::Int(low, high)) => Ok(Value::big(format!("(uint64_t)({})", value.code), Some((low.into(), high.into())))),
+            ("BigInt", Kind::F64) => self.refuse(call.span, "this number may be a fraction, of which there is no bigint", Some("say how it is a whole number: BigInt((...) >>> 0)")),
+            ("Number", Kind::Big(low, high)) => {
+                let whole = self.holds(value, call.span)?;
+                if low >= -i128::from(SAFE) && high <= i128::from(SAFE) {
+                    return Ok(Value::new(format!("(int64_t)({})", value.code), Kind::Int(low as i64, high as i64)));
+                }
+                self.program.fraction(self.module, call.span, "this can be more than is counted exactly".into(), "keep it a bigint, or take its last bits: Number(... & 0xffffffffn)");
+                Ok(Value::new(format!("(double)({})({})", whole.c(), value.code), Kind::F64))
+            }
+            _ => self.refuse(call.span, format!("{name} of this needs a runtime"), None),
+        }
+    }
+
+    /// `BigInt.asUintN(64, value)`, `BigInt.asIntN(64, value)`.
+    fn last_bits(&mut self, name: &str, call: &ast::CallExpr) -> Result<Value> {
+        let values = self.arguments(&call.args)?;
+        let (Some(Kind::Int(bits, same)), Some(Kind::Big(low, high)), 2) = (values.first().map(|bits| bits.kind), values.get(1).map(|value| value.kind), values.len()) else {
+            return self.refuse(call.span, format!("BigInt.{name} is given how many bits, and a bigint"), Some("for example BigInt.asUintN(64, a * b)"));
+        };
+        if bits != same || !(1..=64).contains(&bits) {
+            return self.refuse(call.args[0].expr.span(), "how many bits is a number from 1 to 64 that is written here", None);
+        }
+        let value = &values[1];
+        let (least, most) = match name {
+            "asUintN" => (0, (1_i128 << bits) - 1),
+            "asIntN" => (-(1_i128 << (bits - 1)), (1_i128 << (bits - 1)) - 1),
+            _ => return self.refuse(call.span, format!("BigInt.{name} needs a runtime"), None),
+        };
+        if low >= least && high <= most {
+            return Ok(value.clone());
+        }
+        let (code, left) = (&value.code, 64 - bits);
+        let code = match name {
+            _ if bits == 64 => code.clone(),
+            "asUintN" => format!("(({code}) & UINT64_C({most:#x}))"),
+            _ => format!("(uint64_t)((int64_t)(({code}) << {left}) >> {left})"),
+        };
+        Ok(Value::new(code, Kind::Big(least, most)))
+    }
+
     /// Values in their order, each kept when a later one does something.
     fn arguments(&mut self, arguments: &[ast::ExprOrSpread]) -> Result<Vec<Value>> {
         let mut values: Vec<(Value, usize)> = Vec::with_capacity(arguments.len());
@@ -2758,6 +3032,9 @@ impl<'p, 'a> Lower<'p, 'a> {
                 if &*object.sym == "Math" && self.find(object)?.is_none() {
                     return self.math(&name.sym, call);
                 }
+                if &*object.sym == "BigInt" && self.find(object)?.is_none() {
+                    return self.last_bits(&name.sym, call);
+                }
                 if self.held(object)?.is_none() {
                     return self.refuse(call.span, format!("{}.{} needs a runtime", object.sym, name.sym), None);
                 }
@@ -2790,6 +3067,9 @@ impl<'p, 'a> Lower<'p, 'a> {
         let found = self.program.named(self.module, &name.sym, 0);
         let function = found.and_then(|(module, name)| self.program.modules[module].functions.get(&name).copied());
         let Some(function) = function else {
+            if let "BigInt" | "Number" = &*name.sym {
+                return self.made_of(&name.sym, call);
+            }
             return self.refuse(name.span, format!("{} is no function of this program, and there is no runtime that has it", name.sym), None);
         };
         let given = self.given(function, 0, &call.args, &name.sym, call.span)?;
@@ -2962,6 +3242,22 @@ static int32_t v_word_slow(double value) {
 }
 "#),
     ("v_there", "V_INLINE uint64_t v_there(uint64_t at, size_t length) { if (at >= length) __builtin_trap(); return at; }\n"),
+    ("v_sure_add", "/* Of bigints: what the type does not hold stops the program. */\n#define v_sure_add(a, b, type) __extension__({ type v_made; if (__builtin_add_overflow(a, b, &v_made)) __builtin_trap(); v_made; })\n"),
+    ("v_sure_sub", "#define v_sure_sub(a, b, type) __extension__({ type v_made; if (__builtin_sub_overflow(a, b, &v_made)) __builtin_trap(); v_made; })\n"),
+    ("v_sure_mul", "#define v_sure_mul(a, b, type) __extension__({ type v_made; if (__builtin_mul_overflow(a, b, &v_made)) __builtin_trap(); v_made; })\n"),
+    ("v_big_left", "V_INLINE uint64_t v_big_left(uint64_t a, uint64_t by) { return by < 64 ? a << by : 0; }\n"),
+    ("v_big_right", "V_INLINE uint64_t v_big_right(uint64_t a, uint64_t by) { return by < 64 ? a >> by : 0; }\n"),
+    ("v_big_right_signed", "V_INLINE uint64_t v_big_right_signed(uint64_t a, uint64_t by) { return (uint64_t)((int64_t)a >> (by < 64 ? by : 63)); }\n"),
+    ("v_big_over", "V_INLINE uint64_t v_big_over(uint64_t a, uint64_t b) { if (!b) __builtin_trap(); return a / b; }\n"),
+    ("v_big_over_signed", "V_INLINE uint64_t v_big_over_signed(uint64_t a, uint64_t b) { if (!b) __builtin_trap(); return b == UINT64_MAX ? 0 - a : (uint64_t)((int64_t)a / (int64_t)b); }\n"),
+    ("v_big_rest", "V_INLINE uint64_t v_big_rest(uint64_t a, uint64_t b) { if (!b) __builtin_trap(); return a % b; }\n"),
+    ("v_big_rest_signed", "V_INLINE uint64_t v_big_rest_signed(uint64_t a, uint64_t b) { if (!b) __builtin_trap(); return b == UINT64_MAX ? 0 : (uint64_t)((int64_t)a % (int64_t)b); }\n"),
+    ("v_big_compared", r#"/* Two of which one may be below 0, and the other more than an int64_t. */
+V_INLINE int v_big_compared(uint64_t a, bool a_signed, uint64_t b, bool b_signed) {
+  bool a_below = a_signed && (int64_t)a < 0, b_below = b_signed && (int64_t)b < 0;
+  return a_below != b_below ? (a_below ? -1 : 1) : a < b ? -1 : a > b;
+}
+"#),
     ("v_true", "V_INLINE bool v_true(double value) { return value != 0 && value == value; }\n"),
     // To a whole number: with the library of C by its own, which is an instruction where there is one.
     ("v_trunc", r#"V_INLINE double v_trunc(double value) {

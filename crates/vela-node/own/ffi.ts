@@ -26,12 +26,12 @@ export interface Ptr<Name extends string> {
 }
 
 /** A register of the hardware: each read and write of its value is done, once and in its place. */
-export interface Register<T extends number> {
+export interface Register<T extends number | bigint> {
   value: T;
 }
 
 /** The register at an address: `register<u32>(0x09000000)`. There is one only in a program without a runtime. */
-export function register<T extends number>(address: number): Register<T> {
+export function register<T extends number | bigint>(address: number | bigint): Register<T> {
   throw new Error(`register(${address}): only a program without a runtime can have the hardware to itself`);
 }
 
@@ -49,7 +49,7 @@ export function objects<T>(of: new () => T, count: number): readonly T[] {
 }
 
 /** A value that others change too, as what handles an interrupt: each read and write of it is done. */
-export function shared<T extends number>(first: T): Register<T> {
+export function shared<T extends number | bigint>(first: T): Register<T> {
   return { value: first };
 }
 

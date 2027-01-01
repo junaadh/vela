@@ -88,6 +88,31 @@ fn the_functions_of_math_give_the_same_to_the_last_bit() {
     assert_eq!(text(&names.stdout).split_whitespace().filter(|name| *name != "U" && *name != "_GLOBAL_OFFSET_TABLE_").collect::<Vec<_>>(), Vec::<&str>::new());
 }
 
+/// Bigints of 64 bits; `big.txt` is what Node prints. What these do not hold stops the program.
+#[test]
+fn bigints_of_64_bits_give_the_same() {
+    let dir = folder("big");
+    for name in ["big.ts", "big.mjs", "big.c"] {
+        std::fs::copy(fixtures().join(name), dir.join(name)).unwrap();
+    }
+    let expected = std::fs::read_to_string(fixtures().join("big.txt")).unwrap();
+    assert_eq!(text(&vela(&dir, &["big.mjs"]).stdout), expected);
+    let made = vela(&dir, &["build", "big.ts", "--no-runtime"]);
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    cc(&dir, &["-Wall", "-Wextra", "-Werror", "big.c", "libbig.a", "-o", "big"]);
+    assert_eq!(text(&Command::new(dir.join("big")).output().unwrap().stdout), expected);
+    for which in 0..7 {
+        let output = Command::new(dir.join("big")).arg(which.to_string()).output().unwrap();
+        assert!(output.status.code().is_none() && output.stdout.is_empty(), "{which}: {output:?}");
+    }
+    assert!(vela(&dir, &["build", "big.ts", "--no-runtime", "-o", "made/program.c"]).status.success());
+    std::fs::copy(dir.join("big.h"), dir.join("made/big.h")).unwrap();
+    cc(&dir, &["-Imade", "-fsanitize=undefined", "-fno-sanitize-recover=undefined", "-ffp-contract=off", "made/program.c", "big.c", "-o", "checked"]);
+    let output = Command::new(dir.join("checked")).output().unwrap();
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), expected);
+}
+
 /// Objects, in tables and in one another, with methods and under two names; `objects.txt` is what Node prints.
 #[test]
 fn objects_are_structures_of_c() {
@@ -151,7 +176,15 @@ fn what_needs_a_runtime_is_refused_with_its_place() {
         ("export function f(a: number): number { if (a > 1) return 1; }", "a way through the function ends without a return"),
         ("export function f(a: number): number { const b = c; const c = 1; return b; }", "c is used before its declaration"),
         ("export function f(a: number): number { return g(a); }", "g is no function of this program"),
-        ("export function f(a: i64): number { return 1; }", "i64 is not a type of programs without a runtime yet"),
+        ("export function f(a: bigint): number { return 1; }", "a bigint of any size needs a runtime"),
+        ("export function f(a: i64): i64 { return a * 2n + 1n; }", "say how it is made one: BigInt.asIntN(64, ...)"),
+        ("export function f(a: i64): boolean { return a + 1n > a; }", "a bigint here may be more than 64 bits hold"),
+        ("export function f(a: i64): i64 { return a >> a; }", "a shift by less than 0 goes the other way"),
+        ("export function f(a: i64, b: i32): i64 { return a + b; }", "a bigint and a number are not mixed"),
+        ("export function f(a: i64): number { return a; }", "say that it is made one: Number(...)"),
+        ("export function f(a: number): i64 { return BigInt(a); }", "this number may be a fraction, of which there is no bigint"),
+        ("export function f(a: i64): i64 { let b = 0n; b += a; return b; }", "the type of b is not said"),
+        ("export function f(a: i64): i64 { return a >>> 1n; }", "bigints have no >>>"),
         ("export function floor(a: number): number { return a; }", "C cannot have a function named floor"),
         ("import { register } from 'vela:ffi'; const R = register<number>(1); export function f(): number { return 1; }", "a register is one of the whole types"),
         ("import { register } from 'vela:ffi'; const R = register<i32>(4); export function f(a: number): void { R.value = a; }", "this number may not be an i32"),
