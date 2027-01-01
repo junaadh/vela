@@ -113,6 +113,21 @@ fn bigints_of_64_bits_give_the_same() {
     assert_eq!(text(&output.stdout), expected);
 }
 
+/// Loops over arrays in objects whose other fields change, or may; `lists.txt` is what Node prints.
+#[test]
+fn loops_see_what_changes_in_objects() {
+    let dir = folder("lists");
+    for name in ["lists.ts", "lists.mjs", "lists.c"] {
+        std::fs::copy(fixtures().join(name), dir.join(name)).unwrap();
+    }
+    let expected = std::fs::read_to_string(fixtures().join("lists.txt")).unwrap();
+    assert_eq!(text(&vela(&dir, &["lists.mjs"]).stdout), expected);
+    let made = vela(&dir, &["build", "lists.ts", "--no-runtime"]);
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    cc(&dir, &["lists.c", "liblists.a", "-lm", "-o", "lists"]);
+    assert_eq!(text(&Command::new(dir.join("lists")).output().unwrap().stdout), expected);
+}
+
 /// Objects, in tables and in one another, with methods and under two names; `objects.txt` is what Node prints.
 #[test]
 fn objects_are_structures_of_c() {

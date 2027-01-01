@@ -1324,23 +1324,52 @@ fn mentions(name: &str, expression: &ast::Expr) -> bool {
     mentions.1
 }
 
-/// Whether `last` is the same in every round of a loop whose body is `body`: made of numbers, lengths and
-/// variables that are given no value there.
-fn settled(last: &ast::Expr, body: &ast::Stmt) -> bool {
-    match last {
-        ast::Expr::Paren(inner) => settled(&inner.expr, body),
-        ast::Expr::TsNonNull(inner) => settled(&inner.expr, body),
-        ast::Expr::Lit(ast::Lit::Num(_)) => true,
-        ast::Expr::Ident(name) => !assigns(&name.sym, [body]),
-        ast::Expr::Member(member) => member.obj.is_ident() && member.prop.as_ident().is_some_and(|name| &*name.sym == "length"),
-        ast::Expr::Bin(binary) => {
-            use ast::BinaryOp as Op;
-            matches!(binary.op, Op::Add | Op::Sub | Op::Mul | Op::Div | Op::RShift | Op::ZeroFillRShift | Op::BitAnd | Op::BitOr)
-                && settled(&binary.left, body)
-                && settled(&binary.right, body)
-        }
-        _ => false,
+/// The name that `expression` begins with, when it is that of a variable, or of a field of what has one.
+fn root(expression: &ast::Expr) -> Option<&str> {
+    match unwrapped(expression) {
+        ast::Expr::Ident(name) => Some(&name.sym),
+        ast::Expr::This(_) => Some("this"),
+        ast::Expr::Member(member) if member.prop.is_ident() => root(&member.obj),
+        _ => None,
     }
+}
+
+/// Whether the field that `member` is stays what it is in `body`: no field of that name is given another value
+/// there, and no function is called that could do so.
+fn keeps(member: &ast::MemberExpr, body: &ast::Stmt) -> bool {
+    struct Changes<'a>(&'a str, bool);
+    impl Changes<'_> {
+        fn given(&mut self, target: &ast::Expr) {
+            self.1 |= matches!(unwrapped(target), ast::Expr::Member(member) if member.prop.as_ident().is_some_and(|name| &*name.sym == self.0));
+        }
+    }
+    impl Visit for Changes<'_> {
+        fn visit_assign_expr(&mut self, assign: &ast::AssignExpr) {
+            match &assign.left {
+                ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(_)) => {}
+                ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(member)) => self.1 |= member.prop.as_ident().is_some_and(|name| &*name.sym == self.0),
+                ast::AssignTarget::Simple(ast::SimpleAssignTarget::TsNonNull(inner)) => self.given(&inner.expr),
+                _ => self.1 = true,
+            }
+            assign.visit_children_with(self);
+        }
+        fn visit_update_expr(&mut self, update: &ast::UpdateExpr) {
+            self.given(&update.arg);
+            update.visit_children_with(self);
+        }
+        fn visit_call_expr(&mut self, call: &ast::CallExpr) {
+            let known = call.callee.as_expr().and_then(|callee| callee.as_member()).and_then(|member| member.obj.as_ident());
+            self.1 |= !known.is_some_and(|name| matches!(&*name.sym, "Math" | "BigInt"));
+            call.visit_children_with(self);
+        }
+        fn visit_new_expr(&mut self, _: &ast::NewExpr) {
+            self.1 = true;
+        }
+    }
+    let Some(name) = member.prop.as_ident().filter(|_| root(&member.obj).is_some()) else { return false };
+    let mut changes = Changes(&name.sym, false);
+    body.visit_with(&mut changes);
+    !changes.1
 }
 
 /// The elements of arrays that `body` has, where `index` is a loop's counter.
@@ -1348,13 +1377,18 @@ fn indexed(index: &str, body: &ast::Stmt) -> Indexed {
     struct Finds<'a>(&'a str, Indexed);
     impl Visit for Finds<'_> {
         fn visit_member_expr(&mut self, member: &ast::MemberExpr) {
-            if let (ast::Expr::Ident(array), ast::MemberProp::Computed(at)) = (&*member.obj, &member.prop) {
-                if matches!(unwrapped(&at.expr), ast::Expr::Ident(name) if &*name.sym == self.0) {
-                    if !self.1.arrays.iter().any(|known| known.sym == array.sym) {
-                        self.1.arrays.push(array.clone());
+            if let (Some(_), ast::MemberProp::Computed(at)) = (root(&member.obj), &member.prop) {
+                match &*member.obj {
+                    ast::Expr::Ident(array) if matches!(unwrapped(&at.expr), ast::Expr::Ident(name) if &*name.sym == self.0) => {
+                        if !self.1.arrays.iter().any(|known| known.sym == array.sym) {
+                            self.1.arrays.push(array.clone());
+                        }
                     }
-                } else if !self.1.places.iter().any(|(known, place)| known.sym == array.sym && place.eq_ignore_span(&at.expr)) {
-                    self.1.places.push((array.clone(), (*at.expr).clone()));
+                    array => {
+                        if !self.1.places.iter().any(|(known, place)| known.eq_ignore_span(array) && place.eq_ignore_span(&at.expr)) {
+                            self.1.places.push((array.clone(), (*at.expr).clone()));
+                        }
+                    }
                 }
             }
             member.visit_children_with(self);
@@ -1402,11 +1436,20 @@ struct Indexed {
     /// Those that have the loop's counter for an index.
     arrays: Vec<ast::Ident>,
     /// Other indexes, and of which array.
-    places: Vec<(ast::Ident, ast::Expr)>,
+    places: Vec<(ast::Expr, ast::Expr)>,
     /// The names that it declares, and what each always is when that is known.
     names: HashMap<String, Option<ast::Expr>>,
     /// It has loops in it.
     loops: bool,
+}
+
+/// An element of an array that a loop is known to have.
+struct Within {
+    array: ast::Expr,
+    /// It in C.
+    local: Local,
+    place: ast::Expr,
+    line: Line,
 }
 
 /// A whole number that goes up or down evenly with a loop's counter: in C what it is in the first round and in the
@@ -1471,8 +1514,7 @@ struct Lower<'p, 'a> {
     out: String,
     numbers: usize,
     loops: Vec<Loop>,
-    /// The indexes of arrays, by their names in C, that are known to be in them, and what they are as whole numbers.
-    within: Vec<(String, ast::Expr, String)>,
+    within: Vec<Within>,
     /// The bytes of the arrays made.
     made: i64,
     /// It is outside functions: what is made there is there from the start, and for good.
@@ -2145,6 +2187,31 @@ impl<'p, 'a> Lower<'p, 'a> {
         Ok(Some((format!("*(volatile {} *)(uintptr_t)({code})", whole.c()), whole)))
     }
 
+    /// Whether `last` is the same in each round of a loop with this body.
+    fn settled(&mut self, last: &ast::Expr, body: &ast::Stmt) -> bool {
+        match unwrapped(last) {
+            ast::Expr::Lit(ast::Lit::Num(_)) => true,
+            ast::Expr::Ident(name) => !assigns(&name.sym, [body]),
+            ast::Expr::Member(member) => {
+                // An array's length is that for good; a field can have that name too.
+                let length = member.prop.as_ident().is_some_and(|name| &*name.sym == "length") && root(&member.obj).is_some() && {
+                    let told = self.program.problems.len();
+                    let (array, _) = self.apart(|lower| lower.array_of(&member.obj));
+                    self.program.problems.truncate(told);
+                    matches!(array, Ok(Some(Local { kind: Kind::Array(_), .. })))
+                };
+                length || keeps(member, body)
+            }
+            ast::Expr::Bin(binary) => {
+                use ast::BinaryOp as Op;
+                matches!(binary.op, Op::Add | Op::Sub | Op::Mul | Op::Div | Op::RShift | Op::ZeroFillRShift | Op::BitAnd | Op::BitOr)
+                    && self.settled(&binary.left, body)
+                    && self.settled(&binary.right, body)
+            }
+            _ => false,
+        }
+    }
+
     /// What the counter of a loop is, when that is a whole number in a known range.
     fn counter(&mut self, of: &ast::ForStmt) -> Option<Counter> {
         let Some(ast::VarDeclOrExpr::VarDecl(declaration)) = &of.init else { return None };
@@ -2205,7 +2272,7 @@ impl<'p, 'a> Lower<'p, 'a> {
             .flatten()
             .and_then(|array| self.held(&array).ok().flatten())
             .map(|array| array.c);
-        let settled = (step > 0 && low >= 0 && settled(&test.right, &of.body)).then_some(step);
+        let settled = (step > 0 && low >= 0 && self.settled(&test.right, &of.body)).then_some(step);
         Some(Counter { name: name.to_owned(), body, all, below, settled, reaches: test.op == ast::BinaryOp::LtEq })
     }
 
@@ -2330,14 +2397,15 @@ impl<'p, 'a> Lower<'p, 'a> {
             let within = self.within.len();
             if !places.is_empty() {
                 let _ = writeln!(self.out, "const int64_t last{number} = all{number} - 1;\nbool sure{number} = true;");
-                for (array, place, Line { first, last, any, by }, code) in places {
+                for (one, code) in places {
                     self.out.push_str(&code);
-                    let _ = match by {
+                    let (Line { first, last, by, .. }, array) = (&one.line, &one.local.c);
+                    let _ = match *by {
                         // As far as it has elements.
                         Some(by) if by > 0 => writeln!(self.out, "sure{number} &= {first} >= 0;\nif (sure{number}) {{ const int64_t fit = {c} + ((int64_t){array}_length - {first} + {}) / {by}; if (fit < all{number}) all{number} = fit; }}", by - 1),
                         _ => writeln!(self.out, "sure{number} &= {first} >= 0 && {first} < (int64_t){array}_length && {last} >= 0 && {last} < (int64_t){array}_length;"),
                     };
-                    self.within.push((array, place, any));
+                    self.within.push(one);
                 }
                 let _ = writeln!(self.out, "if (!sure{number}) all{number} = {c};");
             }
@@ -2375,16 +2443,20 @@ impl<'p, 'a> Lower<'p, 'a> {
         Ok(())
     }
 
-    /// Of `places` in the loop `number`, whose counter is `name`, those that go up or down evenly: the array's name in
-    /// C, the index, its line, and what has to be done first for that.
-    #[allow(clippy::type_complexity)]
-    fn lines(&mut self, places: Vec<(ast::Ident, ast::Expr)>, names: &HashMap<String, Option<ast::Expr>>, name: &str, c: &str, number: usize, body: &ast::Stmt) -> Result<Vec<(String, ast::Expr, Line, String)>> {
+    /// Of `places` in the loop `number`, whose counter is `name`, those that go up or down evenly, and what has to be
+    /// done first for each.
+    fn lines(&mut self, places: Vec<(ast::Expr, ast::Expr)>, names: &HashMap<String, Option<ast::Expr>>, name: &str, c: &str, number: usize, body: &ast::Stmt) -> Result<Vec<(Within, String)>> {
         let mut lines = Vec::new();
         for (array, place) in places {
-            let Some(Local { c: array, kind: Kind::Array(_), .. }) = self.held(&array)?.filter(|_| !names.contains_key(&*array.sym)) else { continue };
-            let (line, code) = self.apart(|lower| lower.line(&place, names, (name, c, number), body));
-            if let Some(line) = line {
-                lines.push((array, place, line, code));
+            if root(&array).is_none_or(|name| names.contains_key(name)) {
+                continue;
+            }
+            let (made, code) = self.apart(|lower| {
+                let local = lower.array_of(&array)?.filter(|local| matches!(local.kind, Kind::Array(_)));
+                Ok(local.zip(lower.line(&place, names, (name, c, number), body)))
+            });
+            if let Some((local, line)) = made? {
+                lines.push((Within { array, local, place, line }, code));
             }
         }
         Ok(lines)
@@ -2442,13 +2514,11 @@ impl<'p, 'a> Lower<'p, 'a> {
             }
             ast::Expr::Lit(_) => written(expression).map(|known| Line::still(format!("INT64_C({known})"))),
             ast::Expr::Ident(_) | ast::Expr::Member(_) => {
-                let of = match expression {
-                    ast::Expr::Ident(ident) => ident,
-                    // Only a length stays what it is.
-                    ast::Expr::Member(member) if member.prop.as_ident().is_some_and(|name| &*name.sym == "length") => member.obj.as_ident().filter(|array| !names.contains_key(&*array.sym))?,
-                    _ => return None,
+                let stays = match expression {
+                    ast::Expr::Ident(ident) => !assigns(&ident.sym, [body]),
+                    _ => root(expression).is_some_and(|name| !names.contains_key(name)) && self.settled(expression, body),
                 };
-                if assigns(&of.sym, [body]) {
+                if !stays {
                     return None;
                 }
                 let (told, fractions) = (self.program.problems.len(), self.program.fractions.len());
@@ -2457,6 +2527,12 @@ impl<'p, 'a> Lower<'p, 'a> {
                 self.program.fractions.truncate(fractions);
                 let value = value.ok().filter(|_| before.is_empty())?;
                 match value.kind {
+                    // For C, what is written to an array could change a field.
+                    Kind::Int(low, high) if low != high && expression.is_member() => {
+                        let made = format!("t{}", self.number());
+                        let _ = writeln!(self.out, "const int64_t {made} = {};", value.code);
+                        Some(Line::still(made))
+                    }
                     Kind::Int(..) => Some(Line::still(format!("({})", value.code))),
                     Kind::F64 => {
                         let made = format!("t{}", self.number());
@@ -2641,9 +2717,9 @@ impl<'p, 'a> Lower<'p, 'a> {
         Ok(())
     }
 
-    /// The array and the index of `array[index]`, and whether it is known to have that.
-    fn place(&mut self, member: &ast::MemberExpr) -> Result<(Local, Element, Value, bool)> {
-        let array = match &*member.obj {
+    /// The array that `expression` names.
+    fn array_of(&mut self, expression: &ast::Expr) -> Result<Option<Local>> {
+        Ok(match expression {
             ast::Expr::Ident(name) => self.held(name)?,
             ast::Expr::Member(inner) => match self.field(inner)? {
                 // By a name of its own, as others have.
@@ -2657,7 +2733,22 @@ impl<'p, 'a> Lower<'p, 'a> {
                 _ => None,
             },
             _ => None,
-        };
+        })
+    }
+
+    /// The array and the index of `array[index]`, and whether it is known to have that.
+    fn place(&mut self, member: &ast::MemberExpr) -> Result<(Local, Element, Value, bool)> {
+        if let ast::MemberProp::Computed(computed) = &member.prop
+            && let Some(one) = self.within.iter().find(|one| one.place.eq_ignore_span(&computed.expr) && one.array.eq_ignore_span(&member.obj))
+            && let Kind::Array(element) = one.local.kind
+        {
+            let (local, index) = (one.local.clone(), Value::new(one.line.any.clone(), Kind::Int(0, LONGEST)));
+            // Another can have its name in a block.
+            if !matches!(&*member.obj, ast::Expr::Ident(name) if self.held(name)?.is_none_or(|held| held.c != local.c)) {
+                return Ok((local, element, index, true));
+            }
+        }
+        let array = self.array_of(&member.obj)?;
         let Some((array, Kind::Array(element))) = array.map(|array| (array.clone(), array.kind)) else {
             return self.refuse(member.obj.span(), "this is no typed array, nor an object of a class of this program", None);
         };
@@ -2672,9 +2763,6 @@ impl<'p, 'a> Lower<'p, 'a> {
             ast::Expr::Ident(name) => self.find(name)?,
             _ => None,
         };
-        if let Some((_, _, whole)) = self.within.iter().find(|(c, place, _)| *c == array.c && place.eq_ignore_span(&computed.expr)) {
-            return Ok((array, element, Value::new(whole.clone(), Kind::Int(0, LONGEST)), true));
-        }
         let size = self.program.sizes.get(&array.c).copied();
         let inside = matches!((index.kind, size), (Kind::Int(low, high), Some(size)) if low >= 0 && high < size);
         let known = inside || counter.is_some_and(|counter| counter.below.contains(&array.c));
