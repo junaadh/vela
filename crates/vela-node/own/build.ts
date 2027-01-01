@@ -63,7 +63,10 @@ export interface Step<N extends string = string> {
   readonly run: readonly string[] | ((given: StepGiven) => unknown);
   /** Files, folders and globs that the step reads. */
   readonly inputs?: readonly string[];
-  /** What it writes. A step without any runs each time. */
+  /**
+   * What it writes, which makes it a part of the build. A step without any is a command: it runs each time it
+   * is asked for, as `vela build name`, or needed.
+   */
   readonly outputs?: readonly string[];
   /** Variables it sees besides PATH, HOME and TMPDIR. */
   readonly env?: readonly string[];
@@ -230,9 +233,8 @@ export interface Asked {
   readonly release: boolean;
   /** `name=value`, or the name of an option that is on or off. */
   readonly set: readonly string[];
-  /** The executables to make, and the steps of `--step`; all if neither names one. */
+  /** The executables to make and the steps to run. If there are none: all but the steps that have to be asked for. */
   readonly names: readonly string[];
-  readonly steps: readonly string[];
   /** Options, generated modules and steps, and no executable. */
   readonly prepare: boolean;
   readonly target: Given['target'];
@@ -805,22 +807,23 @@ class Reader {
 
   /** The tasks that are asked for and those they wait for, in the order to do them. */
   asked(tasks: readonly Task[], asked: Asked, generates: boolean, used: string[]): Task[] {
-    const named = (kind: Task['kind'], names: readonly string[]): Task[] => {
-      const all = ArrayPrototypeFilter(tasks, (task: Task) => task.kind === kind);
-      const known = ArrayPrototypeMap(all, (task: Task) => task.name);
-      for (let i = 0; i < names.length; i++) {
-        if (ArrayPrototypeIncludes(known, names[i]!)) {
-          ArrayPrototypePush(used, names[i]!);
-          continue;
-        }
-        if (asked.several) continue;
-        const what = kind === 'step' ? 'step' : 'executable';
-        this.wrong(`there is no ${what} ${names[i]}: ${known.length === 0 ? `there are no ${what}s` : `there are ${listed(known)}`}`);
+    const { names } = asked;
+    const all = names.length === 0;
+    // What writes nothing that it says is not a part of anything.
+    const isCommand = (task: Task): boolean => task.kind === 'step' && task.outputs.length === 0;
+    const nameable = ArrayPrototypeFilter(tasks, (task: Task) => task.kind === 'step' || task.kind === 'executable');
+    const known = ArrayPrototypeMap(nameable, (task: Task) => task.name);
+    for (let i = 0; i < names.length; i++) {
+      if (ArrayPrototypeIncludes(known, names[i]!)) ArrayPrototypePush(used, names[i]!);
+      else if (!asked.several) {
+        this.wrong(`there is no step or executable ${names[i]}: ${known.length === 0 ? 'there are none' : `there are ${listed(known)}`}`);
       }
-      return ArrayPrototypeFilter(all, (task: Task) => ArrayPrototypeIncludes(names, task.name));
-    };
-    const all = asked.names.length === 0 && asked.steps.length === 0;
-    let roots = all ? tasks : [...named('step', asked.steps), ...named('executable', asked.names)];
+    }
+    const named = ArrayPrototypeFilter(nameable, (task: Task) => ArrayPrototypeIncludes(names, task.name));
+    let roots = all ? ArrayPrototypeFilter(tasks, (task: Task) => !isCommand(task)) : named;
+    if (all && roots.length === 0 && known.length > 0 && !generates && !asked.prepare && !asked.dependency && !asked.several && asked.dependencies.length === 0) {
+      this.wrong(`its steps have no outputs, and so run only when they are asked for, as \`vela build ${known[0]}\`: there are ${listed(known)}`);
+    }
     if (this.problems.length > 0) return [];
 
     const needing = new SafeMap<Task, boolean>();
@@ -834,10 +837,10 @@ class Reader {
     };
     if (asked.dependency || (!all && asked.depended)) {
       // What the packages that depend on it can use. What a generated module reads cannot be known,
-      // so with one every step may be needed.
+      // so with one every step that writes may be needed.
       const used = ArrayPrototypeFilter(tasks, (task: Task) =>
-        task.kind === 'native' || (generates && task.kind === 'step' && !needsExecutable(task)));
-      roots = asked.dependency ? [...used, ...named('step', asked.steps)] : [...used, ...roots];
+        task.kind === 'native' || (generates && task.kind === 'step' && !isCommand(task) && !needsExecutable(task)));
+      roots = [...used, ...named];
     }
     const done = new SafeSet<Task>();
     const order: Task[] = [];
@@ -856,11 +859,10 @@ class Reader {
       }
     }
     if (!asked.prepare && !asked.dependency) return order;
-    for (let i = 0; i < asked.steps.length; i++) {
-      for (let j = 0; j < order.length; j++) {
-        if (order[j]!.name === asked.steps[i] && needsExecutable(order[j]!)) {
-          this.wrong(`--step ${asked.steps[i]} needs an executable, which --prepare does not build, nor a build for a dependent`);
-        }
+    for (let i = 0; i < named.length; i++) {
+      const task = named[i]!;
+      if (task.kind === 'step' && needsExecutable(task)) {
+        this.wrong(`${task.name} needs an executable, which --prepare does not build, nor a build for a dependent`);
       }
     }
     return ArrayPrototypeFilter(order, (task: Task) => task.kind !== 'executable' && !needsExecutable(task));

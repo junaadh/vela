@@ -60,7 +60,6 @@ impl Package {
 /// What the command line asks of the build files.
 pub struct Asked<'a> {
     pub names: &'a [String],
-    pub steps: &'a [String],
     pub set: &'a [String],
     pub packages: &'a [String],
     pub release: bool,
@@ -155,7 +154,6 @@ pub fn packages(asked: &Asked) -> Result<i32, Error> {
         "packages": asked.packages,
         "all": all,
         "names": asked.names,
-        "steps": asked.steps,
         "set": asked.set,
         "release": asked.release,
         "prepare": asked.prepare,
@@ -201,7 +199,6 @@ pub fn packages(asked: &Asked) -> Result<i32, Error> {
             "release": asked.release,
             "set": ours(asked.set),
             "names": ours(asked.names),
-            "steps": ours(asked.steps),
             "prepare": asked.prepare,
             "dependency": !member.asked,
             "several": found.several,

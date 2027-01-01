@@ -16,16 +16,14 @@ use vela_sys::embedded::{self, Application, Extension, Kind, ROOT, Tree};
 /// What to make, and of what.
 #[derive(clap::Args)]
 pub struct Program {
-    /// The program's main file, or the names of executables in the build file that package.json names
-    /// (`"vela": { "build": "./build.ts" }`): all of them if there is nothing here.
+    /// The program's main file, or the names of executables and steps in the build file that package.json
+    /// names (`"vela": { "build": "./build.ts" }`). If there is nothing here: all executables, and the
+    /// steps that say what they write.
     #[arg(value_name = "FILE_OR_NAME", value_hint = clap::ValueHint::FilePath)]
     what: Vec<String>,
     /// Build this package of the workspace.
     #[arg(short = 'p', long = "package", value_name = "NAME", conflicts_with_all = ["output", "include", "node_options", "conditions", "runtime"])]
     package: Vec<String>,
-    /// Run a step of the build file, and what it needs.
-    #[arg(long, value_name = "NAME", conflicts_with_all = ["output", "include", "node_options", "conditions", "runtime"])]
-    step: Vec<String>,
     /// Generate the build file's modules and run its steps, and build no executable.
     #[arg(long, conflicts_with_all = ["output", "include", "node_options", "conditions", "runtime"])]
     prepare: bool,
@@ -71,7 +69,7 @@ pub struct Program {
     stand_in: Vec<PathBuf>,
     /// Make a library for C of what the file exports, with no runtime in it: a strict part of TypeScript
     /// (docs/bare.md). `--output` ends in .a (unless given), .o, .c, or .so or .dylib.
-    #[arg(long, conflicts_with_all = ["include", "node_options", "link_whole", "runtime", "release", "prepare", "set", "step", "package"])]
+    #[arg(long, conflicts_with_all = ["include", "node_options", "link_whole", "runtime", "release", "prepare", "set", "package"])]
     no_runtime: bool,
     /// The `vela` that runs the program, for another system: this one unless given.
     #[arg(long, value_name = "VELA", value_hint = clap::ValueHint::FilePath)]
@@ -227,14 +225,13 @@ pub fn compile(program: &Program, mut options: Vec<String>, style: Style) -> Res
         return crate::cli::build::packages(&crate::cli::build::Asked {
             packages: &program.package,
             names: &program.what,
-            steps: &program.step,
             set: &program.set,
             release: program.release,
             prepare: program.prepare,
         });
     };
-    if program.release || program.prepare || !program.set.is_empty() || !program.step.is_empty() || !program.package.is_empty() {
-        return Err("--release, --set, --step, --prepare and --package are for a build file, and not for a file".into());
+    if program.release || program.prepare || !program.set.is_empty() || !program.package.is_empty() {
+        return Err("--release, --set, --prepare and --package are for a build file, and not for a file".into());
     }
     let main = vela_front::resolve_main(file);
     if !main.is_file() {

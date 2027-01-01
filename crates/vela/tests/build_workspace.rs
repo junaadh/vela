@@ -77,7 +77,7 @@ fn three(name: &str) -> PathBuf {
         let step = step(name);
         build_file(&format!("{{
   options: {{ flavour: ['{name}', 'other'], level: 1 }},
-  steps: {{ {name}step: {{ run: {step} }} }},
+  steps: {{ {name}step: {{ run: {step}, outputs: ['../../log'] }} }},
   generate: {{ '#made': ({{ options, mode }}) => ({{ made: [options.flavour, options.level, mode].join(' ') }}) }},
   {executable}
 }}"))
@@ -142,14 +142,14 @@ fn the_root_of_a_workspace_builds_all_of_it() {
     built(&dir, &["build", "tool", "--set", "level=3"]);
     assert_eq!(ran(&dir), ["core", "ui"]);
     assert!(dir.join("packages/core/dist/tool").exists());
-    built(&dir, &["build", "--step", "uistep"]);
+    built(&dir, &["build", "uistep"]);
     assert_eq!(ran(&dir), ["core", "ui"]);
     // A package of the workspace without a build file is not the root.
     put(&dir, "packages/plain/package.json", r#"{ "name": "plain" }"#);
     assert!(refused(&dir.join("packages/plain"), &["build"]).contains("no package.json here names a build file"));
     ran(&dir);
-    let said = refused(&dir, &["build", "gone", "--step", "none", "--set", "lost=1"]);
-    for problem in ["there is no executable gone", "there is no step none", "there is no option of --set lost=1"] {
+    let said = refused(&dir, &["build", "gone", "none", "--set", "lost=1"]);
+    for problem in ["there is no step or executable gone", "there is no step or executable none", "there is no option of --set lost=1"] {
         assert!(said.contains(&format!("{problem} in the packages that are built")), "{said}");
     }
     assert_eq!(ran(&dir), Vec::<String>::new(), "nothing ran");
@@ -259,7 +259,7 @@ fn a_build_file_adds_to_the_bin() {
     built(&dir, &["build"]);
     assert_eq!(says(dir.join("out/app")) + &says(dir.join("dist/renamed")) + &says(dir.join("dist/other")), "app\ntool\nother\n");
     assert!(!dir.join("dist/app").exists() && !dir.join("dist/tool").exists());
-    assert!(refused(&dir, &["build", "gone"]).contains("there is no executable gone: there are app, renamed, other"));
+    assert!(refused(&dir, &["build", "gone"]).contains("there is no step or executable gone: there are app, renamed, other"));
 }
 
 #[test]
@@ -309,7 +309,7 @@ fn what_is_trusted_is_the_folder_that_the_name_finds() {
     };
     let dir = folder("trusted", &[
         ("package.json", &app("trusted")),
-        ("build.ts", &build_file("{ steps: { app: { run: ['/bin/sh', '-c', 'echo app >> log'] } } }")),
+        ("build.ts", &build_file("{ steps: { app: { run: ['/bin/sh', '-c', 'echo app >> log'], outputs: ['log'] } } }")),
         ("node_modules/trusted/package.json", &manifest("trusted", "")),
         ("node_modules/trusted/build.ts", &says("right", 2)),
         // One that gives itself the trusted name.
@@ -371,7 +371,7 @@ fn a_workspace_says_options_and_defaults_for_its_packages() {
     let step = step("root").replace("../../", "");
     put(&dir, "build.ts", &format!("import {{ defineBuild, defineWorkspace }} from 'vela:build';
 export const workspace = defineWorkspace({{ options: {{ level: 9 }} }});
-export default defineBuild({{ options: {{ level: 0 }}, steps: {{ rootstep: {{ run: {step} }} }} }});"));
+export default defineBuild({{ options: {{ level: 0 }}, steps: {{ rootstep: {{ run: {step}, outputs: ['log'] }} }} }});"));
     ran(&dir);
     built(&dir, &["build"]);
     assert_eq!(ran(&dir), ["core", "ui", "root"]);
@@ -384,9 +384,9 @@ fn pnpm_says_the_packages_in_its_own_file() {
         ("package.json", r#"{ "name": "root" }"#),
         ("pnpm-workspace.yaml", "# all of them\npackages:\n  - 'libs/**' # nested\n  - \"!libs/old\"\ncatalog:\n  - nothing/*\n"),
         ("libs/a/package.json", &manifest("a", "")),
-        ("libs/a/build.ts", &build_file(&format!("{{ steps: {{ a: {{ run: {} }} }} }}", step("a")))),
+        ("libs/a/build.ts", &build_file(&format!("{{ steps: {{ a: {{ run: {}, outputs: ['../../log'] }} }} }}", step("a")))),
         ("libs/deep/b/package.json", &manifest("b", "")),
-        ("libs/deep/b/build.ts", &build_file("{ steps: { b: { run: ['/bin/sh', '-c', 'echo b >> ../../../log'] } } }")),
+        ("libs/deep/b/build.ts", &build_file("{ steps: { b: { run: ['/bin/sh', '-c', 'echo b >> ../../../log'], outputs: ['../../../log'] } } }")),
         ("libs/old/package.json", &manifest("old", "")),
         ("libs/old/build.ts", "throw new Error('left out');"),
     ]);
@@ -398,7 +398,7 @@ fn pnpm_says_the_packages_in_its_own_file() {
 fn a_build_file_from_outside_the_workspace_runs_only_if_the_root_says_so() {
     let dir = folder("trust", &[
         ("package.json", r#"{ "name": "app", "vela": { "build": "./build.ts" }, "dependencies": { "plain": "*" } }"#),
-        ("build.ts", &build_file("{ steps: { app: { run: ['/bin/sh', '-c', 'echo app >> log'] } } }")),
+        ("build.ts", &build_file("{ steps: { app: { run: ['/bin/sh', '-c', 'echo app >> log'], outputs: ['log'] } } }")),
         // One without a build file, whose own dependency has one.
         ("node_modules/plain/package.json", r#"{ "name": "plain", "dependencies": { "native-thing": "*" } }"#),
         ("node_modules/native-thing/package.json", &manifest("native-thing", "")),
@@ -436,7 +436,7 @@ fn a_step_of_a_direct_dependency_can_be_waited_for() {
     let server = dir.join("apps/server");
     let needing = |name: &str| {
         put(&dir, "packages/ui/build.ts", &build_file(&format!(
-            "{{ steps: {{ pack: {{ needs: ['{name}'], run: {} }} }}, generate: {{ '#made': () => ({{ made: 'ui' }}) }} }}", step("pack"))));
+            "{{ steps: {{ pack: {{ needs: ['{name}'], run: {}, outputs: ['../../log'] }} }}, generate: {{ '#made': () => ({{ made: 'ui' }}) }} }}", step("pack"))));
         put(&dir, "apps/server/build.ts", &build_file("{ generate: { '#made': () => ({ made: 's' }) }, executables: { server: { main: 'main.ts' } } }"));
     };
     needing("core#shaders");
@@ -449,7 +449,7 @@ fn a_step_of_a_direct_dependency_can_be_waited_for() {
     assert!(refused(&server, &["build"]).contains("packages/ui/build.ts: steps.pack.needs: core has no step gone"));
     assert!(ran(&dir).is_empty(), "nothing ran");
     needing("core#shaders");
-    put(&dir, "apps/server/build.ts", &build_file("{ steps: { s: { needs: ['core#shaders'], run: ['true'] } } }"));
+    put(&dir, "apps/server/build.ts", &build_file("{ steps: { s: { needs: ['core#shaders'], run: ['true'], outputs: ['s'] } } }"));
     assert!(refused(&server, &["build"]).contains("steps.s.needs: core is not a direct dependency"));
 }
 
@@ -470,19 +470,19 @@ fn globs_stop_at_a_package_inside_and_a_step_cannot_build_what_is_being_built() 
   } }, named: { run: async ({ glob }) => console.log('named', (await glob('inner/*.ts')).join(), (await glob('inner/**/*.ts')).join()) } },
 }"));
     // A pattern that names the package reaches into it.
-    assert!(built(&dir, &["build"]).contains("named inner/c.ts inner/c.ts\n"));
+    assert!(built(&dir, &["build", "list", "named"]).contains("named inner/c.ts inner/c.ts\n"));
     assert_eq!(std::fs::read_to_string(dir.join("list")).unwrap(), "build.ts,src/a.ts,src/typed/b.ts");
     put(&dir, "inner/c.ts", "changed");
     assert!(built(&dir, &["build"]).contains("list: skipped"), "it is not an input");
 
     put(&dir, "build.ts", &build_file("{ steps: { again: { run: ['vela', 'build'] } } }"));
-    let said = refused(&dir, &["build"]);
+    let said = refused(&dir, &["build", "again"]);
     assert!(said.contains("outer is being built: a step of it runs `vela build`"), "{said}");
     put(&dir, "build.ts", &build_file("{ steps: { again: { run: async () => {
   const { execFileSync } = await import('node:child_process');
   execFileSync('vela', ['build'], { stdio: 'inherit' });
 } } } }"));
-    assert!(refused(&dir, &["build"]).contains("outer is being built"));
+    assert!(refused(&dir, &["build", "again"]).contains("outer is being built"));
 }
 
 #[test]

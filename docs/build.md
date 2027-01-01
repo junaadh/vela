@@ -51,7 +51,7 @@ export default defineBuild({
 vela build                                # all executables of the package around this folder
 vela build server --release               # one of them
 vela build --set channel=beta --set trace # with options
-vela build --step css                     # a step and what it needs
+vela build css                            # a step and what it needs
 vela build --prepare                      # options, generated modules and steps, no executable
 vela build -p @acme/server                # a package of the workspace, from anywhere in it
 ```
@@ -127,7 +127,8 @@ call of its own, a CommonJS file with `import()`, and a `Function` that is reach
 ```ts
 steps: {
   css: { run: ['tailwindcss', '-i', 'src/app.css', '-o', 'dist/app.css'], inputs: ['src/**/*.css'], outputs: ['dist/app.css'] },
-  sign: { needs: ['server'], run: ['codesign', '-f', '-s', '-', 'dist/server'] },
+  sign: { needs: ['server'], run: ['codesign', '-f', '-s', '-', 'dist/server'], outputs: ['dist/server'] },
+  start: { needs: ['server'], run: ['dist/server'] },
   data: { outputs: ['data/all.json'], env: ['API_URL'], run: async ({ glob, read, mode, target, options }) => { /* ... */ } },
 },
 ```
@@ -143,14 +144,16 @@ two steps with one output and circles are told before anything runs. Steps run o
 fails stops the build, and one that did not write its `outputs` has failed. A step that waits for another by
 its files does so only if the pattern of one matches the other, or names a folder that holds it.
 
-**What runs.** `vela build` runs all steps and builds all executables. Naming executables, or `--step`, runs
-only what they need. `--prepare` leaves out the executables and the steps that need one.
+**What runs.** `vela build` builds all executables and runs the steps that have `outputs`, which are parts of
+what is built. A step without them is a command, such as `start` above: it runs when it is named, `vela build start`,
+or when something that is built has it in its `needs`. Naming steps and executables, which share their names, does
+those and what they need. `--prepare` leaves out the executables and the steps that need one.
 
 **Skipping.** A step is skipped, and says so, when its key is the same and its outputs are as it left them.
 The key is the content of its `inputs`, its command, the values of its `env`, the keys of the steps it needs
 and Vela's version. A function's key also has the build file and the files it imports, the options, `mode` and
 `target`; what it read with `read` and `glob` has to be the same too (`node:fs` is not seen). A step
-without `outputs` runs each time. What is kept is in `.vela/cache`.
+without `outputs` is never skipped. What is kept is in `.vela/cache`.
 
 **Code made from text.** An executable built with `optimize.native: 'only'` refuses `eval` and `new Function`, but
 for [texts that are known](#functions-made-from-written-text), and the build names the places it finds. A step can write that code to a module instead, which the program imports and
@@ -181,7 +184,7 @@ generate: { '#routes': async ({ glob }) => ({ routes: await glob('src/routes/*.t
 The object a function returns is written to `.vela/gen/routes.ts`, one export for each field, the values as
 JSON; a value that is not JSON is an error. `package.json` maps the name: `"#routes": "./.vela/gen/routes.ts"`.
 A module that is as it was is not written again. The functions run at every build. What one reads cannot be
-known before, so they run after all steps that need no executable, and before the first executable; a step
+known before, so they run after all those steps that need no executable, and before the first executable; a step
 whose `inputs` match a generated module has them run before it. A build of one executable runs only the steps
 it needs: one whose output only `generate` reads is named in the executable's `needs`.
 
@@ -212,7 +215,7 @@ A build does the builds of the packages in `dependencies` first, each once, in t
 another; `devDependencies` are not built. A dependency that is a package of the workspace has to be
 installed. Of a dependency only what others can use is made: its options,
 generated modules and C libraries, and the steps these need. A dependency that generates a module has all
-its steps run that need no executable, as what a module reads cannot be known. A circle is an error.
+its steps with `outputs` run that need no executable, as what a module reads cannot be known. A circle is an error.
 
 A dependency from outside the workspace, with a build file, runs only if the root's `package.json` allows
 it by name: `"vela": { "trustedDependencies": ["some-gpu"] }`. What is trusted is the folder that Node finds for that
@@ -225,7 +228,7 @@ packages cannot be named.
 The root of a workspace is the nearest folder, this one or above, whose `package.json` has `workspaces` or
 is beside a `pnpm-workspace.yaml`. `vela build` there builds all its packages that have a build file, and
 the root's if that is a `defineBuild`. `-p name` (`--package`, repeatable) picks packages from anywhere in
-it. With several, a name, `--step` or `--set` need only be of one of them. When more than one package is
+it. With several, a name or `--set` need only be of one of them. When more than one package is
 built, dependencies included, all their build files are first evaluated in one process and planned, and what
 is wrong in any is told before anything runs; each is evaluated again when it is built. `--set` is for the packages that
 are asked for, and not for their dependencies.

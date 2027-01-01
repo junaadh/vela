@@ -102,10 +102,11 @@ fn what_is_wrong_in_a_build_file_is_told_before_anything_is_built() {
         ("{ executables: { a: {} } }", &[], "executables.a.main is not a text"),
         ("{ executables: { a: null } }", &[], "executables.a is not an object"),
         ("{ executables: { a: { main: 'main.ts', output: 'x' }, b: { main: 'main.ts', output: 'x' } } }", &[], "executables.b and executables.a have the same output, x"),
-        ("{ executables: { a: { main: 'main.ts' } } }", &["c"], "there is no executable c: there are a"),
+        ("{ executables: { a: { main: 'main.ts' } } }", &["c"], "there is no step or executable c: there are a"),
         ("{ extends: 5 }", &[], "extends is not a list of texts"),
         ("{ executables: { a: { main: 'main.ts' } }, optimize: { native: 'all' } }", &[], "optimize.native is one of true, false, only"),
         ("{}", &[], "it names no executables"),
+        ("{ steps: { a: { run: ['true'] }, b: { run: ['true'] } } }", &[], "its steps have no outputs, and so run only when they are asked for, as `vela build a`: there are a, b"),
         ("{ options: { mode: true } }", &[], "options.mode: an option cannot have this name"),
         ("{ options: { a: [] } }", &[], "options.a is not"),
         ("{ options: { a: ['x', 'y'] } }", &["--set", "a=z"], "--set a=z: it is one of x, y"),
@@ -167,16 +168,18 @@ fn step(name: &str, rest: &str) -> String {
 #[test]
 fn steps_run_in_the_order_their_files_and_needs_give() {
     let dir = folder("order", &[("package.json", MANIFEST), ("main.ts", "console.log('main');"), ("in.txt", "text")]);
-    let (first, second, sign, other) = (
+    let (first, second, sign, other, start) = (
         step("first", "mkdir -p mid && cp in.txt mid/a.txt"),
         step("second", "mkdir -p out && cp mid/a.txt out/b.txt"),
         step("sign", "cp dist/server signed"),
         step("other", "true"),
+        step("start", "dist/server >> log"),
     );
     // Declared in the opposite order of the one they must run in.
     defined(&dir, &format!("{{
   steps: {{
-    sign: {{ needs: ['server'], run: {sign} }},
+    sign: {{ needs: ['server'], run: {sign}, outputs: ['signed'] }},
+    start: {{ needs: ['server', 'other'], run: {start} }},
     second: {{ run: {second}, inputs: ['mid/**/*.txt'], outputs: ['out/b.txt'] }},
     other: {{ run: {other} }},
     first: {{ run: {first}, inputs: ['in.txt'], outputs: ['mid/a.txt'] }},
@@ -184,7 +187,8 @@ fn steps_run_in_the_order_their_files_and_needs_give() {
   executables: {{ server: {{ main: 'main.ts', output: 'dist/server', include: ['out'] }}, bare: {{ main: 'main.ts' }} }},
 }}"));
     printed(&dir, &["build"]);
-    assert_eq!(read(&dir, "log"), "first\nsecond\nother\nsign\n");
+    // What says nothing of what it writes is a command, which has to be asked for.
+    assert_eq!(read(&dir, "log"), "first\nsecond\nsign\n");
     assert_eq!(std::fs::read(dir.join("signed")).unwrap(), std::fs::read(dir.join("dist/server")).unwrap());
     assert!(dir.join("dist/bare").exists());
 
@@ -199,18 +203,20 @@ fn steps_run_in_the_order_their_files_and_needs_give() {
     };
     assert_eq!(again(&["build", "server"]), "first\nsecond\n");
     assert!(dir.join("dist/server").exists() && !dir.join("dist/bare").exists());
-    assert_eq!(again(&["build", "--step", "second"]), "first\nsecond\n");
+    assert_eq!(again(&["build", "second"]), "first\nsecond\n");
     assert!(!dir.join("dist").exists());
-    assert_eq!(again(&["build", "--step", "sign", "--step=other"]), "other\nfirst\nsecond\nsign\n");
+    assert_eq!(again(&["build", "sign", "other"]), "other\nfirst\nsecond\nsign\n");
     assert!(dir.join("dist/server").exists() && !dir.join("dist/bare").exists());
+    assert_eq!(again(&["build", "start"]), "first\nsecond\nother\nstart\nmain\n");
+    assert_eq!(again(&["build", "other", "bare"]), "other\n");
+    assert!(!dir.join("dist/server").exists() && dir.join("dist/bare").exists());
     assert_eq!(again(&["build", "bare"]), "");
 
-    assert_eq!(again(&["build", "--prepare"]), "first\nsecond\nother\n");
+    assert_eq!(again(&["build", "--prepare"]), "first\nsecond\n");
     assert!(!dir.join("dist").exists(), "--prepare builds no executable");
     assert_eq!(again(&["build", "--prepare", "server"]), "first\nsecond\n");
-    assert!(refused(&dir, &["build", "--prepare", "--step", "sign"]).contains("--step sign needs an executable"));
-    assert!(refused(&dir, &["build", "--step", "gone"]).contains("there is no step gone: there are sign, second, other, first"));
-    assert!(refused(&dir, &["build", "main.ts", "--step", "first"]).contains("are for a build file"));
+    assert!(refused(&dir, &["build", "--prepare", "sign"]).contains("sign needs an executable"));
+    assert!(refused(&dir, &["build", "gone"]).contains("there is no step or executable gone: there are sign, start, second, other, first, server, bare"));
 }
 
 #[test]
@@ -297,7 +303,7 @@ export default defineBuild({
 fn a_step_that_fails_or_writes_nothing_stops_the_build() {
     let dir = folder("fails", &[("package.json", MANIFEST), ("main.ts", "")]);
     let (bad, later) = (step("bad", "exit 7"), step("later", "true"));
-    defined(&dir, &format!("{{ steps: {{ bad: {{ run: {bad} }}, later: {{ run: {later} }} }}, executables: {{ a: {{ main: 'main.ts' }} }} }}"));
+    defined(&dir, &format!("{{ steps: {{ bad: {{ run: {bad} }}, later: {{ run: {later}, needs: ['bad'] }} }}, executables: {{ a: {{ main: 'main.ts', needs: ['later'] }} }} }}"));
     let output = vela(&dir, &["build"]);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stderr).contains("build.ts: steps.bad: /bin/sh ended with code 7"), "{output:?}");
@@ -307,9 +313,9 @@ fn a_step_that_fails_or_writes_nothing_stops_the_build() {
     defined(&dir, "{ steps: { empty: { run: ['true'], outputs: ['made'] } } }");
     assert!(refused(&dir, &["build"]).contains("steps.empty did not write made"));
     defined(&dir, "{ steps: { none: { run: ['no-such-command'] } } }");
-    assert!(refused(&dir, &["build"]).contains("steps.none: cannot run no-such-command"));
+    assert!(refused(&dir, &["build", "none"]).contains("steps.none: cannot run no-such-command"));
     defined(&dir, "{ steps: { thrown: { run: () => { throw new TypeError('in a step'); } } } }");
-    let said = refused(&dir, &["build"]);
+    let said = refused(&dir, &["build", "thrown"]);
     assert!(said.contains("steps.thrown: TypeError: in a step"), "{said}");
 }
 
@@ -334,10 +340,10 @@ fn a_step_sees_few_variables_and_the_packages_commands() {
     const {{ writeFileSync }} = await import('node:fs');
     const {{ execFileSync }} = await import('node:child_process');
     writeFileSync('function', [process.env.SHOWN, process.env.HIDDEN ?? 'none', execFileSync('tool', {{ encoding: 'utf8' }})].join(' '));
-  }}, env: ['SHOWN'] }},
+  }}, env: ['SHOWN'], outputs: ['function'] }},
   after: {{ run: () => console.log(process.env.HIDDEN), needs: ['function'] }},
 }}, generate: {{ '#all': () => ({{ hidden: process.env.HIDDEN }}) }} }}"));
-    let output = Command::new(env!("CARGO_BIN_EXE_vela")).arg("build").current_dir(&app)
+    let output = Command::new(env!("CARGO_BIN_EXE_vela")).args(["build", "command", "after"]).current_dir(&app)
         .env("SHOWN", "shown").env("HIDDEN", "hidden").env("NO_COLOR", "1").output().unwrap();
     assert!(output.status.success(), "{output:?}");
     assert_eq!(read(&app, "seen"), "shown none home\nown\nby node\n");
@@ -402,7 +408,7 @@ fn a_step_is_skipped_when_nothing_it_depends_on_changed() {
     };
     let ran = |variable: &str| {
         let _ = std::fs::remove_file(dir.join("log"));
-        let output = Command::new(env!("CARGO_BIN_EXE_vela")).arg("build").current_dir(&dir).env("V", variable).output().unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_vela")).args(["build", "after", "always"]).current_dir(&dir).env("V", variable).output().unwrap();
         assert!(output.status.success(), "{output:?}");
         (read(&dir, "log"), String::from_utf8(output.stdout).unwrap())
     };

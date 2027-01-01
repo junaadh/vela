@@ -84,7 +84,7 @@ fn a_build_writes_the_declarations_of_what_is_public() {
 #[test]
 fn they_are_there_for_a_step_and_not_for_a_wrong_build_file() {
     let dir = package("steps", &BUILD.replacen("['true']", "['test', '-f', '.vela/types/vela.d.ts']", 1));
-    let output = vela(&dir, &["build", "--step", "css"]);
+    let output = vela(&dir, &["build", "css"]);
     assert!(output.status.success(), "{output:?}");
     // Nothing is done for a build file that is wrong.
     let dir = package("wrong", "export default { optons: 1 };");

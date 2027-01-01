@@ -359,7 +359,7 @@ class Run {
     const asked = JSONParse(readFileSync(task.of.request, 'utf8') as string) as Request;
     const file = `${task.of.request}.${encodeURIComponent(task.step)}`;
     const answer = `${file}.answer`;
-    writeFileSync(file, JSONStringify({ ...asked, answer, names: [], steps: [task.step], dependency: true }));
+    writeFileSync(file, JSONStringify({ ...asked, answer, names: [task.step], dependency: true }));
     const building = process.env.VELA_BUILDING;
     const env = {
       ...process.env,

@@ -4,9 +4,9 @@ Assembly sets up a stack and jumps into TypeScript, which writes to the serial p
 until the clock wakes it, and is done. There is no runtime in it: see [docs/bare.md](../../docs/bare.md).
 
 ```sh
-vela build arm x86            # dist/arm.elf for 64-bit ARM, dist/x86.elf for a 64-bit PC
-vela build --step run-arm     # and starts it in QEMU
-vela build --step run-x86
+vela build             # dist/arm.elf for 64-bit ARM, dist/x86.elf for a 64-bit PC
+vela build run-arm     # builds it and starts it in QEMU
+vela build run-x86
 ```
 
 It needs a C compiler that can make code for other machines (clang), LLVM's linker (`ld.lld`, or the one that Rust

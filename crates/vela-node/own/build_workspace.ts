@@ -43,7 +43,6 @@ interface Request {
   readonly all: boolean;
   /** What the command line asks of the build files. */
   readonly names: readonly string[];
-  readonly steps: readonly string[];
   readonly set: readonly string[];
   readonly release: boolean;
   readonly prepare: boolean;
@@ -428,7 +427,6 @@ async function plans(request: Request, root: string): Promise<void> {
         prepare: request.prepare,
         set: at.asked ? request.set : [],
         names: at.asked ? request.names : [],
-        steps: at.asked ? request.steps : [],
         dependency: !at.asked,
         depended: at.depended,
         several: answer.several,
@@ -452,8 +450,7 @@ async function plans(request: Request, root: string): Promise<void> {
       if (!used.has(values[i]!)) wrong(`there is no ${what} ${values[i]} in the packages that are built`);
     }
   };
-  unmatched('executable', request.names);
-  unmatched('step', request.steps);
+  unmatched('step or executable', request.names);
   unmatched('option of --set', request.set);
 }
 

@@ -30,7 +30,7 @@ export default defineBuild({
     },
   },
   steps: {
-    // `vela build --step run-arm`
+    // `vela build run-arm`
     'run-arm': {
       needs: ['arm'],
       run: ['qemu-system-aarch64', '-M', 'virt', '-cpu', 'cortex-a57', '-nographic', '-kernel', 'dist/arm.elf'],
