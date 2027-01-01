@@ -111,3 +111,16 @@ fn invalid_patterns_throw_syntax_errors() {
         "SyntaxError,SyntaxError,SyntaxError,SyntaxError",
     );
 }
+
+#[test]
+fn sticky_patterns_split_between_whole_characters() {
+    agree(
+        r#"const face = String.fromCodePoint(0x1f600), text = face + "x" + face + "a";
+        const not = "(?!" + face + ")";
+        [[not, "yu"], [not, "yv"], [not, "u"], ["x", "yu"], ["(x)|(q)", "yu"], ["(?:)", "yu"]]
+            .map(([source, flags]) => text.split(new RegExp(source, flags))
+                .map((part) => part === undefined ? "none" : [...part].map((c) => c.codePointAt(0).toString(16)).join("+")).join())
+            .join(" ");"#,
+        "1f600,78+1f600,61 d83d,de00,78+d83d,de00,61 d83d,de00,78+d83d,de00,61 1f600,1f600+61 1f600,78,none,1f600+61 1f600,78,1f600,61",
+    );
+}

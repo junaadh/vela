@@ -595,8 +595,11 @@ class RegExp {
       return A as string[];
     }
     // The native matcher already searches forward. For an ordinary splitter,
-    // skip failed sticky positions in one search. Custom exec must see each try.
-    const search = (C as unknown) === RegExp && ownDescriptor(RegExp.prototype, "exec")?.value === originalRegExpExec;
+    // skip failed sticky positions in one search. Custom exec must see each try. A search
+    // also stops inside a surrogate pair, as V8's own does; for a pattern that is sticky
+    // itself V8 tries one place after another, which with "u", not "v", are whole characters.
+    const whole = flags.indexOf("u") >= 0 && newFlags === flags;
+    const search = !whole && (C as unknown) === RegExp && ownDescriptor(RegExp.prototype, "exec")?.value === originalRegExpExec;
     let p = 0;
     let q = p;
     while (q < size) {
