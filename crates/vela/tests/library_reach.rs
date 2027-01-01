@@ -6,6 +6,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The programs in `fixtures/reach`, which between them use much of the library, and the code each
 /// ends with.
@@ -53,7 +54,10 @@ fn vela() -> Command {
 /// What a run of `fixture` wrote to the file `VELA_RAN` names: a block of names for the program and
 /// one for each of its workers.
 fn blocks(fixture: &str) -> (Output, Vec<Vec<String>>) {
-    let list = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ran-{}-{fixture}", std::process::id()));
+    // Tests run side by side, and more than one runs the same program.
+    static RUNS: AtomicUsize = AtomicUsize::new(0);
+    let run = RUNS.fetch_add(1, Ordering::Relaxed);
+    let list = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ran-{}-{run}-{fixture}", std::process::id()));
     let _ = std::fs::remove_file(&list);
     let output = vela().arg(fixture).env("VELA_RAN", &list).output().unwrap();
     let text = std::fs::read_to_string(&list).unwrap_or_else(|error| panic!("{fixture}: no list: {error}: {output:?}"));
