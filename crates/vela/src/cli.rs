@@ -1,6 +1,8 @@
 //! The `vela` command line.
 
 #[cfg(feature = "node")]
+mod bare;
+#[cfg(feature = "node")]
 mod build;
 mod config_file;
 #[cfg(feature = "node")]

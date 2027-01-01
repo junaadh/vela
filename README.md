@@ -696,6 +696,7 @@ When you change behaviour, compare it with real Node, add a test with Node's out
 | [Single executables](docs/sea.md) | `vela build`, `vela:sea` and `node:sea` |
 | [Build files](docs/build.md) | `build.ts`, its options, and Vela as a static library |
 | [C functions](docs/ffi.md) | The C types a program can use, and what they are in TypeScript |
+| [Without a runtime](docs/bare.md) | TypeScript functions as a small library for C |
 | [Ahead of time](docs/aot.md) | How machine code gets into an executable |
 | [Native addons](docs/napi.md) | Node-API support |
 | [Async](docs/async.md) | Generators, promises and the event loop |

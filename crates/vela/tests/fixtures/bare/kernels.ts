@@ -1,0 +1,58 @@
+import type { f32, f64, i32, u32, u8, usize } from 'vela:ffi';
+import { clamp, SCALE } from './helper.ts';
+
+export function mean(values: Float64Array, count: usize): f64 {
+  let total = 0;
+  for (let i = 0; i < count; i++) total += values[i]!;
+  return total / count;
+}
+export function sum(a: Float64Array, n: i32): f64 { let t = 0; for (let r = 0; r < n; r++) for (let i = 0; i < a.length; i++) t += a[i]!; return t; }
+export function saxpy(out: Float32Array, x: Float32Array, k: f32): void {
+  for (let i = 0; i < out.length; i++) out[i] += x[i]! * k;
+}
+export function hash(bytes: Uint8Array, seed: i32): i32 {
+  let h: i32 = seed;
+  for (let i = 0; i < bytes.length; i++) { h = Math.imul(h ^ bytes[i]!, 16777619); h = (h + i) | 0; }
+  return h;
+}
+export function mandel(x: number, y: number, limit: i32): i32 {
+  let a = 0, b = 0;
+  for (let i = 0; i < limit; i++) {
+    const t = a * a - b * b + x;
+    b = 2 * a * b + y; a = t;
+    if (a * a + b * b > 4) return i;
+  }
+  return limit;
+}
+export const calls = (n: i32): number => { let h = 0; for (let i = 0; i < n; i++) h = add(h, i); return h; };
+function add(a: number, b: number): number { return (a * 31 + b) % 1000003; }
+function next(state: Uint32Array): u32 {
+  let x: u32 = state[0]! >>> 0;
+  x = (x ^ (x << 13)) >>> 0; x = (x ^ (x >>> 17)) >>> 0; x = (x ^ (x << 5)) >>> 0;
+  state[0] = x; return x;
+}
+/** Order matters: each call changes what the other reads. */
+export function order(state: Uint32Array): number { return next(state) - next(state) * 2 + state[0]! / (next(state) + 1); }
+export function odd(a: Float64Array, i: number, v: number): number {
+  a[i] = v; a[a.length] = 1; a[-1] = 2;
+  return a[i]! + (a[0]! | 0) + (a[99]! > 0 || a[1]! > 0 ? 1 : 0) + clamp(v, -5, 5) * SCALE;
+}
+export function ints(a: Int32Array, k: number): number {
+  let low: number = Infinity, t: i32 = 0;
+  outer: for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = 0; j <= i; j += 2) { if (a[j]! === a[i]! && j !== i) continue outer; if (a[j]! > 1e9) break outer; }
+    low = Math.min(low, a[i]!, k); t = (t + a[i]! * 3) | 0; a[i] = a[i]! * 1.5 + k; a[i]++;
+  }
+  return low + t;
+}
+export function shape(x: number): number {
+  return Math.round(x) + Math.floor(x) * 2 + Math.ceil(x) * 3 + Math.trunc(x) * 5 + Math.abs(x) + Math.fround(x) + (x >> 3) + (x >>> 29) + (x << 5) + (~x) + Math.clz32(x) + (x % 7) + Math.max(x, -0, 1) + 1 / Math.min(0, -0) * 0;
+}
+export function pixels(out: Uint8ClampedArray, w: i32, h: i32): void {
+  const row = new Float64Array(8);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    row[x & 7] = x * y / 3 - 10;
+    out[y * w + x] = row[x & 7]!;
+  }
+}
+export function while_(n: number): number { let c = 0; while (n !== 1) { n = n % 2 === 0 ? n / 2 : n * 3 + 1; c++; if (c > 5000) break; } do { c += 0.5; } while (c < 3); return c; }

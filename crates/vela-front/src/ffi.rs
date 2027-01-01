@@ -110,7 +110,7 @@ const C_KEYWORDS: &[&str] = &[
 /// What the parser lets a declaration have and the module made of it cannot bind.
 const UNBOUND: &[&str] = &["arguments", "await", "eval", "this"];
 
-fn c_identifier(name: &str) -> bool {
+pub(crate) fn c_identifier(name: &str) -> bool {
     name.starts_with(|first: char| first.is_ascii_alphabetic() || first == '_')
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         && !C_KEYWORDS.contains(&name)

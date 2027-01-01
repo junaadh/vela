@@ -13,6 +13,7 @@ use swc_ecma_parser::{Syntax, parse_file_as_module};
 
 mod apart;
 pub mod asked;
+pub mod bare;
 pub mod ffi;
 mod files;
 pub mod graph;

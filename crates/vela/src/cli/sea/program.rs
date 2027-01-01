@@ -61,6 +61,10 @@ pub struct Program {
     /// Link Vela's runtime library, the program's machine code and its C into one executable.
     #[arg(long, conflicts_with = "runtime")]
     link_whole: bool,
+    /// Make a library for C of what the file exports, with no runtime in it: a strict part of TypeScript
+    /// (docs/bare.md). `--output` ends in .a (unless given), .o, .c, or .so or .dylib.
+    #[arg(long, conflicts_with_all = ["include", "node_options", "link_whole", "runtime", "release", "prepare", "set", "step", "package"])]
+    no_runtime: bool,
     /// The `vela` that runs the program, for another system: this one unless given.
     #[arg(long, value_name = "VELA", value_hint = clap::ValueHint::FilePath)]
     runtime: Option<PathBuf>,
@@ -97,7 +101,7 @@ impl Program {
 
     /// Whether something was said of the one executable that is made of a file.
     fn says_how(&self) -> bool {
-        self.output.is_some() || !self.include.is_empty() || self.node_options.is_some() || !self.conditions.is_empty() || self.runtime.is_some() || self.native() || self.link_whole
+        self.output.is_some() || !self.include.is_empty() || self.node_options.is_some() || !self.conditions.is_empty() || self.runtime.is_some() || self.native() || self.link_whole || self.no_runtime
     }
 
     fn native(&self) -> bool {
@@ -222,6 +226,12 @@ pub fn compile(program: &Program, mut options: Vec<String>, style: Style) -> Res
     }
     if let Some(gone) = program.include.iter().find(|path| !path.exists()) {
         return Err(format!("--include: no file or folder {}", gone.display()).into());
+    }
+    if program.no_runtime {
+        if program.native() {
+            return Err("--no-runtime and --native: without a runtime all is machine code already".into());
+        }
+        return crate::cli::bare::build(&main, program.output.as_deref(), &program.conditions, style);
     }
     let output = match &program.output {
         Some(output) => output.clone(),

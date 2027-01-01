@@ -1,0 +1,1949 @@
+//! Programs without a runtime (see docs/bare.md): a strict part of TypeScript, made into C.
+//!
+//! There is no collector, no library and no interpreter in what this makes, so what would need one is
+//! refused with its place. The C compiler does the optimizing. What a function gives is what it gives
+//! when Vela or Node runs the same file: numbers are `f64`s, except where the code shows that one is a
+//! whole number in a range (an `i32`, a loop's counter, a length), which then is kept as an integer.
+
+use crate::packages::Files;
+use crate::{CompileError, LoaderConfig, resolve_import};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use std::fmt::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use swc_common::{BytePos, FileName, SourceMap, Span, Spanned};
+use swc_ecma_ast as ast;
+use swc_ecma_parser::{Syntax, TsSyntax, parse_file_as_module};
+use swc_ecma_visit::{Visit, VisitWith};
+
+/// The C of a program, and the header of what it exports.
+pub struct Made {
+    pub code: String,
+    pub header: String,
+    /// The functions in the header.
+    pub functions: Vec<String>,
+    /// The files it was made of.
+    pub files: Vec<PathBuf>,
+}
+
+/// The largest whole number below which all are `f64`s.
+const SAFE: i64 = (1 << 53) - 1;
+/// More than any array has: an address has fewer bits.
+const LONGEST: i64 = 1 << 47;
+/// The bytes that the arrays a function makes can have: they are on the stack.
+const STACK: i64 = 64 << 10;
+
+/// The type of an integer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Whole {
+    I8,
+    U8,
+    I16,
+    U16,
+    I32,
+    U32,
+    Usize,
+}
+
+impl Whole {
+    fn range(self) -> (i64, i64) {
+        match self {
+            Whole::I8 => (i8::MIN.into(), i8::MAX.into()),
+            Whole::U8 => (0, u8::MAX.into()),
+            Whole::I16 => (i16::MIN.into(), i16::MAX.into()),
+            Whole::U16 => (0, u16::MAX.into()),
+            Whole::I32 => (i32::MIN.into(), i32::MAX.into()),
+            Whole::U32 => (0, u32::MAX.into()),
+            Whole::Usize => (0, SAFE),
+        }
+    }
+
+    fn c(self) -> &'static str {
+        match self {
+            Whole::I8 => "int8_t",
+            Whole::U8 => "uint8_t",
+            Whole::I16 => "int16_t",
+            Whole::U16 => "uint16_t",
+            Whole::I32 => "int32_t",
+            Whole::U32 => "uint32_t",
+            Whole::Usize => "size_t",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Whole::I8 => "i8",
+            Whole::U8 => "u8",
+            Whole::I16 => "i16",
+            Whole::U16 => "u16",
+            Whole::I32 => "i32",
+            Whole::U32 => "u32",
+            Whole::Usize => "usize",
+        }
+    }
+}
+
+/// What a typed array has.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Element {
+    F64,
+    F32,
+    Whole(Whole),
+    Clamped,
+}
+
+impl Element {
+    fn of(name: &str) -> Option<Self> {
+        Some(match name {
+            "Float64Array" => Element::F64,
+            "Float32Array" => Element::F32,
+            "Int8Array" => Element::Whole(Whole::I8),
+            "Uint8Array" => Element::Whole(Whole::U8),
+            "Int16Array" => Element::Whole(Whole::I16),
+            "Uint16Array" => Element::Whole(Whole::U16),
+            "Int32Array" => Element::Whole(Whole::I32),
+            "Uint32Array" => Element::Whole(Whole::U32),
+            "Uint8ClampedArray" => Element::Clamped,
+            _ => return None,
+        })
+    }
+
+    fn c(self) -> &'static str {
+        match self {
+            Element::F64 => "double",
+            Element::F32 => "float",
+            Element::Whole(whole) => whole.c(),
+            Element::Clamped => "uint8_t",
+        }
+    }
+
+    fn size(self) -> i64 {
+        match self {
+            Element::F64 => 8,
+            Element::F32 | Element::Whole(Whole::I32 | Whole::U32) => 4,
+            Element::Whole(Whole::I16 | Whole::U16) => 2,
+            _ => 1,
+        }
+    }
+
+    /// The range of its elements, when they are whole numbers.
+    fn range(self) -> Option<(i64, i64)> {
+        match self {
+            Element::F64 | Element::F32 => None,
+            Element::Whole(whole) => Some(whole.range()),
+            Element::Clamped => Some(Whole::U8.range()),
+        }
+    }
+}
+
+/// A type that the code names.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Type {
+    F64,
+    F32,
+    Whole(Whole),
+    Bool,
+    Array(Element),
+    Void,
+}
+
+impl Type {
+    fn c(self) -> &'static str {
+        match self {
+            Type::F64 => "double",
+            Type::F32 => "float",
+            Type::Whole(whole) => whole.c(),
+            Type::Bool => "bool",
+            Type::Array(element) => element.c(),
+            Type::Void => "void",
+        }
+    }
+}
+
+/// What an expression is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    F64,
+    /// A whole number from the first to the second, and not -0: its C is an `int64_t`.
+    Int(i64, i64),
+    Bool,
+    Array(Element),
+    Void,
+    /// What was refused already.
+    Wrong,
+}
+
+/// An expression in C. It does nothing but give a value: calls are made in statements before it.
+#[derive(Clone, Debug)]
+struct Value {
+    code: String,
+    kind: Kind,
+    /// It as an `int32_t`, as `| 0` makes it one, where that is less to do.
+    word: Option<String>,
+    /// It is a `float`'s value.
+    single: bool,
+}
+
+impl Value {
+    fn new(code: impl Into<String>, kind: Kind) -> Self {
+        Value { code: code.into(), kind, word: None, single: false }
+    }
+
+    fn float(&self) -> String {
+        match self.kind {
+            Kind::Int(low, high) if low == high => format!("{low}.0"),
+            Kind::Int(..) => format!("(double)({})", self.code),
+            _ => self.code.clone(),
+        }
+    }
+
+    /// It as JavaScript's ToInt32 makes it.
+    fn word(&self) -> String {
+        if let Some(word) = &self.word {
+            return word.clone();
+        }
+        match self.kind {
+            Kind::Int(low, high) if low >= i32::MIN.into() && high <= i32::MAX.into() => format!("(int32_t)({})", self.code),
+            Kind::Int(..) => format!("(int32_t)(uint32_t)(uint64_t)({})", self.code),
+            _ => format!("v_word({})", self.code),
+        }
+    }
+
+    fn is_number(&self) -> bool {
+        matches!(self.kind, Kind::F64 | Kind::Int(..))
+    }
+}
+
+/// It was refused, with its place.
+struct Refused;
+type Result<T> = std::result::Result<T, Refused>;
+
+#[derive(Clone)]
+struct Local {
+    c: String,
+    kind: Kind,
+    /// What it was said to be, when that is narrower than its kind.
+    of: Option<Type>,
+    constant: bool,
+    /// A loop's counter, in the body: below the length of this array.
+    below: Option<String>,
+}
+
+struct Function {
+    module: usize,
+    c: String,
+    parameters: Vec<(String, Type, Span)>,
+    result: Type,
+    body: Body,
+    /// The parameters whose arrays it writes to, or gives to a function that does.
+    writes: HashSet<usize>,
+}
+
+#[derive(Clone)]
+enum Body {
+    Block(Vec<ast::Stmt>, Span),
+    Expression(Box<ast::Expr>),
+}
+
+#[derive(Default)]
+struct Module {
+    path: PathBuf,
+    shown: String,
+    text: Arc<str>,
+    start: BytePos,
+    functions: HashMap<String, usize>,
+    constants: HashMap<String, Value>,
+    /// By the name here: the module and the name there, which is `*` for all of it.
+    imports: HashMap<String, (usize, String)>,
+    /// By the name for others: the module, and the name there.
+    exports: Vec<(String, usize, String)>,
+    /// All that these modules export.
+    stars: Vec<usize>,
+    types: HashMap<String, Type>,
+    /// The names of types that are of `vela:ffi` here.
+    native: HashMap<String, String>,
+}
+
+struct Program<'a> {
+    map: Arc<SourceMap>,
+    loader: &'a LoaderConfig,
+    files: Files,
+    modules: Vec<Module>,
+    functions: Vec<Function>,
+    problems: Vec<CompileError>,
+}
+
+/// Makes C of the program whose main file is `main`: the functions that it exports.
+pub fn compile(main: &Path, loader: &LoaderConfig) -> std::result::Result<Made, Vec<CompileError>> {
+    let mut program =
+        Program { map: Arc::default(), loader, files: Files::of(loader), modules: Vec::new(), functions: Vec::new(), problems: Vec::new() };
+    let _ = program.module(main, None);
+    if !program.problems.is_empty() {
+        return Err(program.problems);
+    }
+    program.writes();
+    let made = program.made(main);
+    if program.problems.is_empty() { Ok(made) } else { Err(program.problems) }
+}
+
+impl Program<'_> {
+    fn refuse<T>(&mut self, module: usize, span: Span, message: impl Into<String>, help: Option<String>) -> Result<T> {
+        let at = self.map.lookup_char_pos(span.lo);
+        let of = &self.modules[module];
+        let range = (span.lo.0 - of.start.0) as usize..(span.hi.0 - of.start.0) as usize;
+        self.problems.push(CompileError {
+            source: of.shown.clone(),
+            line: at.line,
+            column: at.col.0 + 1,
+            message: message.into(),
+            span: Some(range),
+            text: Some(of.text.clone()),
+            help,
+            ..CompileError::default()
+        });
+        Err(Refused)
+    }
+
+    /// Reads the module at `path`, which the import at `from` asks for, and those it imports: its number.
+    fn module(&mut self, path: &Path, from: Option<(usize, Span)>) -> Result<usize> {
+        if let Some(at) = self.modules.iter().position(|module| module.path == path) {
+            return Ok(at);
+        }
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) => {
+                let message = format!("cannot read {}: {error}", path.display());
+                return match from {
+                    Some((module, span)) => self.refuse(module, span, message, None),
+                    None => {
+                        self.problems.push(CompileError { source: path.display().to_string(), message, ..CompileError::default() });
+                        Err(Refused)
+                    }
+                };
+            }
+        };
+        let file = self.map.new_source_file(FileName::Real(path.to_owned()).into(), text.clone());
+        let at = self.modules.len();
+        self.modules.push(Module { path: path.to_owned(), shown: path.display().to_string(), text: text.into(), start: file.start_pos, ..Module::default() });
+        let mut errors = Vec::new();
+        let parsed = parse_file_as_module(&file, Syntax::Typescript(TsSyntax::default()), ast::EsVersion::latest(), None, &mut errors);
+        let module = match parsed {
+            Ok(module) => module,
+            Err(error) => {
+                errors.push(error);
+                ast::Module::default()
+            }
+        };
+        for error in errors {
+            let _ = self.refuse::<()>(at, error.span(), error.kind().msg(), None);
+        }
+        for item in &module.body {
+            let _ = self.item(at, item);
+        }
+        Ok(at)
+    }
+
+    fn item(&mut self, at: usize, item: &ast::ModuleItem) -> Result<()> {
+        match item {
+            ast::ModuleItem::Stmt(ast::Stmt::Decl(declaration)) => self.declaration(at, declaration, false),
+            ast::ModuleItem::Stmt(ast::Stmt::Empty(_)) => Ok(()),
+            ast::ModuleItem::Stmt(ast::Stmt::Expr(statement)) if matches!(&*statement.expr, ast::Expr::Lit(ast::Lit::Str(_))) => Ok(()),
+            ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(import)) => self.import(at, import),
+            ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportDecl(export)) => self.declaration(at, &export.decl, true),
+            ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportNamed(export)) => {
+                if export.type_only {
+                    return Ok(());
+                }
+                let from = match &export.src {
+                    Some(source) => self.resolved(at, source)?,
+                    None => at,
+                };
+                for specifier in &export.specifiers {
+                    let ast::ExportSpecifier::Named(named) = specifier else {
+                        return self.refuse(at, specifier.span(), "a namespace is an object, which needs a runtime", None);
+                    };
+                    if named.is_type_only {
+                        continue;
+                    }
+                    let (ast::ModuleExportName::Ident(original), exported) = (&named.orig, named.exported.as_ref().unwrap_or(&named.orig)) else {
+                        return self.refuse(at, named.span, "a function for C has a name that C can use", None);
+                    };
+                    let ast::ModuleExportName::Ident(exported) = exported else {
+                        return self.refuse(at, named.span, "a function for C has a name that C can use", None);
+                    };
+                    self.modules[at].exports.push((exported.sym.to_string(), from, original.sym.to_string()));
+                }
+                Ok(())
+            }
+            ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportAll(all)) => {
+                if !all.type_only {
+                    let from = self.resolved(at, &all.src)?;
+                    self.modules[at].stars.push(from);
+                }
+                Ok(())
+            }
+            ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportDefaultDecl(_) | ast::ModuleDecl::ExportDefaultExpr(_)) => {
+                self.refuse(at, item.span(), "a default export has no name for C", Some("give the function a name, and export that".into()))
+            }
+            _ => self.refuse(
+                at,
+                item.span(),
+                "code outside functions runs when a program starts, and here nothing starts",
+                Some("put it in a function that is exported".into()),
+            ),
+        }
+    }
+
+    fn resolved(&mut self, at: usize, source: &ast::Str) -> Result<usize> {
+        let specifier = source.value.to_string_lossy().into_owned();
+        let from = self.modules[at].path.display().to_string();
+        match resolve_import(self.loader, &self.files, &specifier, &from, None, None) {
+            Ok(url) if url.starts_with("file:") => {
+                let path = crate::hooked::key(&url).0;
+                self.module(&path, Some((at, source.span)))
+            }
+            Ok(_) => self.refuse(at, source.span, format!("'{specifier}' is a part of Vela's runtime, and there is none here"), None),
+            Err(problem) => self.refuse(at, source.span, problem.message, None),
+        }
+    }
+
+    fn import(&mut self, at: usize, import: &ast::ImportDecl) -> Result<()> {
+        if import.src.value.as_str() == Some("vela:ffi") {
+            for specifier in &import.specifiers {
+                let ast::ImportSpecifier::Named(named) = specifier else {
+                    return self.refuse(at, specifier.span(), "the types of 'vela:ffi' are imported by their names, in braces", None);
+                };
+                let name = match &named.imported {
+                    Some(ast::ModuleExportName::Ident(name)) => name.sym.to_string(),
+                    _ => named.local.sym.to_string(),
+                };
+                self.modules[at].native.insert(named.local.sym.to_string(), name);
+            }
+            return Ok(());
+        }
+        // A type of another module is an alias, which is read where it is.
+        let from = self.resolved(at, &import.src)?;
+        for specifier in &import.specifiers {
+            let (local, name) = match specifier {
+                ast::ImportSpecifier::Named(named) => match &named.imported {
+                    Some(ast::ModuleExportName::Ident(name)) => (&named.local, name.sym.to_string()),
+                    Some(name) => return self.refuse(at, name.span(), "a function for C has a name that C can use", None),
+                    None => (&named.local, named.local.sym.to_string()),
+                },
+                _ => {
+                    return self.refuse(at, specifier.span(), "a namespace is an object, which needs a runtime", Some("import the functions by their names, in braces".into()));
+                }
+            };
+            if let Some(&of) = self.modules[from].types.get(&name) {
+                self.modules[at].types.insert(local.sym.to_string(), of);
+            }
+            self.modules[at].imports.insert(local.sym.to_string(), (from, name));
+        }
+        Ok(())
+    }
+
+    fn declaration(&mut self, at: usize, declaration: &ast::Decl, exported: bool) -> Result<()> {
+        match declaration {
+            ast::Decl::Fn(function) => {
+                let Some(body) = &function.function.body else { return Ok(()) };
+                if function.function.is_async || function.function.is_generator {
+                    return self.refuse(at, function.ident.span, "a function that waits needs a runtime", None);
+                }
+                let parameters: Vec<_> = function.function.params.iter().map(|parameter| &parameter.pat).collect();
+                let body = Body::Block(body.stmts.clone(), body.span);
+                self.function(at, &function.ident, &parameters, function.function.return_type.as_deref(), body, exported)
+            }
+            ast::Decl::Var(declaration) => {
+                for one in &declaration.decls {
+                    let ast::Pat::Ident(name) = &one.name else {
+                        return self.refuse(at, one.name.span(), "taking an object apart needs a runtime", None);
+                    };
+                    if let Some(ast::Expr::Arrow(arrow)) = one.init.as_deref() {
+                        if arrow.is_async {
+                            return self.refuse(at, arrow.span, "a function that waits needs a runtime", None);
+                        }
+                        let parameters: Vec<_> = arrow.params.iter().collect();
+                        let body = match &*arrow.body {
+                            ast::ArrowFunctionBody::FunctionBody(block) => Body::Block(block.stmts.clone(), block.span),
+                            ast::ArrowFunctionBody::Expr(expression) => Body::Expression(expression.clone()),
+                        };
+                        self.function(at, &name.id, &parameters, arrow.return_type.as_deref(), body, exported)?;
+                        continue;
+                    }
+                    let (ast::VarDeclKind::Const, Some(init)) = (declaration.kind, &one.init) else {
+                        let help = "make it a const, or a parameter of the functions that use it";
+                        return self.refuse(at, one.span, "a variable outside functions is state that is kept somewhere, and nothing keeps it here", Some(help.into()));
+                    };
+                    let of = match &name.type_ann {
+                        Some(of) => Some(self.type_of(at, &of.type_ann)?),
+                        None => None,
+                    };
+                    let mut lower = Lower::new(self, at, Type::Void);
+                    let value = lower.expression(init)?;
+                    if !lower.out.is_empty() || !(value.is_number() || value.kind == Kind::Bool) {
+                        return self.refuse(at, init.span(), "a const outside functions is a number here, or true or false", None);
+                    }
+                    let value = match of {
+                        Some(of) => {
+                            let code = lower.converted(&value, of, init.span())?;
+                            lower.read(of, code)
+                        }
+                        None => value,
+                    };
+                    let value = Value { code: format!("({})", value.code), ..value };
+                    let name = name.id.sym.to_string();
+                    if exported {
+                        self.modules[at].exports.push((name.clone(), at, name.clone()));
+                    }
+                    self.modules[at].constants.insert(name, value);
+                }
+                Ok(())
+            }
+            ast::Decl::TsTypeAlias(alias) => {
+                if let Ok(of) = self.type_of(at, &alias.type_ann) {
+                    self.modules[at].types.insert(alias.id.sym.to_string(), of);
+                }
+                Ok(())
+            }
+            ast::Decl::TsInterface(_) => Ok(()),
+            ast::Decl::Class(class) => self.refuse(at, class.ident.span, "objects need a runtime", Some("give a function its numbers, or a typed array of them".into())),
+            _ => self.refuse(at, declaration.span(), "this needs a runtime", None),
+        }
+    }
+
+    fn function(&mut self, at: usize, name: &ast::Ident, parameters: &[&ast::Pat], result: Option<&ast::TsTypeAnn>, body: Body, exported: bool) -> Result<()> {
+        let mut read = Vec::with_capacity(parameters.len());
+        for parameter in parameters {
+            let ast::Pat::Ident(ident) = parameter else {
+                return self.refuse(at, parameter.span(), "a parameter here is a name and its type", None);
+            };
+            if ident.id.optional {
+                return self.refuse(at, ident.id.span, "every argument is given here: a parameter is not optional", None);
+            }
+            let Some(of) = &ident.type_ann else {
+                return self.refuse(at, ident.id.span, format!("the type of {} is not said", ident.id.sym), Some(format!("for example {}: number", ident.id.sym)));
+            };
+            read.push((ident.id.sym.to_string(), self.type_of(at, &of.type_ann)?, ident.id.span));
+        }
+        let Some(result) = result else {
+            return self.refuse(at, name.span, format!("what {} returns is not said", name.sym), Some("for example ): number".into()));
+        };
+        let span = result.type_ann.span();
+        let result = self.type_of(at, &result.type_ann)?;
+        if let Type::Array(_) = result {
+            return self.refuse(at, span, "an array that is returned has to be kept somewhere, and nothing keeps it here", Some("write into an array that the caller gives".into()));
+        }
+        let name = name.sym.to_string();
+        let index = self.functions.len();
+        self.functions.push(Function { module: at, c: format!("v{at}_{name}"), parameters: read, result, body, writes: HashSet::default() });
+        self.modules[at].functions.insert(name.clone(), index);
+        if exported {
+            self.modules[at].exports.push((name.clone(), at, name));
+        }
+        Ok(())
+    }
+
+    fn type_of(&mut self, at: usize, of: &ast::TsType) -> Result<Type> {
+        let array = Some("take a typed array, such as Float64Array".to_string());
+        let message = match of {
+            ast::TsType::TsParenthesizedType(inner) => return self.type_of(at, &inner.type_ann),
+            ast::TsType::TsKeywordType(keyword) => match keyword.kind {
+                ast::TsKeywordTypeKind::TsNumberKeyword => return Ok(Type::F64),
+                ast::TsKeywordTypeKind::TsBooleanKeyword => return Ok(Type::Bool),
+                ast::TsKeywordTypeKind::TsVoidKeyword => return Ok(Type::Void),
+                ast::TsKeywordTypeKind::TsAnyKeyword | ast::TsKeywordTypeKind::TsUnknownKeyword => "a value of any type needs a runtime, which knows what it is",
+                ast::TsKeywordTypeKind::TsStringKeyword => "a string needs a runtime",
+                ast::TsKeywordTypeKind::TsBigIntKeyword => "a bigint needs a runtime",
+                _ => "this type needs a runtime",
+            },
+            ast::TsType::TsArrayType(array_type) => return self.refuse(at, array_type.span, "an array that grows needs a runtime", array),
+            ast::TsType::TsTypeRef(reference) => {
+                let ast::TsEntityName::Ident(name) = &reference.type_name else {
+                    return self.refuse(at, reference.span, "this type needs a runtime", None);
+                };
+                let name = &*name.sym;
+                if let Some(&of) = self.modules[at].types.get(name) {
+                    return Ok(of);
+                }
+                if let Some(native) = self.modules[at].native.get(name) {
+                    return match native.as_str() {
+                        "f64" => Ok(Type::F64),
+                        "f32" => Ok(Type::F32),
+                        "i8" => Ok(Type::Whole(Whole::I8)),
+                        "u8" => Ok(Type::Whole(Whole::U8)),
+                        "i16" => Ok(Type::Whole(Whole::I16)),
+                        "u16" => Ok(Type::Whole(Whole::U16)),
+                        "i32" => Ok(Type::Whole(Whole::I32)),
+                        "u32" => Ok(Type::Whole(Whole::U32)),
+                        "usize" => Ok(Type::Whole(Whole::Usize)),
+                        other => {
+                            let message = format!("{other} is not a type of programs without a runtime yet");
+                            self.refuse(at, reference.span, message, None)
+                        }
+                    };
+                }
+                if let Some(element) = Element::of(name) {
+                    return Ok(Type::Array(element));
+                }
+                if name == "Array" || name == "ReadonlyArray" {
+                    return self.refuse(at, reference.span, "an array that grows needs a runtime", array);
+                }
+                let help = matches!(name, "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "usize" | "f32" | "f64").then(|| format!("import type {{ {name} }} from 'vela:ffi'"));
+                return self.refuse(at, reference.span, format!("{name} is no type that can be without a runtime"), help);
+            }
+            _ => "this type needs a runtime",
+        };
+        self.refuse(at, of.span(), message, None)
+    }
+
+    /// The module and name that `name` of `module` is for others.
+    fn exported(&self, module: usize, name: &str, depth: usize) -> Option<(usize, String)> {
+        let of = &self.modules[module];
+        if let Some((_, from, original)) = of.exports.iter().find(|(exported, ..)| exported == name) {
+            return if *from == module { self.named(module, original, depth) } else { self.exported(*from, original, depth + 1) };
+        }
+        of.stars.iter().filter(|_| depth < 64).find_map(|&star| self.exported(star, name, depth + 1))
+    }
+
+    /// The module and name of what `name` is in `module`, a function or a constant.
+    fn named(&self, module: usize, name: &str, depth: usize) -> Option<(usize, String)> {
+        let of = &self.modules[module];
+        if of.functions.contains_key(name) || of.constants.contains_key(name) {
+            return Some((module, name.to_owned()));
+        }
+        let (from, original) = of.imports.get(name)?;
+        if depth < 64 { self.exported(*from, original, depth + 1) } else { None }
+    }
+
+    /// The names that `module` has for others.
+    fn all_exported(&self, module: usize, names: &mut Vec<String>, seen: &mut HashSet<usize>) {
+        if seen.insert(module) {
+            for (name, ..) in &self.modules[module].exports {
+                if !names.contains(name) {
+                    names.push(name.clone());
+                }
+            }
+            for &star in &self.modules[module].stars {
+                self.all_exported(star, names, seen);
+            }
+        }
+    }
+
+    /// Finds [Function::writes].
+    fn writes(&mut self) {
+        /// The names that are written to as `name[...] = `, and the calls with a name as an argument.
+        #[derive(Default)]
+        struct Uses {
+            written: HashSet<String>,
+            given: Vec<(String, usize, String)>,
+        }
+        impl Uses {
+            fn target(&mut self, member: &ast::MemberExpr) {
+                if let ast::Expr::Ident(name) = &*member.obj {
+                    self.written.insert(name.sym.to_string());
+                }
+            }
+        }
+        impl Visit for Uses {
+            fn visit_assign_expr(&mut self, assign: &ast::AssignExpr) {
+                if let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(member)) = &assign.left {
+                    self.target(member);
+                }
+                assign.visit_children_with(self);
+            }
+            fn visit_update_expr(&mut self, update: &ast::UpdateExpr) {
+                if let ast::Expr::Member(member) = &*update.arg {
+                    self.target(member);
+                }
+                update.visit_children_with(self);
+            }
+            fn visit_call_expr(&mut self, call: &ast::CallExpr) {
+                if let ast::Callee::Expr(callee) = &call.callee
+                    && let ast::Expr::Ident(callee) = &**callee
+                {
+                    for (at, argument) in call.args.iter().enumerate() {
+                        if let ast::Expr::Ident(name) = &*argument.expr {
+                            self.given.push((callee.sym.to_string(), at, name.sym.to_string()));
+                        }
+                    }
+                }
+                call.visit_children_with(self);
+            }
+        }
+        let uses: Vec<Uses> = self
+            .functions
+            .iter()
+            .map(|function| {
+                let mut uses = Uses::default();
+                match &function.body {
+                    Body::Block(statements, _) => statements.visit_with(&mut uses),
+                    Body::Expression(expression) => expression.visit_with(&mut uses),
+                }
+                uses
+            })
+            .collect();
+        loop {
+            let mut more = false;
+            for (index, uses) in uses.iter().enumerate() {
+                let module = self.functions[index].module;
+                let mut written = uses.written.clone();
+                for (callee, at, name) in &uses.given {
+                    let of = self.named(module, callee, 0).and_then(|(module, name)| self.modules[module].functions.get(&name).copied());
+                    if of.is_some_and(|of| self.functions[of].writes.contains(at)) {
+                        written.insert(name.clone());
+                    }
+                }
+                let function = &mut self.functions[index];
+                for (at, (name, ..)) in function.parameters.iter().enumerate() {
+                    more |= written.contains(name) && function.writes.insert(at);
+                }
+            }
+            if !more {
+                return;
+            }
+        }
+    }
+
+    /// The parameters of a function in C.
+    fn parameters(&self, function: &Function, names: impl Fn(usize, &str) -> String) -> String {
+        let list = function.parameters.iter().enumerate().map(|(at, (name, of, _))| {
+            let name = names(at, name);
+            match of {
+                Type::Array(element) => {
+                    let constant = if function.writes.contains(&at) { "" } else { "const " };
+                    format!("{constant}{} *{name}, size_t {name}_length", element.c())
+                }
+                of => format!("{} {name}", of.c()),
+            }
+        });
+        let list: Vec<String> = list.collect();
+        if list.is_empty() { "void".into() } else { list.join(", ") }
+    }
+
+    fn made(&mut self, main: &Path) -> Made {
+        let local = |at: usize, name: &str| format!("{}_{at}", plain(name));
+        let mut code = String::from(HELPERS);
+        for function in &self.functions {
+            let _ = writeln!(code, "static {} {}({});", function.result.c(), function.c, self.parameters(function, local));
+        }
+        for index in 0..self.functions.len() {
+            let function = &self.functions[index];
+            let (module, result, body) = (function.module, function.result, function.body.clone());
+            let head = format!("\nstatic {} {}({}) {{\n", result.c(), function.c, self.parameters(function, local));
+            let mut scope = HashMap::default();
+            for (at, (name, of, _)) in function.parameters.iter().enumerate() {
+                scope.insert(name.clone(), Lower::local(local(at, name), *of, false));
+            }
+            let mut lower = Lower::new(self, module, result);
+            lower.scopes.push(scope);
+            match &body {
+                Body::Block(statements, span) => {
+                    lower.block(statements);
+                    if result != Type::Void && !ends(statements) {
+                        let end = Span::new(span.hi - BytePos(1), span.hi);
+                        let _ = lower.refuse::<()>(end, "a way through the function ends without a return", None);
+                    }
+                }
+                Body::Expression(expression) => {
+                    let _ = lower.returns(Some(expression), expression.span());
+                }
+            }
+            let out = std::mem::take(&mut lower.out);
+            code.push_str(&head);
+            code.push_str(&out);
+            code.push_str("}\n");
+        }
+
+        let mut names = Vec::new();
+        self.all_exported(0, &mut names, &mut HashSet::default());
+        let mut header = format!("/* Made by `vela build` from {}. */\n#pragma once\n\n#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n\n#ifdef __cplusplus\nextern \"C\" {{\n#endif\n\n", main.file_name().unwrap_or_default().to_string_lossy());
+        let mut functions = Vec::new();
+        for name in names {
+            let Some((module, original)) = self.exported(0, &name, 0) else {
+                // A type, which C has no use for.
+                continue;
+            };
+            let Some(&index) = self.modules[module].functions.get(&original) else { continue };
+            let function = &self.functions[index];
+            if !is_free(&name) {
+                let span = function.parameters.first().map_or(Span::new(self.modules[module].start, self.modules[module].start), |(.., span)| *span);
+                let _ = self.refuse::<()>(module, span, format!("C cannot have a function named {name}"), Some("export it by another name: export { it as another }".into()));
+                continue;
+            }
+            let shown = |at: usize, name: &str| if crate::ffi::c_identifier(name) { name.to_owned() } else { format!("{}_{at}", plain(name)) };
+            let declared = format!("{} {name}({})", function.result.c(), self.parameters(function, shown));
+            let _ = writeln!(header, "{declared};");
+            let given: Vec<String> = function
+                .parameters
+                .iter()
+                .enumerate()
+                .map(|(at, (name, of, _))| {
+                    let name = shown(at, name);
+                    if let Type::Array(_) = of { format!("{name}, {name}_length") } else { name }
+                })
+                .collect();
+            let gives = if function.result == Type::Void { "" } else { "return " };
+            let _ = write!(code, "\nV_EXPORT {declared} {{\n  {gives}{}({});\n}}\n", function.c, given.join(", "));
+            functions.push(name);
+        }
+        header.push_str("\n#ifdef __cplusplus\n}\n#endif\n");
+        if functions.is_empty() && self.problems.is_empty() {
+            self.problems.push(CompileError { source: main.display().to_string(), message: "it exports no function".into(), ..CompileError::default() });
+        }
+        Made { code, header, functions, files: self.modules.iter().map(|module| module.path.clone()).collect() }
+    }
+}
+
+/// A name with what C does not have in names left out: a number after it tells it from others.
+fn plain(name: &str) -> String {
+    name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect()
+}
+
+/// Whether no way leads past these statements.
+fn ends(statements: &[ast::Stmt]) -> bool {
+    statements.iter().any(|statement| match statement {
+        ast::Stmt::Return(_) => true,
+        ast::Stmt::Block(block) => ends(&block.stmts),
+        ast::Stmt::If(branch) => {
+            let ends = |one: &ast::Stmt| ends(std::slice::from_ref(one));
+            ends(&branch.cons) && branch.alt.as_ref().is_some_and(|other| ends(other))
+        }
+        _ => false,
+    })
+}
+
+/// Whether a variable of this name is given a value in what is visited: also one of the same name
+/// inside, which only makes the first a number that is less well known.
+struct Assigned<'a> {
+    name: &'a str,
+    found: bool,
+}
+
+impl Visit for Assigned<'_> {
+    fn visit_assign_expr(&mut self, assign: &ast::AssignExpr) {
+        if let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(name)) = &assign.left {
+            self.found |= &*name.id.sym == self.name;
+        }
+        assign.visit_children_with(self);
+    }
+    fn visit_update_expr(&mut self, update: &ast::UpdateExpr) {
+        if let ast::Expr::Ident(name) = &*update.arg {
+            self.found |= &*name.sym == self.name;
+        }
+        update.visit_children_with(self);
+    }
+}
+
+fn assigns<'a>(name: &str, statements: impl IntoIterator<Item = &'a ast::Stmt>) -> bool {
+    let mut assigned = Assigned { name, found: false };
+    for statement in statements {
+        statement.visit_with(&mut assigned);
+    }
+    assigned.found
+}
+
+/// Whether `expression` has this name in it.
+fn mentions(name: &str, expression: &ast::Expr) -> bool {
+    struct Mentions<'a>(&'a str, bool);
+    impl Visit for Mentions<'_> {
+        fn visit_ident(&mut self, ident: &ast::Ident) {
+            self.1 |= &*ident.sym == self.0;
+        }
+    }
+    let mut mentions = Mentions(name, false);
+    expression.visit_with(&mut mentions);
+    mentions.1
+}
+
+/// The functions of C that the made code calls.
+const CALLED: &[&str] = &["copysign", "fabs", "floor", "ceil", "trunc", "sqrt", "fmod", "round", "main"];
+
+/// Whether an exported function can have this name in C.
+fn is_free(name: &str) -> bool {
+    crate::ffi::c_identifier(name) && !CALLED.contains(&name) && !name.starts_with("v_")
+}
+
+/// A loop that the code is in.
+struct Loop {
+    number: usize,
+    label: Option<String>,
+    /// `continue` goes to a label in front of what the loop does between two rounds.
+    steps: bool,
+    continued: bool,
+    broken: bool,
+}
+
+/// The counter of `for (let i = first; i < last; i++)`.
+struct Counter {
+    name: String,
+    /// The least and the most it is in the body, and at all.
+    body: (i64, i64),
+    all: (i64, i64),
+    /// The array whose length is the last.
+    below: Option<String>,
+}
+
+/// Makes the C of a function.
+struct Lower<'p, 'a> {
+    program: &'p mut Program<'a>,
+    module: usize,
+    result: Type,
+    scopes: Vec<HashMap<String, Local>>,
+    /// The names that the blocks around declare further down.
+    pending: Vec<HashSet<String>>,
+    out: String,
+    numbers: usize,
+    loops: Vec<Loop>,
+    /// The bytes of the arrays made.
+    made: i64,
+}
+
+impl<'p, 'a> Lower<'p, 'a> {
+    fn new(program: &'p mut Program<'a>, module: usize, result: Type) -> Self {
+        Lower { program, module, result, scopes: Vec::new(), pending: Vec::new(), out: String::new(), numbers: 1000, loops: Vec::new(), made: 0 }
+    }
+
+    fn refuse<T>(&mut self, span: Span, message: impl Into<String>, help: Option<&str>) -> Result<T> {
+        self.program.refuse(self.module, span, message, help.map(str::to_owned))
+    }
+
+    fn number(&mut self) -> usize {
+        self.numbers += 1;
+        self.numbers
+    }
+
+    fn local(c: String, of: Type, constant: bool) -> Local {
+        let kind = match of {
+            Type::F64 | Type::F32 => Kind::F64,
+            Type::Whole(whole) => Kind::Int(whole.range().0, whole.range().1),
+            Type::Bool => Kind::Bool,
+            Type::Array(element) => Kind::Array(element),
+            Type::Void => Kind::Void,
+        };
+        Local { c, kind, of: Some(of), constant, below: None }
+    }
+
+    fn find(&mut self, name: &ast::Ident) -> Result<Option<Local>> {
+        for at in (0..self.scopes.len()).rev() {
+            if let Some(local) = self.scopes[at].get(&*name.sym) {
+                return if local.kind == Kind::Wrong { Err(Refused) } else { Ok(Some(local.clone())) };
+            }
+            // The scope of the parameters is before that of the first block.
+            if at > 0 && self.pending.get(at - 1).is_some_and(|names| names.contains(&*name.sym)) {
+                return self.refuse(name.span, format!("{} is used before its declaration", name.sym), None);
+            }
+        }
+        Ok(None)
+    }
+
+    fn declare(&mut self, name: &str, local: Local) {
+        if let Some(names) = self.pending.last_mut() {
+            names.remove(name);
+        }
+        self.scopes.last_mut().expect("a function has a scope").insert(name.to_owned(), local);
+    }
+
+    /// The value of a variable of type `of` whose C is `code`.
+    fn read(&self, of: Type, code: String) -> Value {
+        match of {
+            Type::F64 => Value::new(code, Kind::F64),
+            Type::F32 => Value { single: true, ..Value::new(format!("(double)({code})"), Kind::F64) },
+            Type::Whole(whole) => Value::new(format!("(int64_t)({code})"), Kind::Int(whole.range().0, whole.range().1)),
+            Type::Bool => Value::new(code, Kind::Bool),
+            Type::Array(element) => Value::new(code, Kind::Array(element)),
+            Type::Void => Value::new(code, Kind::Void),
+        }
+    }
+
+    /// The C of `value` for a variable of type `of`.
+    fn converted(&mut self, value: &Value, of: Type, span: Span) -> Result<String> {
+        match (of, value.kind) {
+            (Type::F64, Kind::F64 | Kind::Int(..)) => Ok(value.float()),
+            (Type::F32, Kind::F64 | Kind::Int(..)) => {
+                let exact = matches!(value.kind, Kind::Int(low, high) if low >= -(1 << 24) && high <= 1 << 24);
+                if value.single || exact {
+                    return Ok(format!("(float)({})", value.float()));
+                }
+                self.refuse(span, "this number may not be an f32", Some("say that it is made one: Math.fround(...)"))
+            }
+            (Type::Whole(whole), Kind::F64 | Kind::Int(..)) => {
+                let (least, most) = whole.range();
+                if let Kind::Int(low, high) = value.kind
+                    && low >= least
+                    && high <= most
+                {
+                    return Ok(format!("({})({})", whole.c(), value.code));
+                }
+                let help = match whole {
+                    Whole::I32 => "say how it is made one: (...) | 0",
+                    Whole::U32 => "say how it is made one: (...) >>> 0",
+                    Whole::U8 => "say how it is made one: (...) & 255",
+                    Whole::U16 => "say how it is made one: (...) & 65535",
+                    Whole::I8 => "say how it is made one: (...) << 24 >> 24",
+                    Whole::I16 => "say how it is made one: (...) << 16 >> 16",
+                    Whole::Usize => "say how it is made one, such as (...) >>> 0, or make the variable a number",
+                };
+                self.refuse(span, format!("this number may not be {} {}", if matches!(whole, Whole::I8 | Whole::I16 | Whole::I32) { "an" } else { "a" }, whole.name()), Some(help))
+            }
+            (Type::Bool, Kind::Bool) => Ok(value.code.clone()),
+            (_, Kind::Void) => self.refuse(span, "this has no value", None),
+            (Type::Bool, _) => self.refuse(span, "this is not true or false", Some("compare it: ... !== 0")),
+            (Type::Array(_), _) => self.refuse(span, "this is not an array of that type", None),
+            _ => self.refuse(span, "this is not a number", None),
+        }
+    }
+
+    fn block(&mut self, statements: &[ast::Stmt]) {
+        let mut names = HashSet::default();
+        for statement in statements {
+            if let ast::Stmt::Decl(ast::Decl::Var(declaration)) = statement {
+                names.extend(declaration.decls.iter().filter_map(|one| one.name.as_ident()).map(|name| name.id.sym.to_string()));
+            }
+        }
+        self.scopes.push(HashMap::default());
+        self.pending.push(names);
+        for (at, statement) in statements.iter().enumerate() {
+            let _ = self.statement(statement, &statements[at + 1..]);
+        }
+        self.pending.pop();
+        self.scopes.pop();
+    }
+
+    /// What `code` adds to the C, apart.
+    fn apart<T>(&mut self, code: impl FnOnce(&mut Self) -> T) -> (T, String) {
+        let before = std::mem::take(&mut self.out);
+        let made = code(self);
+        (made, std::mem::replace(&mut self.out, before))
+    }
+
+    /// Keeps `value` in a variable, at `at` of the C: what is done after that does not change it.
+    fn kept(&mut self, value: Value, at: usize) -> Value {
+        let of = match value.kind {
+            Kind::F64 => "double",
+            Kind::Int(low, high) if low != high => "int64_t",
+            Kind::Bool => "bool",
+            _ => return value,
+        };
+        let name = format!("t{}", self.number());
+        let said = format!("const {of} {name} = {};\n", value.code);
+        self.out.insert_str(at, &said);
+        Value { code: name, word: None, ..value }
+    }
+
+    /// Two expressions, of which the first is done first.
+    fn both(&mut self, left: &ast::Expr, right: &ast::Expr) -> Result<(Value, Value)> {
+        let left = self.expression(left)?;
+        let at = self.out.len();
+        let right = self.expression(right)?;
+        let left = if self.out.len() > at { self.kept(left, at) } else { left };
+        Ok((left, right))
+    }
+
+    fn statement(&mut self, statement: &ast::Stmt, rest: &[ast::Stmt]) -> Result<()> {
+        match statement {
+            ast::Stmt::Empty(_) => Ok(()),
+            ast::Stmt::Block(block) => {
+                self.out.push_str("{\n");
+                self.block(&block.stmts);
+                self.out.push_str("}\n");
+                Ok(())
+            }
+            ast::Stmt::Expr(statement) => self.effect(&statement.expr),
+            ast::Stmt::Decl(ast::Decl::Var(declaration)) => {
+                if declaration.kind == ast::VarDeclKind::Var {
+                    return self.refuse(declaration.span, "a var is of the whole function, also before it", Some("use let or const"));
+                }
+                for one in &declaration.decls {
+                    self.variable(one, declaration.kind == ast::VarDeclKind::Const, rest)?;
+                }
+                Ok(())
+            }
+            ast::Stmt::Return(back) => self.returns(back.arg.as_deref(), back.span),
+            ast::Stmt::If(branch) => {
+                let test = self.test(&branch.test)?;
+                let _ = writeln!(self.out, "if ({test}) {{");
+                self.block(std::slice::from_ref(&branch.cons));
+                if let Some(other) = &branch.alt {
+                    self.out.push_str("} else {\n");
+                    self.block(std::slice::from_ref(other));
+                }
+                self.out.push_str("}\n");
+                Ok(())
+            }
+            ast::Stmt::For(_) | ast::Stmt::While(_) | ast::Stmt::DoWhile(_) => self.around(statement, None),
+            ast::Stmt::Labeled(labeled) if matches!(&*labeled.body, ast::Stmt::For(_) | ast::Stmt::While(_) | ast::Stmt::DoWhile(_)) => {
+                self.around(&labeled.body, Some(labeled.label.sym.to_string()))
+            }
+            ast::Stmt::Break(out) => {
+                let Some(at) = self.of_label(out.label.as_ref()) else { return self.refuse(out.span, "this leaves what is no loop", None) };
+                if at + 1 == self.loops.len() {
+                    self.out.push_str("break;\n");
+                } else {
+                    self.loops[at].broken = true;
+                    let _ = writeln!(self.out, "goto end_{};", self.loops[at].number);
+                }
+                Ok(())
+            }
+            ast::Stmt::Continue(on) => {
+                let Some(at) = self.of_label(on.label.as_ref()) else { return self.refuse(on.span, "this goes on in what is no loop", None) };
+                if at + 1 == self.loops.len() && !self.loops[at].steps {
+                    self.out.push_str("continue;\n");
+                } else {
+                    self.loops[at].continued = true;
+                    let _ = writeln!(self.out, "goto next_{};", self.loops[at].number);
+                }
+                Ok(())
+            }
+            ast::Stmt::Throw(_) | ast::Stmt::Try(_) => self.refuse(statement.span(), "errors need a runtime", Some("return a number that says what is wrong")),
+            ast::Stmt::ForOf(_) | ast::Stmt::ForIn(_) => self.refuse(statement.span(), "this kind of loop needs a runtime", Some("count: for (let i = 0; i < values.length; i++)")),
+            ast::Stmt::Switch(_) => self.refuse(statement.span(), "switch is not there yet without a runtime", Some("use if and else")),
+            ast::Stmt::Decl(ast::Decl::Fn(_)) => self.refuse(statement.span(), "a function in a function can outlive it, which needs a runtime", Some("put it beside this one")),
+            _ => self.refuse(statement.span(), "this needs a runtime", None),
+        }
+    }
+
+    fn of_label(&self, label: Option<&ast::Ident>) -> Option<usize> {
+        match label {
+            None => self.loops.len().checked_sub(1),
+            Some(label) => self.loops.iter().position(|one| one.label.as_deref() == Some(&*label.sym)),
+        }
+    }
+
+    fn returns(&mut self, value: Option<&ast::Expr>, span: Span) -> Result<()> {
+        match (value, self.result) {
+            (None, Type::Void) => self.out.push_str("return;\n"),
+            (None, _) => return self.refuse(span, "this returns nothing, and the function says that it returns something", None),
+            (Some(value), Type::Void) => {
+                self.effect(value)?;
+                self.out.push_str("return;\n");
+            }
+            (Some(value), result) => {
+                let made = self.expression(value)?;
+                let code = self.converted(&made, result, value.span())?;
+                let _ = writeln!(self.out, "return {code};");
+            }
+        }
+        Ok(())
+    }
+
+    fn variable(&mut self, one: &ast::VarDeclarator, constant: bool, rest: &[ast::Stmt]) -> Result<()> {
+        let ast::Pat::Ident(ident) = &one.name else {
+            return self.refuse(one.name.span(), "taking an object apart needs a runtime", None);
+        };
+        let name = ident.id.sym.to_string();
+        let made = self.initialized(one, ident, constant || !assigns(&name, rest));
+        match made {
+            Ok(local) => {
+                self.declare(&name, Local { constant, ..local });
+                Ok(())
+            }
+            Err(refused) => {
+                // What uses it is not wrong for that.
+                self.declare(&name, Local { c: String::new(), kind: Kind::Wrong, of: None, constant, below: None });
+                Err(refused)
+            }
+        }
+    }
+
+    /// The variable that `one` makes; `stays`: it is given no other value.
+    fn initialized(&mut self, one: &ast::VarDeclarator, ident: &ast::BindingIdent, stays: bool) -> Result<Local> {
+        let c = format!("{}_{}", plain(&ident.id.sym), self.number());
+        let of = match &ident.type_ann {
+            Some(of) => Some(self.program.type_of(self.module, &of.type_ann)?),
+            None => None,
+        };
+        let Some(init) = &one.init else {
+            return self.refuse(one.span, format!("{} has no value yet: it is undefined, which is no number", ident.id.sym), Some("give it one, such as 0"));
+        };
+        if let ast::Expr::New(new) = &**init {
+            return self.array(new, c);
+        }
+        let value = self.expression(init)?;
+        if let Some(of) = of {
+            let code = self.converted(&value, of, init.span())?;
+            let _ = writeln!(self.out, "{} {c} = {code};", of.c());
+            return Ok(Self::local(c, of, false));
+        }
+        match value.kind {
+            Kind::Int(low, high) if stays => {
+                let _ = writeln!(self.out, "const int64_t {c} = {};", value.code);
+                Ok(Local { c, kind: Kind::Int(low, high), of: None, constant: false, below: None })
+            }
+            Kind::F64 | Kind::Int(..) => {
+                let _ = writeln!(self.out, "double {c} = {};", value.float());
+                Ok(Self::local(c, Type::F64, false))
+            }
+            Kind::Bool => {
+                let _ = writeln!(self.out, "bool {c} = {};", value.code);
+                Ok(Self::local(c, Type::Bool, false))
+            }
+            Kind::Array(_) => self.refuse(init.span(), "an array has one name here", None),
+            Kind::Void | Kind::Wrong => self.refuse(init.span(), "this has no value", None),
+        }
+    }
+
+    /// `new Float64Array(16)`: an array of this call of the function, of a size that is known.
+    fn array(&mut self, new: &ast::NewExpr, c: String) -> Result<Local> {
+        let element = new.callee.as_ident().and_then(|name| Element::of(&name.sym));
+        let Some(element) = element else { return self.refuse(new.span, "objects need a runtime", None) };
+        let size = match new.args.as_deref() {
+            Some([size]) if size.spread.is_none() => self.expression(&size.expr)?.kind,
+            _ => Kind::Void,
+        };
+        let Kind::Int(size, same) = size else {
+            return self.refuse(new.span, "an array made here has a size that is known when it is built", Some("take the array as a parameter"));
+        };
+        if size != same || size < 1 {
+            return self.refuse(new.span, "an array made here has a size that is known when it is built, of 1 or more", Some("take the array as a parameter"));
+        }
+        self.made = self.made.saturating_add(size.saturating_mul(element.size()));
+        if self.made > STACK {
+            return self.refuse(new.span, format!("the arrays of a function are on the stack, and have {} KiB at most", STACK >> 10), Some("take the array as a parameter"));
+        }
+        let _ = writeln!(self.out, "{} {c}[{size}] = {{0}};\nconst size_t {c}_length = {size};\n(void){c}_length;", element.c());
+        Ok(Self::local(c, Type::Array(element), true))
+    }
+
+    /// What the counter of a loop is, when that is a whole number in a known range.
+    fn counter(&mut self, of: &ast::ForStmt) -> Option<Counter> {
+        let Some(ast::VarDeclOrExpr::VarDecl(declaration)) = &of.init else { return None };
+        let [one] = &*declaration.decls else { return None };
+        let ident = one.name.as_ident().filter(|ident| ident.type_ann.is_none())?;
+        let name = &*ident.id.sym;
+        let is_it = |expression: &ast::Expr| matches!(expression, ast::Expr::Ident(ident) if &*ident.sym == name);
+        if assigns(name, [&*of.body]) {
+            return None;
+        }
+        let step = match of.update.as_deref()? {
+            ast::Expr::Update(update) if is_it(&update.arg) => if update.op == ast::UpdateOp::PlusPlus { 1 } else { -1 },
+            ast::Expr::Assign(assign) => {
+                let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(target)) = &assign.left else { return None };
+                let ast::Expr::Lit(ast::Lit::Num(by)) = &*assign.right else { return None };
+                let by = (by.value.fract() == 0.0 && by.value >= 1.0 && by.value <= 65536.0).then_some(by.value as i64)?;
+                match assign.op {
+                    _ if &*target.id.sym != name => return None,
+                    ast::AssignOp::AddAssign => by,
+                    ast::AssignOp::SubAssign => -by,
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        let ast::Expr::Bin(test) = of.test.as_deref()? else { return None };
+        if !is_it(&test.left) || mentions(name, &test.right) {
+            return None;
+        }
+        // Looked at here for what they are only: they are made again, where what is wrong is told.
+        let told = self.program.problems.len();
+        let (looked, _) = self.apart(|lower| {
+            let first = lower.expression(one.init.as_deref()?).ok()?;
+            let last = lower.expression(&test.right).ok()?;
+            Some((first, last))
+        });
+        self.program.problems.truncate(told);
+        let (first, last) = looked?;
+        let Kind::Int(low, high) = first.kind else { return None };
+        let (least, most) = match last.kind {
+            Kind::Int(least, most) => (least, most),
+            // So many rounds are not done.
+            Kind::F64 => (-SAFE, SAFE),
+            _ => return None,
+        };
+        let (body, all) = match (test.op, step > 0) {
+            (ast::BinaryOp::Lt, true) => ((low, (most - 1).max(low)), (low, high.max(most - 1 + step))),
+            (ast::BinaryOp::LtEq, true) => ((low, most.max(low)), (low, high.max(most + step))),
+            (ast::BinaryOp::Gt, false) => (((least + 1).min(high), high), (low.min(least + 1 + step), high)),
+            (ast::BinaryOp::GtEq, false) => ((least.min(high), high), (low.min(least + step), high)),
+            _ => return None,
+        };
+        let below = (test.op == ast::BinaryOp::Lt && low >= 0)
+            .then(|| match &*test.right {
+                ast::Expr::Member(member) if member.prop.as_ident().is_some_and(|name| &*name.sym == "length") => member.obj.as_ident().cloned(),
+                _ => None,
+            })
+            .flatten()
+            .and_then(|array| self.find(&array).ok().flatten())
+            .map(|array| array.c);
+        Some(Counter { name: name.to_owned(), body, all, below })
+    }
+
+    /// A loop.
+    fn around(&mut self, statement: &ast::Stmt, label: Option<String>) -> Result<()> {
+        let number = self.number();
+        self.out.push_str("{\n");
+        self.scopes.push(HashMap::default());
+        self.pending.push(HashSet::default());
+        let made = self.looped(statement, label, number);
+        let broken = self.loops.pop_if(|one| one.number == number).is_some_and(|one| one.broken);
+        self.pending.pop();
+        self.scopes.pop();
+        self.out.push_str("}\n");
+        if broken {
+            let _ = writeln!(self.out, "end_{number}:;");
+        }
+        made
+    }
+
+    fn looped(&mut self, statement: &ast::Stmt, label: Option<String>, number: usize) -> Result<()> {
+        let empty = Loop { number, label, steps: false, continued: false, broken: false };
+        let (test, body, update) = match statement {
+            ast::Stmt::While(of) => (Some(&of.test), &of.body, None),
+            ast::Stmt::For(of) => {
+                match &of.init {
+                    Some(ast::VarDeclOrExpr::VarDecl(declaration)) => {
+                        if declaration.kind == ast::VarDeclKind::Var {
+                            return self.refuse(declaration.span, "a var is of the whole function, also before it", Some("use let"));
+                        }
+                        if let Some(Counter { name, body: in_body, all, below }) = self.counter(of) {
+                            let init = declaration.decls[0].init.as_deref().expect("it was looked at");
+                            let first = self.expression(init)?;
+                            let c = format!("{}_{}", plain(&name), self.number());
+                            let _ = writeln!(self.out, "int64_t {c} = {};", first.code);
+                            let counter = Local { c: c.clone(), kind: Kind::Int(all.0, all.1), of: None, constant: false, below: None };
+                            self.declare(&name, counter.clone());
+                            self.out.push_str("for (;;) {\n");
+                            self.leaves(of.test.as_deref().expect("it was looked at"))?;
+                            self.loops.push(Loop { steps: true, ..empty });
+                            self.declare(&name, Local { kind: Kind::Int(in_body.0, in_body.1), below, constant: true, ..counter });
+                            self.round(&of.body, number);
+                            let by = match of.update.as_deref() {
+                                Some(ast::Expr::Assign(assign)) => {
+                                    let by = self.expression(&assign.right)?;
+                                    format!("{} {}", if assign.op == ast::AssignOp::AddAssign { "+=" } else { "-=" }, by.code)
+                                }
+                                Some(ast::Expr::Update(update)) if update.op == ast::UpdateOp::MinusMinus => "-= 1".into(),
+                                _ => "+= 1".into(),
+                            };
+                            let _ = write!(self.out, "{c} {by};\n}}\n");
+                            return Ok(());
+                        }
+                        for one in &declaration.decls {
+                            // What the loop does with it is in the loop itself.
+                            self.variable(one, declaration.kind == ast::VarDeclKind::Const, std::slice::from_ref(statement))?;
+                        }
+                    }
+                    Some(ast::VarDeclOrExpr::Expr(first)) => self.effect(first)?,
+                    None => {}
+                }
+                (of.test.as_ref(), &of.body, of.update.as_ref())
+            }
+            ast::Stmt::DoWhile(of) => {
+                self.loops.push(Loop { steps: true, ..empty });
+                self.out.push_str("for (;;) {\n");
+                self.round(&of.body, number);
+                self.leaves(&of.test)?;
+                self.out.push_str("}\n");
+                return Ok(());
+            }
+            _ => unreachable!("it is a loop"),
+        };
+        self.out.push_str("for (;;) {\n");
+        if let Some(test) = test {
+            self.leaves(test)?;
+        }
+        self.loops.push(Loop { steps: update.is_some(), ..empty });
+        self.round(body, number);
+        if let Some(update) = update {
+            self.effect(update)?;
+        }
+        self.out.push_str("}\n");
+        Ok(())
+    }
+
+    /// The body of a loop, and the label where `continue` goes.
+    fn round(&mut self, body: &ast::Stmt, number: usize) {
+        self.out.push_str("{\n");
+        self.block(std::slice::from_ref(body));
+        self.out.push_str("}\n");
+        if self.loops.iter().any(|one| one.number == number && one.continued) {
+            let _ = writeln!(self.out, "next_{number}:;");
+        }
+    }
+
+    /// Leaves the loop when `test` is false.
+    fn leaves(&mut self, test: &ast::Expr) -> Result<()> {
+        let test = self.test(test)?;
+        let _ = writeln!(self.out, "if (!({test})) break;");
+        Ok(())
+    }
+
+    /// An expression whose value is not used.
+    fn effect(&mut self, expression: &ast::Expr) -> Result<()> {
+        match expression {
+            ast::Expr::Paren(inner) => self.effect(&inner.expr),
+            ast::Expr::Seq(sequence) => sequence.exprs.iter().try_for_each(|one| self.effect(one)),
+            ast::Expr::Assign(assign) => {
+                let operator = match assign.op {
+                    ast::AssignOp::Assign => None,
+                    op => match op.to_update() {
+                        Some(op) => Some(op),
+                        None => return self.refuse(assign.span, "this needs a runtime", None),
+                    },
+                };
+                match &assign.left {
+                    ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(name)) => {
+                        let ident = ast::Ident { ..name.id.clone() };
+                        self.assign(&ident, assign.span, |lower, before| {
+                            let Some(operator) = operator else { return lower.expression(&assign.right) };
+                            let at = lower.out.len();
+                            let right = lower.expression(&assign.right)?;
+                            let before = if lower.out.len() > at { lower.kept(before, at) } else { before };
+                            lower.operated(operator, before, right, assign.span)
+                        })
+                    }
+                    ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(member)) => {
+                        self.store(member, |lower, before| {
+                            let Some(operator) = operator else { return lower.expression(&assign.right) };
+                            let at = lower.out.len();
+                            let right = lower.expression(&assign.right)?;
+                            let before = if lower.out.len() > at { lower.kept(before, at) } else { before };
+                            lower.operated(operator, before, right, assign.span)
+                        })
+                    }
+                    other => self.refuse(other.span(), "only a variable or an element of an array can be given a value here", None),
+                }
+            }
+            ast::Expr::Update(update) => {
+                let operator = if update.op == ast::UpdateOp::PlusPlus { ast::BinaryOp::Add } else { ast::BinaryOp::Sub };
+                let one = || Value::new("INT64_C(1)", Kind::Int(1, 1));
+                match &*update.arg {
+                    ast::Expr::Ident(name) => self.assign(name, update.span, |lower, before| lower.operated(operator, before, one(), update.span)),
+                    ast::Expr::Member(member) => self.store(member, |lower, before| lower.operated(operator, before, one(), update.span)),
+                    other => self.refuse(other.span(), "only a variable or an element of an array can be given a value here", None),
+                }
+            }
+            ast::Expr::Call(call) => {
+                let value = self.call(call, true)?;
+                let _ = value;
+                Ok(())
+            }
+            other => {
+                self.expression(other)?;
+                Ok(())
+            }
+        }
+    }
+
+    fn assign(&mut self, name: &ast::Ident, span: Span, value: impl FnOnce(&mut Self, Value) -> Result<Value>) -> Result<()> {
+        let Some(local) = self.find(name)? else {
+            return self.refuse(name.span, format!("{} is no variable of this function", name.sym), None);
+        };
+        if local.constant {
+            return self.refuse(span, format!("{} is not given another value here", name.sym), None);
+        }
+        let of = match (local.of, local.kind) {
+            (Some(Type::Array(_)), _) => return self.refuse(span, "an array has one name here", None),
+            (Some(of), _) => of,
+            _ => Type::F64,
+        };
+        let before = self.read(of, local.c.clone());
+        let value = value(self, before)?;
+        let code = self.converted(&value, of, span)?;
+        let _ = writeln!(self.out, "{} = {code};", local.c);
+        Ok(())
+    }
+
+    /// `array[index] = value`, where the value can be made of what is there.
+    fn store(&mut self, member: &ast::MemberExpr, value: impl FnOnce(&mut Self, Value) -> Result<Value>) -> Result<()> {
+        let (array, element, index, known) = self.place(member)?;
+        let before = Self::element(&array, element, &index, known);
+        let at = self.out.len();
+        let value = value(self, before)?;
+        let index = if self.out.len() > at { self.kept(index, at) } else { index };
+        if !value.is_number() {
+            return self.refuse(member.span, "an element is a number", None);
+        }
+        let stored = match element {
+            Element::F64 => value.float(),
+            Element::F32 => format!("(float)({})", value.float()),
+            Element::Whole(whole) => format!("({})({})", whole.c(), value.word()),
+            Element::Clamped => format!("v_clamped({})", value.float()),
+        };
+        if known {
+            let _ = writeln!(self.out, "{}[{}] = {stored};", array.c, index.code);
+        } else {
+            let _ = writeln!(self.out, "{{ const uint64_t at = {}; if (at < {}_length) {}[at] = {stored}; }}", at_of(&index), array.c, array.c);
+        }
+        Ok(())
+    }
+
+    /// The array and the index of `array[index]`, and whether it is known to have that.
+    fn place(&mut self, member: &ast::MemberExpr) -> Result<(Local, Element, Value, bool)> {
+        let array = match &*member.obj {
+            ast::Expr::Ident(name) => self.find(name)?,
+            _ => None,
+        };
+        let Some((array, Kind::Array(element))) = array.map(|array| (array.clone(), array.kind)) else {
+            return self.refuse(member.obj.span(), "objects need a runtime, and this is no typed array", None);
+        };
+        let ast::MemberProp::Computed(computed) = &member.prop else {
+            return self.refuse(member.prop.span(), "a typed array has only its elements and its length here", None);
+        };
+        let index = self.expression(&computed.expr)?;
+        if !index.is_number() {
+            return self.refuse(computed.span, "an index is a number", None);
+        }
+        let counter = match &*computed.expr {
+            ast::Expr::Ident(name) => self.find(name)?,
+            _ => None,
+        };
+        let known = counter.is_some_and(|counter| counter.below.as_deref() == Some(&*array.c));
+        Ok((array, element, index, known))
+    }
+
+    fn element(array: &Local, element: Element, index: &Value, known: bool) -> Value {
+        let c = &array.c;
+        if known {
+            let code = format!("{c}[{}]", index.code);
+            return match element.range() {
+                Some((low, high)) => Value::new(format!("(int64_t){code}"), Kind::Int(low, high)),
+                None => Value { single: element == Element::F32, ..Value::new(format!("(double){code}"), Kind::F64) },
+            };
+        }
+        // What is not there is undefined, which as a number is NaN, and as a whole one 0.
+        let at = at_of(index);
+        let name = element.c();
+        Value {
+            code: format!("v_{name}_at({c}, {c}_length, {at})"),
+            kind: Kind::F64,
+            word: element.range().map(|_| format!("v_{name}_word({c}, {c}_length, {at})")),
+            single: element == Element::F32,
+        }
+    }
+
+    /// The C of whether `expression` is true.
+    fn test(&mut self, expression: &ast::Expr) -> Result<String> {
+        let value = self.expression(expression)?;
+        self.truth(&value, expression.span())
+    }
+
+    fn truth(&mut self, value: &Value, span: Span) -> Result<String> {
+        match value.kind {
+            Kind::Bool => Ok(value.code.clone()),
+            Kind::Int(..) => Ok(format!("({}) != 0", value.code)),
+            Kind::F64 => Ok(format!("v_true({})", value.code)),
+            _ => self.refuse(span, "this is not true or false", None),
+        }
+    }
+
+    fn expression(&mut self, expression: &ast::Expr) -> Result<Value> {
+        match expression {
+            ast::Expr::Paren(inner) => self.expression(&inner.expr),
+            ast::Expr::TsAs(cast) => self.cast(&cast.expr, &cast.type_ann, cast.span),
+            ast::Expr::TsSatisfies(cast) => self.cast(&cast.expr, &cast.type_ann, cast.span),
+            ast::Expr::TsNonNull(inner) => self.expression(&inner.expr),
+            ast::Expr::Lit(ast::Lit::Num(number)) => Ok(literal(number.value)),
+            ast::Expr::Lit(ast::Lit::Bool(known)) => Ok(Value::new(if known.value { "true" } else { "false" }, Kind::Bool)),
+            ast::Expr::Lit(ast::Lit::Str(_)) | ast::Expr::Tpl(_) => self.refuse(expression.span(), "a string needs a runtime", None),
+            ast::Expr::Ident(name) => self.name(name),
+            ast::Expr::Unary(unary) => self.unary(unary),
+            ast::Expr::Bin(binary) => self.binary(binary),
+            ast::Expr::Cond(choice) => {
+                let test = self.test(&choice.test)?;
+                self.chosen(test, |lower| lower.expression(&choice.cons), |lower| lower.expression(&choice.alt), choice.span)
+            }
+            ast::Expr::Member(member) => {
+                if let (ast::Expr::Ident(object), Some(name)) = (&*member.obj, member.prop.as_ident()) {
+                    if let Some(local) = self.find(object)? {
+                        if let (Kind::Array(_), "length") = (local.kind, &*name.sym) {
+                            return Ok(Value::new(format!("(int64_t){}_length", local.c), Kind::Int(0, LONGEST)));
+                        }
+                    } else if &*object.sym == "Math" {
+                        let known = match &*name.sym {
+                            "PI" => std::f64::consts::PI,
+                            "E" => std::f64::consts::E,
+                            "SQRT2" => std::f64::consts::SQRT_2,
+                            "SQRT1_2" => std::f64::consts::FRAC_1_SQRT_2,
+                            "LN2" => std::f64::consts::LN_2,
+                            "LN10" => std::f64::consts::LN_10,
+                            "LOG2E" => std::f64::consts::LOG2_E,
+                            "LOG10E" => std::f64::consts::LOG10_E,
+                            _ => return self.refuse(member.span, format!("Math.{} is not there yet without a runtime", name.sym), None),
+                        };
+                        return Ok(literal(known));
+                    }
+                }
+                let (array, element, index, known) = self.place(member)?;
+                Ok(Self::element(&array, element, &index, known))
+            }
+            ast::Expr::Call(call) => self.call(call, false),
+            ast::Expr::Assign(_) | ast::Expr::Update(_) => self.refuse(expression.span(), "a variable is given a value in a statement of its own here", None),
+            ast::Expr::Arrow(_) | ast::Expr::Fn(_) => self.refuse(expression.span(), "a function in a function can outlive it, which needs a runtime", Some("put it beside this one")),
+            ast::Expr::Object(_) | ast::Expr::Array(_) | ast::Expr::New(_) | ast::Expr::Class(_) | ast::Expr::This(_) => self.refuse(expression.span(), "objects need a runtime", None),
+            ast::Expr::Await(_) | ast::Expr::Yield(_) => self.refuse(expression.span(), "waiting needs a runtime", None),
+            _ => self.refuse(expression.span(), "this needs a runtime", None),
+        }
+    }
+
+    /// `value as i32`: what TypeScript takes on trust is shown here to be so.
+    fn cast(&mut self, expression: &ast::Expr, of: &ast::TsType, span: Span) -> Result<Value> {
+        let value = self.expression(expression)?;
+        if of.as_ts_type_ref().is_some_and(|name| name.type_name.as_ident().is_some_and(|name| &*name.sym == "const")) {
+            return Ok(value);
+        }
+        let of = self.program.type_of(self.module, of)?;
+        let code = self.converted(&value, of, span)?;
+        Ok(if of == Type::F64 { value } else { self.read(of, code) })
+    }
+
+    fn name(&mut self, name: &ast::Ident) -> Result<Value> {
+        if let Some(local) = self.find(name)? {
+            return Ok(match local.of {
+                Some(of) => self.read(of, local.c),
+                None => Value::new(local.c, local.kind),
+            });
+        }
+        if let Some((module, original)) = self.program.named(self.module, &name.sym, 0) {
+            if let Some(value) = self.program.modules[module].constants.get(&original) {
+                return Ok(value.clone());
+            }
+            return self.refuse(name.span, "a function is called here, and nothing else", None);
+        }
+        match &*name.sym {
+            "NaN" => Ok(Value::new("v_nan", Kind::F64)),
+            "Infinity" => Ok(Value::new("v_infinity", Kind::F64)),
+            "undefined" => self.refuse(name.span, "undefined needs a runtime", None),
+            other => self.refuse(name.span, format!("{other} is not declared here, and there is no runtime that has it"), None),
+        }
+    }
+
+    fn unary(&mut self, unary: &ast::UnaryExpr) -> Result<Value> {
+        let value = self.expression(&unary.arg)?;
+        match unary.op {
+            ast::UnaryOp::Bang => Ok(Value::new(format!("!({})", self.truth(&value, unary.arg.span())?), Kind::Bool)),
+            _ if !value.is_number() => self.refuse(unary.arg.span(), "this is not a number", None),
+            ast::UnaryOp::Plus => Ok(value),
+            ast::UnaryOp::Minus => Ok(match value.kind {
+                // Without 0, whose negative is -0.
+                Kind::Int(low, high) if low > 0 || high < 0 => Value::new(format!("-({})", value.code), Kind::Int(-high, -low)),
+                _ => Value { single: value.single, ..Value::new(format!("-({})", value.float()), Kind::F64) },
+            }),
+            ast::UnaryOp::Tilde => Ok(Value::new(format!("(int64_t)~({})", value.word()), I32)),
+            _ => self.refuse(unary.span, "this needs a runtime", None),
+        }
+    }
+
+    /// One of two values, of which only that is made.
+    fn chosen(&mut self, test: String, yes: impl FnOnce(&mut Self) -> Result<Value>, no: impl FnOnce(&mut Self) -> Result<Value>, span: Span) -> Result<Value> {
+        let (yes, before_yes) = self.apart(yes);
+        let (no, before_no) = self.apart(no);
+        let (yes, no) = (yes?, no?);
+        let (kind, of, yes, no, single) = match (yes.kind, no.kind) {
+            (Kind::Bool, Kind::Bool) => (Kind::Bool, "bool", yes.code, no.code, false),
+            (Kind::Int(a, b), Kind::Int(c, d)) => (Kind::Int(a.min(c), b.max(d)), "int64_t", yes.code, no.code, false),
+            _ if yes.is_number() && no.is_number() => (Kind::F64, "double", yes.float(), no.float(), yes.single && no.single),
+            _ => return self.refuse(span, "the two sides are of different types", None),
+        };
+        if before_yes.is_empty() && before_no.is_empty() {
+            return Ok(Value { single, ..Value::new(format!("(({test}) ? ({yes}) : ({no}))"), kind) });
+        }
+        let name = format!("t{}", self.number());
+        let _ = write!(self.out, "{of} {name};\nif ({test}) {{\n{before_yes}{name} = {yes};\n}} else {{\n{before_no}{name} = {no};\n}}\n");
+        Ok(Value { single, ..Value::new(name, kind) })
+    }
+
+    fn binary(&mut self, binary: &ast::BinExpr) -> Result<Value> {
+        let and = match binary.op {
+            ast::BinaryOp::LogicalAnd => true,
+            ast::BinaryOp::LogicalOr => false,
+            _ => {
+                let (left, right) = self.both(&binary.left, &binary.right)?;
+                return self.operated(binary.op, left, right, binary.span);
+            }
+        };
+        let left = self.expression(&binary.left)?;
+        if left.kind != Kind::Bool {
+            return self.refuse(binary.left.span(), "this is not true or false", Some("compare it: ... !== 0"));
+        }
+        let right = |lower: &mut Self| {
+            let value = lower.expression(&binary.right)?;
+            if value.kind == Kind::Bool { Ok(value) } else { lower.refuse(binary.right.span(), "this is not true or false", Some("compare it: ... !== 0")) }
+        };
+        if and {
+            self.chosen(left.code, right, |_| Ok(Value::new("false", Kind::Bool)), binary.span)
+        } else {
+            self.chosen(left.code, |_| Ok(Value::new("true", Kind::Bool)), right, binary.span)
+        }
+    }
+
+    fn operated(&mut self, op: ast::BinaryOp, left: Value, right: Value, span: Span) -> Result<Value> {
+        use ast::BinaryOp as Op;
+        if let (Kind::Bool, Kind::Bool, Op::EqEqEq | Op::EqEq | Op::NotEq | Op::NotEqEq) = (left.kind, right.kind, op) {
+            let sign = if matches!(op, Op::EqEqEq | Op::EqEq) { "==" } else { "!=" };
+            return Ok(Value::new(format!("(({}) {sign} ({}))", left.code, right.code), Kind::Bool));
+        }
+        if !left.is_number() || !right.is_number() {
+            return self.refuse(span, "this is not done with two numbers", None);
+        }
+        let compared = match op {
+            Op::EqEqEq | Op::EqEq => Some("=="),
+            Op::NotEqEq | Op::NotEq => Some("!="),
+            Op::Lt => Some("<"),
+            Op::LtEq => Some("<="),
+            Op::Gt => Some(">"),
+            Op::GtEq => Some(">="),
+            _ => None,
+        };
+        if let Some(sign) = compared {
+            let code = match (left.kind, right.kind) {
+                (Kind::Int(..), Kind::Int(..)) => format!("(({}) {sign} ({}))", left.code, right.code),
+                _ => format!("(({}) {sign} ({}))", left.float(), right.float()),
+            };
+            return Ok(Value::new(code, Kind::Bool));
+        }
+        let float = |sign: &str| Value::new(format!("(({}) {sign} ({}))", left.float(), right.float()), Kind::F64);
+        // Exact when it is a number that all below are too, and not -0.
+        let whole = |sign: &str, low: i128, high: i128| {
+            let fits = low >= -i128::from(SAFE) && high <= i128::from(SAFE);
+            fits.then(|| Value::new(format!("(({}) {sign} ({}))", left.code, right.code), Kind::Int(low as i64, high as i64)))
+        };
+        let wide = |kind: Kind| match kind {
+            Kind::Int(low, high) => Some((i128::from(low), i128::from(high))),
+            _ => None,
+        };
+        let ranges = wide(left.kind).zip(wide(right.kind));
+        let words = |sign: &str| format!("(int64_t)(({}) {sign} ({}))", left.word(), right.word());
+        let shift = || format!("(({}) & 31)", right.word());
+        Ok(match op {
+            Op::Add => ranges.and_then(|((a, b), (c, d))| whole("+", a + c, b + d)).unwrap_or_else(|| float("+")),
+            Op::Sub => ranges.and_then(|((a, b), (c, d))| whole("-", a - d, b - c)).unwrap_or_else(|| float("-")),
+            Op::Mul => ranges
+                // 0 times what is below it is -0.
+                .filter(|((a, _), (c, _))| *a >= 0 && *c >= 0)
+                .and_then(|((a, b), (c, d))| whole("*", a * c, b * d))
+                .unwrap_or_else(|| float("*")),
+            Op::Div => float("/"),
+            Op::Mod => match ranges {
+                Some(((a, b), (c, d))) if a >= 0 && c > 0 => Value::new(format!("(({}) % ({}))", left.code, right.code), Kind::Int(0, b.min(d - 1) as i64)),
+                _ => Value::new(format!("v_mod({}, {})", left.float(), right.float()), Kind::F64),
+            },
+            Op::BitAnd => {
+                // Not more than what has no sign of the two.
+                let most = [left.kind, right.kind].into_iter().filter_map(|kind| match kind {
+                    Kind::Int(low, high) if low >= 0 && high <= i32::MAX.into() => Some(high),
+                    _ => None,
+                });
+                let kind = most.min().map_or(I32, |most| Kind::Int(0, most));
+                Value::new(words("&"), kind)
+            }
+            Op::BitOr => match (left.kind, right.kind) {
+                (Kind::Int(low, high), Kind::Int(0, 0)) if low >= i32::MIN.into() && high <= i32::MAX.into() => left,
+                (_, Kind::Int(0, 0)) => Value::new(format!("(int64_t)({})", left.word()), I32),
+                _ => Value::new(words("|"), I32),
+            },
+            Op::BitXor => Value::new(words("^"), I32),
+            Op::LShift => Value::new(format!("(int64_t)(int32_t)((uint32_t)({}) << {})", left.word(), shift()), I32),
+            Op::RShift => {
+                let kind = match (left.kind, right.kind) {
+                    (Kind::Int(low, high), Kind::Int(by, same)) if by == same && (0..32).contains(&by) && low >= i32::MIN.into() && high <= i32::MAX.into() => {
+                        Kind::Int(low >> by, high >> by)
+                    }
+                    _ => I32,
+                };
+                Value::new(format!("(int64_t)(({}) >> {})", left.word(), shift()), kind)
+            }
+            Op::ZeroFillRShift => Value::new(format!("(int64_t)((uint32_t)({}) >> {})", left.word(), shift()), Kind::Int(0, u32::MAX.into())),
+            Op::Exp => return self.refuse(span, "** is not there yet without a runtime", Some("multiply")),
+            _ => return self.refuse(span, "this needs a runtime", None),
+        })
+    }
+
+    /// Values in their order, each kept when a later one does something.
+    fn arguments(&mut self, arguments: &[ast::ExprOrSpread]) -> Result<Vec<Value>> {
+        let mut values: Vec<(Value, usize)> = Vec::with_capacity(arguments.len());
+        for argument in arguments {
+            if let Some(spread) = argument.spread {
+                return self.refuse(spread, "arguments of a number that is not known need a runtime", None);
+            }
+            let before = self.out.len();
+            let value = self.expression(&argument.expr)?;
+            if self.out.len() > before {
+                let mut at = before;
+                for (earlier, _) in &mut values {
+                    let length = self.out.len();
+                    let kept = self.kept(std::mem::replace(earlier, Value::new("", Kind::Void)), at);
+                    at += self.out.len() - length;
+                    *earlier = kept;
+                }
+            }
+            values.push((value, before));
+        }
+        Ok(values.into_iter().map(|(value, _)| value).collect())
+    }
+
+    fn call(&mut self, call: &ast::CallExpr, unused: bool) -> Result<Value> {
+        let callee = match &call.callee {
+            ast::Callee::Expr(callee) => &**callee,
+            other => return self.refuse(other.span(), "this needs a runtime", None),
+        };
+        if let ast::Expr::Member(member) = callee {
+            if let (ast::Expr::Ident(object), Some(name)) = (&*member.obj, member.prop.as_ident()) {
+                if &*object.sym == "Math" && self.find(object)?.is_none() {
+                    return self.math(&name.sym, call);
+                }
+                if self.find(object)?.is_none() {
+                    return self.refuse(call.span, format!("{}.{} needs a runtime", object.sym, name.sym), None);
+                }
+            }
+            return self.refuse(call.span, "a method needs a runtime", None);
+        }
+        let ast::Expr::Ident(name) = callee else { return self.refuse(callee.span(), "a function is called by its name here", None) };
+        if self.find(name)?.is_some() {
+            return self.refuse(name.span, format!("{} is no function", name.sym), None);
+        }
+        let found = self.program.named(self.module, &name.sym, 0);
+        let function = found.and_then(|(module, name)| self.program.modules[module].functions.get(&name).copied());
+        let Some(function) = function else {
+            return self.refuse(name.span, format!("{} is no function of this program, and there is no runtime that has it", name.sym), None);
+        };
+        let of = &self.program.functions[function];
+        let (c, result) = (of.c.clone(), of.result);
+        let types: Vec<Type> = of.parameters.iter().map(|(_, of, _)| *of).collect();
+        if types.len() != call.args.len() {
+            return self.refuse(call.span, format!("{} takes {} arguments, and is given {}", name.sym, types.len(), call.args.len()), None);
+        }
+        let values = self.arguments(&call.args)?;
+        let mut given = Vec::with_capacity(values.len());
+        for ((value, of), argument) in values.iter().zip(types).zip(&call.args) {
+            given.push(match (of, value.kind) {
+                (Type::Array(wanted), Kind::Array(has)) if wanted == has => format!("{0}, {0}_length", value.code),
+                _ => self.converted(value, of, argument.expr.span())?,
+            });
+        }
+        let made = format!("{c}({})", given.join(", "));
+        if result == Type::Void || unused {
+            let _ = writeln!(self.out, "{made};");
+            return Ok(Value::new("", Kind::Void));
+        }
+        let kept = format!("t{}", self.number());
+        let _ = writeln!(self.out, "const {} {kept} = {made};", result.c());
+        Ok(self.read(result, kept))
+    }
+
+    fn math(&mut self, name: &str, call: &ast::CallExpr) -> Result<Value> {
+        let values = self.arguments(&call.args)?;
+        if let Some(at) = values.iter().position(|value| !value.is_number()) {
+            return self.refuse(call.args[at].expr.span(), "this is not a number", None);
+        }
+        let float = |name: &str, value: &Value| Value { single: value.single, ..Value::new(format!("{name}({})", value.float()), Kind::F64) };
+        Ok(match (name, &*values) {
+            ("sqrt", [value]) => Value::new(format!("sqrt({})", value.float()), Kind::F64),
+            ("abs", [value]) => match value.kind {
+                Kind::Int(low, high) => Value::new(format!("v_whole_abs({})", value.code), Kind::Int(if low > 0 { low } else if high < 0 { -high } else { 0 }, high.max(-low))),
+                _ => float("fabs", value),
+            },
+            ("floor" | "ceil" | "trunc" | "round", [value]) => match (value.kind, name) {
+                (Kind::Int(..), _) => value.clone(),
+                (_, "round") => float("v_round", value),
+                _ => float(name, value),
+            },
+            ("fround", [value]) => Value { single: true, ..Value::new(format!("(double)(float)({})", value.float()), Kind::F64) },
+            ("imul", [left, right]) => Value::new(format!("(int64_t)(int32_t)((uint32_t)({}) * (uint32_t)({}))", left.word(), right.word()), I32),
+            ("clz32", [value]) => Value::new(format!("v_zeros({})", value.word()), Kind::Int(0, 32)),
+            ("min" | "max", [first, rest @ ..]) if !rest.is_empty() => rest.iter().fold(first.clone(), |left, right| match (left.kind, right.kind) {
+                (Kind::Int(a, b), Kind::Int(c, d)) => {
+                    let kind = if name == "min" { Kind::Int(a.min(c), b.min(d)) } else { Kind::Int(a.max(c), b.max(d)) };
+                    Value::new(format!("v_whole_{name}({}, {})", left.code, right.code), kind)
+                }
+                _ => Value { single: left.single && right.single, ..Value::new(format!("v_{name}({}, {})", left.float(), right.float()), Kind::F64) },
+            }),
+            _ => return self.refuse(call.span, format!("Math.{name} is not there yet without a runtime: it has to give the same as in Node to the last bit"), None),
+        })
+    }
+}
+
+const I32: Kind = Kind::Int(i32::MIN as i64, i32::MAX as i64);
+
+fn literal(number: f64) -> Value {
+    if number.fract() == 0.0 && number.abs() <= SAFE as f64 && !(number == 0.0 && number.is_sign_negative()) {
+        let whole = number as i64;
+        return Value::new(format!("INT64_C({whole})"), Kind::Int(whole, whole));
+    }
+    if number.is_infinite() {
+        return Value::new("v_infinity", Kind::F64);
+    }
+    // The fewest digits that are this number again.
+    Value { single: f64::from(number as f32) == number, ..Value::new(format!("{number:e}"), Kind::F64) }
+}
+
+/// An index in C: what is none is one that no array has.
+fn at_of(index: &Value) -> String {
+    match index.kind {
+        Kind::Int(..) => format!("(uint64_t)({})", index.code),
+        _ => format!("v_index({})", index.code),
+    }
+}
+
+/// What the C of every program begins with.
+const HELPERS: &str = r#"#include <math.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#if defined(__GNUC__) || defined(__clang__)
+#define V_EXPORT __attribute__((visibility("default")))
+#define V_INLINE static inline __attribute__((always_inline, unused))
+#pragma GCC diagnostic ignored "-Wunused-function"
+#else
+#define V_EXPORT
+#define V_INLINE static inline
+#endif
+#define v_nan ((double)NAN)
+#define v_infinity ((double)INFINITY)
+
+/* JavaScript's ToInt32. */
+static int32_t v_word_slow(double value) {
+  union { double number; uint64_t bits; } as = { value };
+  int by = (int)((as.bits >> 52) & 0x7ff) - 1075;
+  if (by > 31) return 0;
+  uint64_t digits = (as.bits & ((UINT64_C(1) << 52) - 1)) | UINT64_C(1) << 52;
+  uint32_t word = by >= 0 ? (uint32_t)(digits << by) : by > -53 ? (uint32_t)(digits >> -by) : 0;
+  return (int32_t)(as.bits >> 63 ? 0u - word : word);
+}
+V_INLINE int32_t v_word(double value) {
+  return value > -2147483649.0 && value < 2147483648.0 ? (int32_t)value : v_word_slow(value);
+}
+V_INLINE uint64_t v_index(double value) {
+  return value >= 0 && value < 9007199254740992.0 && (double)(uint64_t)value == value ? (uint64_t)value : UINT64_MAX;
+}
+V_INLINE bool v_true(double value) { return value != 0 && value == value; }
+V_INLINE double v_min(double a, double b) { return a < b ? a : b < a ? b : a == b ? (signbit(a) ? a : b) : v_nan; }
+V_INLINE double v_max(double a, double b) { return a > b ? a : b > a ? b : a == b ? (signbit(a) ? b : a) : v_nan; }
+/* Most numbers are whole, for which a division of integers is many times quicker. */
+V_INLINE double v_mod(double a, double b) {
+  if (a > 0 && a < 9007199254740992.0 && b > 0 && b < 9007199254740992.0 && (double)(int64_t)a == a && (double)(int64_t)b == b)
+    return (double)((int64_t)a % (int64_t)b);
+  return fmod(a, b);
+}
+V_INLINE int64_t v_whole_min(int64_t a, int64_t b) { return a < b ? a : b; }
+V_INLINE int64_t v_whole_max(int64_t a, int64_t b) { return a > b ? a : b; }
+V_INLINE int64_t v_whole_abs(int64_t a) { return a < 0 ? -a : a; }
+V_INLINE double v_round(double value) {
+  double whole = floor(value);
+  return copysign(value - whole >= 0.5 ? whole + 1 : whole, value);
+}
+V_INLINE int64_t v_zeros(int32_t value) {
+  return value ? __builtin_clz((uint32_t)value) : 32;
+}
+V_INLINE uint8_t v_clamped(double value) {
+  if (!(value > 0)) return 0;
+  if (value >= 255) return 255;
+  double whole = floor(value), over = value - whole;
+  return (uint8_t)(over > 0.5 || (over == 0.5 && ((int)whole & 1)) ? whole + 1 : whole);
+}
+#define V_ELEMENT(of) \
+  V_INLINE double v_##of##_at(const of *array, size_t length, uint64_t at) { return at < length ? (double)array[at] : v_nan; }
+#define V_WHOLE(of) \
+  V_ELEMENT(of) \
+  V_INLINE int32_t v_##of##_word(const of *array, size_t length, uint64_t at) { return at < length ? (int32_t)array[at] : 0; }
+V_ELEMENT(double)
+V_ELEMENT(float)
+V_WHOLE(int8_t)
+V_WHOLE(uint8_t)
+V_WHOLE(int16_t)
+V_WHOLE(uint16_t)
+V_WHOLE(int32_t)
+V_WHOLE(uint32_t)
+
+"#;
+
