@@ -29,7 +29,7 @@ WRITE THE README!
 > [!NOTE]
 > Vela is experimental, at version 0.1.0. It runs real tools and servers, but it is not a drop-in replacement for Node.js yet: see [Compatibility](#compatibility).
 
-**Contents:** [Why Vela](#why-vela) · [Install](#install) · [Run programs](#run-programs) · [Examples](#examples) · [Errors and lints](#errors-and-lints) · [Single executables](#single-executables) · [REPL](#repl) · [Embed in Rust](#embed-in-rust) · [Compatibility](#compatibility) · [Performance](#performance) · [How it works](#how-it-works) · [Development](#development) · [Documentation](#documentation)
+**Contents:** [Why Vela](#why-vela) · [Install](#install) · [Run programs](#run-programs) · [Examples](#examples) · [Errors and lints](#errors-and-lints) · [Single executables](#single-executables) · [Build files](#build-files) · [REPL](#repl) · [Embed in Rust](#embed-in-rust) · [Compatibility](#compatibility) · [Performance](#performance) · [How it works](#how-it-works) · [Development](#development) · [Documentation](#documentation)
 
 ## Why Vela
 
@@ -38,11 +38,12 @@ WRITE THE README!
 - **Types make code faster, never different.** Annotations and inference choose specialized instructions. Guards check them, so a wrong type costs speed and does not change the result.
 - **Problems are explained.** Errors show the source, and mistakes the compiler can see are lints in the style of Clippy.
 - **One file to ship.** `vela build` puts a program, its dependencies, its bytecode and Vela itself in one executable.
+- **Builds in TypeScript.** A `build.ts` has the options, steps and C libraries of a package, and Vela calls the C without an addon.
 - **Made to be embedded.** Rust functions, structs and classes become JavaScript modules, with generated `.d.ts` files, execution limits and an event loop the host can drive.
 
 ## Install
 
-Vela is built from source. You need [rustup](https://rustup.rs), which installs the nightly toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml), and a C compiler, which builds the SQLite inside `node:sqlite`.
+Vela is built from source. You need [rustup](https://rustup.rs), which installs the nightly toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml), and a C compiler, which builds the SQLite inside `node:sqlite` and the C libraries of your own build files.
 
 ```sh
 git clone https://github.com/junaadh/vela.git
@@ -302,7 +303,78 @@ The executable needs neither Vela nor `node_modules` where it runs. Vela follows
 vela build server.ts -o server --include ./public
 ```
 
-An executable holds the whole runtime, so the smallest is about 128 MB. Node's own format works as well, with `vela --build-sea sea-config.json` and `node:sea`. [docs/sea.md](docs/sea.md) has the details and limits.
+An executable holds the whole runtime, so the smallest is about 131 MB. Node's own format works as well, with `vela --build-sea sea-config.json` and `node:sea`. [docs/sea.md](docs/sea.md) has the details and limits.
+
+## Build files
+
+A package can say what it builds in a `build.ts`, which `package.json` names. This one has an option, and a C library that the program imports with types:
+
+```json
+{
+  "name": "stats",
+  "type": "module",
+  "imports": {
+    "#options": "./.vela/gen/options.ts",
+    "#mean": { "types": "./native/mean.d.ts", "default": "./.vela/gen/mean.js" }
+  },
+  "vela": { "build": "./build.ts" }
+}
+```
+
+```ts
+// build.ts
+import { defineBuild } from "vela:build";
+
+export default defineBuild({
+  options: { trace: false },
+  native: {
+    "#mean": { header: "native/mean.h", sources: ["native/mean.c"] },
+  },
+  executables: {
+    stats: { main: "src/main.ts" },
+  },
+});
+```
+
+```ts
+// native/mean.d.ts
+import type { usize } from "vela:ffi";
+
+export function mean(values: Float64Array, count: usize): number;
+```
+
+```ts
+// src/main.ts
+import { trace } from "#options";
+import { mean } from "#mean";
+
+const values = new Float64Array([2, 3, 7]);
+if (trace) console.log("values", values);
+console.log(mean(values, values.length));
+```
+
+`native/mean.h` and `native/mean.c` are plain C: `double mean(const double *values, size_t count)`.
+
+```console
+$ vela build --release
+dist/stats: 6 files, 18 KiB, and 1 KiB of bytecode
+10 functions and loops as machine code, 105 KiB
+$ ./dist/stats
+4
+```
+
+A build file can also have:
+
+- **Steps** that run a command or a function, and run again only when what they read has changed.
+- **Generated modules**, made from files when the program is built.
+- **System libraries**, macOS frameworks and linker scripts for the C.
+- **Dependencies:** the packages of a workspace build in the order they need each other.
+
+With `--release`, options are constants: code behind an option that is off is left out, with the modules only it loads. `vela build --prepare` writes the types for your editor. [docs/build.md](docs/build.md) has all of it, [docs/ffi.md](docs/ffi.md) the C types, and [examples/native-app](examples/native-app) is a complete program.
+
+### Machine code ahead of time
+
+`vela build app.ts --native` makes the machine code when you build, and so does `--release` with a build file. The executable still has the interpreter, which runs what has no machine code yet; `vela dump native app.ts` lists that. `--native=only` refuses to build a program that is not all machine code. No program passes yet, because Vela's own library does not.
 
 ## REPL
 
@@ -529,7 +601,7 @@ Measured on 2026-12-26 on Apple silicon, against Node 26.12.1.
 | Building strings | 6.0 | 7.7 | 69.3 |
 | Joining strings | 18.9 | 15.9 | 39.8 |
 
-With its JIT, Node is well ahead on hot code that calls functions: `fib(32)`, called recursively, takes it 10 ms and Vela 59 ms.
+With its JIT, Node is well ahead on hot code that calls functions: `fib(32)`, called recursively, takes it 10 ms and Vela 23 ms (measured on 2027-01-01, against Node 26.15.1).
 
 Vela keeps compiled code between runs, so the second start of a large program is faster than the first. `VELA_CODE_CACHE=0` turns that off, and [the language guide](docs/language.md#compiled-code-kept-between-runs) says where it is kept.
 
@@ -568,6 +640,8 @@ vela dump native app.ts      # what has no machine code yet
 | [`vela-vm`](crates/vela-vm) | The bytecode interpreter and the garbage collector |
 | [`vela-jit`](crates/vela-jit) | Machine code for functions and hot loops, while a program runs or ahead of time |
 | [`vela-host`](crates/vela-host) | Conversion of values, classes and async functions between Rust and JavaScript |
+| [`vela-object`](crates/vela-object) | Machine code as an object file, for the system's linker |
+| [`vela-runtime`](crates/vela-runtime) | Vela as a static library, for linking a whole program |
 | [`vela-macros`](crates/vela-macros) | `#[vela::function]`, `#[vela::class]` and the other macros |
 | [`vela-node`](crates/vela-node) | The `node:*` modules |
 | [`vela-napi`](crates/vela-napi) | Node-API, for native addons |
@@ -584,6 +658,7 @@ The `vela` crate has these features, all on by default:
 | `napi` | Native addons |
 | `threaded` | The faster interpreter loop; without it, a plain `match` loop runs |
 | `jit` | Machine code for functions and hot loops; without it, the interpreter runs everything |
+| `ffi` | C libraries that a `build.ts` declares |
 
 ## Development
 
@@ -620,6 +695,8 @@ When you change behaviour, compare it with real Node, add a test with Node's out
 | [Lints](docs/lints.md) | Every lint, and how to set levels |
 | [Single executables](docs/sea.md) | `vela build`, `vela:sea` and `node:sea` |
 | [Build files](docs/build.md) | `build.ts`, its options, and Vela as a static library |
+| [C functions](docs/ffi.md) | The C types a program can use, and what they are in TypeScript |
+| [Ahead of time](docs/aot.md) | How machine code gets into an executable |
 | [Native addons](docs/napi.md) | Node-API support |
 | [Async](docs/async.md) | Generators, promises and the event loop |
 | [Performance ledger](docs/ledger.md) | Techniques, measurements and what is next |
