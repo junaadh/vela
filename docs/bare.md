@@ -38,7 +38,9 @@ The same file runs in Vela and in Node, and a function gives the same there, to 
   made by `Math.fround`.
 
 So that the C compiler can do many elements at once, a loop that counts to what stays the same (`i < n`) is two in C:
-first as far as all arrays that it has `[i]` of have an element, where nothing is checked, and then the rest. With
+first as far as all arrays that it has `[i]` of have an element, where nothing is checked, and then the rest. So is the
+innermost of several for an index that goes up evenly with its counter, as `pixels[(y * w + x) * 4 + 1]`, also by way of
+a `const` in the loop: the first and the last are looked at once, before it. With
 `f32`s, JavaScript counts in 64 bits and rounds what is stored, which is slower than 32 bits all along. Where that is
 enough, `Math.fround` around each step says so, and gives the same in Node:
 

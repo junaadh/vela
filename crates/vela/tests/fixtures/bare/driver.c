@@ -22,5 +22,6 @@ int main(int c,char**v){ static char line[1<<16]; FILE*f=fopen(v[1],"r"); while(
  else if(!strcmp(n,"divided")){size_t a=(size_t)d();uint32_t b=(uint32_t)d();show(divided(a,b,d()));}
  else if(!strcmp(n,"chosen")){double x=d();show(chosen(x,(int32_t)d()));}
  else if(!strcmp(n,"mixed")){double m=d();int32_t k=(int32_t)d();ARR(double,a)ARR(int32_t,b)ARR(uint8_t,e) show(mixed(a,an,b,bn,e,en,m,k));ALL(a)ALL(b)ALL(e)}
+ else if(!strcmp(n,"nested")){int32_t w=(int32_t)d(),h=(int32_t)d();double b=d();ARR(uint8_t,a)ARR(double,x) show(nested(a,an,x,xn,w,h,b));ALL(a)free(x);}
  else if(!strcmp(n,"while_"))show(while_(d()));
  printf("\n");} return 0;}

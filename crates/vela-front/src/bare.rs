@@ -11,7 +11,7 @@ use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use swc_common::{BytePos, FileName, SourceMap, Span, Spanned};
+use swc_common::{BytePos, EqIgnoreSpan, FileName, SourceMap, Span, Spanned};
 use swc_ecma_ast as ast;
 use swc_ecma_parser::{Syntax, TsSyntax, parse_file_as_module};
 use swc_ecma_visit::{Visit, VisitWith};
@@ -1287,7 +1287,7 @@ impl Visit for Assigned<'_> {
         assign.visit_children_with(self);
     }
     fn visit_update_expr(&mut self, update: &ast::UpdateExpr) {
-        if let ast::Expr::Ident(name) = &*update.arg {
+        if let ast::Expr::Ident(name) = unwrapped(&update.arg) {
             self.found |= &*name.sym == self.name;
         }
         update.visit_children_with(self);
@@ -1343,36 +1343,86 @@ fn settled(last: &ast::Expr, body: &ast::Stmt) -> bool {
     }
 }
 
-/// The names of the arrays that `body` has the element `index` of, and whether there is a loop in it.
-fn indexed(index: &str, body: &ast::Stmt) -> (Vec<ast::Ident>, bool) {
-    struct Indexed<'a> {
-        index: &'a str,
-        arrays: Vec<ast::Ident>,
-        loops: bool,
-    }
-    impl Visit for Indexed<'_> {
+/// The elements of arrays that `body` has, where `index` is a loop's counter.
+fn indexed(index: &str, body: &ast::Stmt) -> Indexed {
+    struct Finds<'a>(&'a str, Indexed);
+    impl Visit for Finds<'_> {
         fn visit_member_expr(&mut self, member: &ast::MemberExpr) {
-            if let (ast::Expr::Ident(array), ast::MemberProp::Computed(at)) = (&*member.obj, &member.prop)
-                && matches!(unwrapped(&at.expr), ast::Expr::Ident(name) if &*name.sym == self.index)
-                && !self.arrays.iter().any(|known| known.sym == array.sym)
-            {
-                self.arrays.push(array.clone());
+            if let (ast::Expr::Ident(array), ast::MemberProp::Computed(at)) = (&*member.obj, &member.prop) {
+                if matches!(unwrapped(&at.expr), ast::Expr::Ident(name) if &*name.sym == self.0) {
+                    if !self.1.arrays.iter().any(|known| known.sym == array.sym) {
+                        self.1.arrays.push(array.clone());
+                    }
+                } else if !self.1.places.iter().any(|(known, place)| known.sym == array.sym && place.eq_ignore_span(&at.expr)) {
+                    self.1.places.push((array.clone(), (*at.expr).clone()));
+                }
             }
             member.visit_children_with(self);
         }
+        fn visit_var_decl(&mut self, declaration: &ast::VarDecl) {
+            for one in &declaration.decls {
+                if let Some(name) = one.name.as_ident() {
+                    // One that is there twice is of two blocks, and which of them is not looked at.
+                    let value = one.init.as_deref().filter(|_| declaration.kind == ast::VarDeclKind::Const).cloned();
+                    let twice = self.1.names.contains_key(&*name.sym);
+                    self.1.names.insert(name.sym.to_string(), value.filter(|_| !twice));
+                }
+            }
+            declaration.visit_children_with(self);
+        }
         fn visit_for_stmt(&mut self, _: &ast::ForStmt) {
-            self.loops = true;
+            self.1.loops = true;
         }
         fn visit_while_stmt(&mut self, _: &ast::WhileStmt) {
-            self.loops = true;
+            self.1.loops = true;
         }
         fn visit_do_while_stmt(&mut self, _: &ast::DoWhileStmt) {
-            self.loops = true;
+            self.1.loops = true;
         }
     }
-    let mut indexed = Indexed { index, arrays: Vec::new(), loops: false };
-    body.visit_with(&mut indexed);
-    (indexed.arrays, indexed.loops)
+    let mut finds = Finds(index, Indexed::default());
+    body.visit_with(&mut finds);
+    finds.1
+}
+
+/// The whole number that is written here.
+fn written(expression: &ast::Expr) -> Option<i64> {
+    match unwrapped(expression) {
+        ast::Expr::Lit(ast::Lit::Num(number)) => match literal(number.value).kind {
+            Kind::Int(known, _) => Some(known),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// What a loop's body has to do with arrays.
+#[derive(Default)]
+struct Indexed {
+    /// Those that have the loop's counter for an index.
+    arrays: Vec<ast::Ident>,
+    /// Other indexes, and of which array.
+    places: Vec<(ast::Ident, ast::Expr)>,
+    /// The names that it declares, and what each always is when that is known.
+    names: HashMap<String, Option<ast::Expr>>,
+    /// It has loops in it.
+    loops: bool,
+}
+
+/// A whole number that goes up or down evenly with a loop's counter: in C what it is in the first round and in the
+/// last, and in any.
+struct Line {
+    first: String,
+    last: String,
+    any: String,
+    /// How much in a round, when that is written in the code.
+    by: Option<i64>,
+}
+
+impl Line {
+    fn still(code: String) -> Self {
+        Line { first: code.clone(), last: code.clone(), any: code, by: Some(0) }
+    }
 }
 
 /// The functions of C that the made code calls.
@@ -1421,6 +1471,8 @@ struct Lower<'p, 'a> {
     out: String,
     numbers: usize,
     loops: Vec<Loop>,
+    /// The indexes of arrays, by their names in C, that are known to be in them, and what they are as whole numbers.
+    within: Vec<(String, ast::Expr, String)>,
     /// The bytes of the arrays made.
     made: i64,
     /// It is outside functions: what is made there is there from the start, and for good.
@@ -1429,7 +1481,7 @@ struct Lower<'p, 'a> {
 
 impl<'p, 'a> Lower<'p, 'a> {
     fn new(program: &'p mut Program<'a>, module: usize, result: Type) -> Self {
-        Lower { program, module, result, scopes: Vec::new(), pending: Vec::new(), out: String::new(), numbers: 1000, loops: Vec::new(), made: 0, outside: false }
+        Lower { program, module, result, scopes: Vec::new(), pending: Vec::new(), out: String::new(), numbers: 1000, loops: Vec::new(), within: Vec::new(), made: 0, outside: false }
     }
 
     fn refuse<T>(&mut self, span: Span, message: impl Into<String>, help: Option<&str>) -> Result<T> {
@@ -2258,7 +2310,7 @@ impl<'p, 'a> Lower<'p, 'a> {
         };
         let _ = writeln!(self.out, "const int64_t end{number} = {end};");
         let known: Vec<String> = below.into_iter().collect();
-        let (arrays, loops) = indexed(name, body);
+        let Indexed { arrays, places, names, loops } = indexed(name, body);
         let mut more = Vec::new();
         for array in arrays {
             if let Some(Local { c, kind: Kind::Array(_), .. }) = self.held(&array)?
@@ -2269,10 +2321,25 @@ impl<'p, 'a> Lower<'p, 'a> {
             }
         }
         // One inside another would be there four times.
-        if !more.is_empty() && !loops {
+        let places = if loops || names.contains_key(name) { Vec::new() } else { self.lines(places, &names, name, &c, number, body)? };
+        if !(more.is_empty() && places.is_empty()) && !loops {
             let _ = writeln!(self.out, "int64_t all{number} = end{number};");
             for array in &more {
                 let _ = writeln!(self.out, "if ((uint64_t)all{number} > {array}_length && all{number} > 0) all{number} = (int64_t){array}_length;");
+            }
+            let within = self.within.len();
+            if !places.is_empty() {
+                let _ = writeln!(self.out, "const int64_t last{number} = all{number} - 1;\nbool sure{number} = true;");
+                for (array, place, Line { first, last, any, by }, code) in places {
+                    self.out.push_str(&code);
+                    let _ = match by {
+                        // As far as it has elements.
+                        Some(by) if by > 0 => writeln!(self.out, "sure{number} &= {first} >= 0;\nif (sure{number}) {{ const int64_t fit = {c} + ((int64_t){array}_length - {first} + {}) / {by}; if (fit < all{number}) all{number} = fit; }}", by - 1),
+                        _ => writeln!(self.out, "sure{number} &= {first} >= 0 && {first} < (int64_t){array}_length && {last} >= 0 && {last} < (int64_t){array}_length;"),
+                    };
+                    self.within.push((array, place, any));
+                }
+                let _ = writeln!(self.out, "if (!sure{number}) all{number} = {c};");
             }
             self.declare(name, Local { below: known.iter().cloned().chain(more).collect(), ..counter.clone() });
             let _ = writeln!(self.out, "for (; {c} < all{number}; {c} += {step}) {{");
@@ -2284,6 +2351,7 @@ impl<'p, 'a> Lower<'p, 'a> {
             let wrong = self.program.problems.split_off(told);
             self.program.fractions.truncate(fractions);
             self.made = made;
+            self.within.truncate(within);
             self.out.push_str("}\n");
             self.declare(name, Local { below: known, ..counter });
             let _ = writeln!(self.out, "for (; {c} < end{number}; {c} += {step}) {{");
@@ -2305,6 +2373,101 @@ impl<'p, 'a> Lower<'p, 'a> {
         }
         self.out.push_str("}\n");
         Ok(())
+    }
+
+    /// Of `places` in the loop `number`, whose counter is `name`, those that go up or down evenly: the array's name in
+    /// C, the index, its line, and what has to be done first for that.
+    #[allow(clippy::type_complexity)]
+    fn lines(&mut self, places: Vec<(ast::Ident, ast::Expr)>, names: &HashMap<String, Option<ast::Expr>>, name: &str, c: &str, number: usize, body: &ast::Stmt) -> Result<Vec<(String, ast::Expr, Line, String)>> {
+        let mut lines = Vec::new();
+        for (array, place) in places {
+            let Some(Local { c: array, kind: Kind::Array(_), .. }) = self.held(&array)?.filter(|_| !names.contains_key(&*array.sym)) else { continue };
+            let (line, code) = self.apart(|lower| lower.line(&place, names, (name, c, number), body));
+            if let Some(line) = line {
+                lines.push((array, place, line, code));
+            }
+        }
+        Ok(lines)
+    }
+
+    /// What `expression` is in the rounds of a loop, when that is a whole number that goes up or down evenly. Each
+    /// step on the way is one that an `f64` has exactly, or the loop's `sure` is made false.
+    fn line(&mut self, expression: &ast::Expr, names: &HashMap<String, Option<ast::Expr>>, counter: (&str, &str, usize), body: &ast::Stmt) -> Option<Line> {
+        use ast::BinaryOp as Op;
+        let (name, c, number) = counter;
+        let expression = unwrapped(expression);
+        match expression {
+            ast::Expr::Ident(ident) if &*ident.sym == name => Some(Line { first: c.into(), last: format!("last{number}"), any: c.into(), by: Some(1) }),
+            ast::Expr::Ident(ident) if let Some(value) = names.get(&*ident.sym) => {
+                // Another of that name is outside the body, and it is not looked at which of them this is.
+                let around = self.scopes.iter().any(|scope| scope.contains_key(&*ident.sym)) || self.pending.iter().any(|names| names.contains(&*ident.sym));
+                if around || self.program.named(self.module, &ident.sym, 0).is_some() {
+                    return None;
+                }
+                self.line(value.as_ref()?, names, counter, body)
+            }
+            ast::Expr::Bin(binary) => {
+                let (left, right) = (self.line(&binary.left, names, counter, body)?, self.line(&binary.right, names, counter, body)?);
+                let (known, by) = (written(&binary.right), left.by.zip(right.by));
+                let (operation, right, by, range) = match binary.op {
+                    Op::Add => ("sum", right, by.and_then(|(a, b)| a.checked_add(b)), None),
+                    Op::Sub => ("difference", right, by.and_then(|(a, b)| a.checked_sub(b)), None),
+                    Op::Mul if left.by == Some(0) => {
+                        let by = if right.by == Some(0) { Some(0) } else { written(&binary.left).zip(right.by).and_then(|(a, b)| a.checked_mul(b)) };
+                        ("product", right, by, None)
+                    }
+                    Op::Mul if right.by == Some(0) => ("product", right, known.zip(left.by).and_then(|(a, b)| a.checked_mul(b)), None),
+                    // The same number, if it is one of 32 bits.
+                    Op::BitOr if known == Some(0) => ("sum", right, left.by, Some(Whole::I32)),
+                    Op::ZeroFillRShift if known == Some(0) => ("sum", right, left.by, Some(Whole::U32)),
+                    Op::LShift if let Some(bits @ 0..=30) = known => ("product", Line::still(format!("INT64_C({})", 1 << bits)), left.by.and_then(|by| by.checked_mul(1 << bits)), Some(Whole::I32)),
+                    _ => return None,
+                };
+                let still = left.by == Some(0) && right.by == Some(0);
+                let mut node = |a: &str, b: &str| {
+                    let made = format!("t{}", self.number());
+                    let _ = writeln!(self.out, "int64_t {made};\nsure{number} &= v_{operation}({a}, {b}, &{made});");
+                    if let Some((low, high)) = range.map(Whole::range) {
+                        let _ = writeln!(self.out, "sure{number} &= {made} >= INT64_C({low}) && {made} <= INT64_C({high});");
+                    }
+                    made
+                };
+                let first = node(&left.first, &right.first);
+                if still {
+                    return Some(Line::still(first));
+                }
+                let last = node(&left.last, &right.last);
+                let sign = match operation { "sum" => "+", "difference" => "-", _ => "*" };
+                Some(Line { first, last, any: format!("(({}) {sign} ({}))", left.any, right.any), by })
+            }
+            ast::Expr::Lit(_) => written(expression).map(|known| Line::still(format!("INT64_C({known})"))),
+            ast::Expr::Ident(_) | ast::Expr::Member(_) => {
+                let of = match expression {
+                    ast::Expr::Ident(ident) => ident,
+                    // Only a length stays what it is.
+                    ast::Expr::Member(member) if member.prop.as_ident().is_some_and(|name| &*name.sym == "length") => member.obj.as_ident().filter(|array| !names.contains_key(&*array.sym))?,
+                    _ => return None,
+                };
+                if assigns(&of.sym, [body]) {
+                    return None;
+                }
+                let (told, fractions) = (self.program.problems.len(), self.program.fractions.len());
+                let (value, before) = self.apart(|lower| lower.expression(expression));
+                self.program.problems.truncate(told);
+                self.program.fractions.truncate(fractions);
+                let value = value.ok().filter(|_| before.is_empty())?;
+                match value.kind {
+                    Kind::Int(..) => Some(Line::still(format!("({})", value.code))),
+                    Kind::F64 => {
+                        let made = format!("t{}", self.number());
+                        let _ = writeln!(self.out, "const int64_t {made} = v_whole_part({});\nsure{number} &= (double){made} == ({});", value.code, value.code);
+                        Some(Line::still(made))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
 
     /// The body of a loop, and the label where `continue` goes.
@@ -2509,6 +2672,9 @@ impl<'p, 'a> Lower<'p, 'a> {
             ast::Expr::Ident(name) => self.find(name)?,
             _ => None,
         };
+        if let Some((_, _, whole)) = self.within.iter().find(|(c, place, _)| *c == array.c && place.eq_ignore_span(&computed.expr)) {
+            return Ok((array, element, Value::new(whole.clone(), Kind::Int(0, LONGEST)), true));
+        }
         let size = self.program.sizes.get(&array.c).copied();
         let inside = matches!((index.kind, size), (Kind::Int(low, high), Some(size)) if low >= 0 && high < size);
         let known = inside || counter.is_some_and(|counter| counter.below.contains(&array.c));
@@ -3265,6 +3431,11 @@ V_INLINE int v_big_compared(uint64_t a, bool a_signed, uint64_t b, bool b_signed
   return a_below != b_below ? (a_below ? -1 : 1) : a < b ? -1 : a > b;
 }
 "#),
+    ("v_whole_part", "/* 0 for what is no whole number that is counted exactly, or so large. */\nV_INLINE int64_t v_whole_part(double value) { return value > -9007199254740992.0 && value < 9007199254740992.0 ? (int64_t)value : 0; }\n"),
+    ("v_counted", "/* Whether all below it are exact as doubles. */\nV_INLINE bool v_counted(int64_t value) { return value > -INT64_C(9007199254740992) && value < INT64_C(9007199254740992); }\n"),
+    ("v_sum", "V_INLINE bool v_sum(int64_t a, int64_t b, int64_t *made) { return !__builtin_add_overflow(a, b, made) && v_counted(*made); }\n"),
+    ("v_difference", "V_INLINE bool v_difference(int64_t a, int64_t b, int64_t *made) { return !__builtin_sub_overflow(a, b, made) && v_counted(*made); }\n"),
+    ("v_product", "V_INLINE bool v_product(int64_t a, int64_t b, int64_t *made) { return !__builtin_mul_overflow(a, b, made) && v_counted(*made); }\n"),
     ("v_true", "V_INLINE bool v_true(double value) { return value != 0 && value == value; }\n"),
     // To a whole number: with the library of C by its own, which is an instruction where there is one.
     ("v_trunc", r#"V_INLINE double v_trunc(double value) {

@@ -88,3 +88,21 @@ export function mixed(a: Float64Array, b: Int32Array, c: Uint8Array, n: number, 
   for (let i = 0; i < a.length * 2 - 1; i++) hash = (hash ^ b[i]!) + i | 0;
   return total + hash;
 }
+
+/** Indexes that go up evenly with the inner counter, some of them past the ends, and one of a name that is there twice. */
+export function nested(out: Uint8Array, x: Float64Array, w: i32, h: i32, by: number): number {
+  let sum = 0;
+  const at = 2;
+  for (let y = 0; y < h; y++) {
+    for (let i = 0; i < w; i++) {
+      const place = (y * w + i) * 2;
+      out[place] = (x[y * w + i]! * 3 + x[place + 1]!) | 0;
+      sum += x[i * by + y]! > 1 ? x[(i << 1) - y]! : 1;
+      if (i % 3 === 1) { const at = i * w + y; sum += x[at]!; }
+      sum += x[at]! * 2;
+      if (sum !== sum) sum = 0;
+    }
+    for (let i = 1; i <= w; i += 2) out[out.length - i * 2 - y] = y * w - i;
+  }
+  return sum;
+}

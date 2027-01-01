@@ -27,6 +27,7 @@ for (let i = 0; i < 60; i++) {
   const da = rnd() < 0.5 ? int(0, 1000) : Math.floor(rnd() * 2 ** int(1, 53)), db = rnd() < 0.3 ? int(0, 12) : arr(Uint32Array, 1)[0], dc = num(); put('divided', 0, [da, db, dc]); show('divided', k.divided(da, db, dc));
   const cx = num(), ck = int(-20, 20); put('chosen', 0, [cx, ck]); show('chosen', k.chosen(cx, ck));
   const ma = arr(Float64Array, int(0, 12)), mb = arr(Int32Array, int(0, 12)).map((x) => x % 16), mc = arr(Uint8Array, int(0, 12)).map((x) => x % 12), mn = rnd() < 0.5 ? int(-2, 14) : num() > 20 ? 13.5 : rnd() * 14 - 1, mk = int(-3, 9); put('mixed', 0, [mn, mk], ma, mb, mc); show('mixed', k.mixed(ma, mb, mc, mn, mk), ma, mb, mc);
+  const na = arr(Uint8Array, int(0, 40)), nx = arr(Float64Array, int(0, 40)).map((v) => v % 50), nw = int(-1, 9), nh = int(0, 7), nb = rnd() < 0.6 ? int(-2, 9) : num(); put('nested', 0, [nw, nh, nb], na, nx); show('nested', k.nested(na, nx, nw, nh, nb), na);
   const wn = rnd() < 0.2 ? num() : int(1, 200); put('while_', 0, [wn]); show('while_', k.while_(wn));
 }
 writeFileSync(process.argv[2], input.join('\n') + '\n'); console.log(out.join('\n'));
