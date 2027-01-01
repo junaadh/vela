@@ -3,7 +3,8 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, globSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { declarable, plan } from 'vela:build';
 import type { Asked, Generator, Plan, StepGiven, Task } from 'vela:build';
 import { takeDependencies } from 'vela:node/process';
@@ -29,15 +30,18 @@ const {
   SafeSet,
   String,
   StringPrototypeIncludes,
+  StringPrototypeIndexOf,
   StringPrototypeSlice,
+  StringPrototypeSplit,
   StringPrototypeStartsWith,
   encodeURIComponent,
 } = primordials;
 
-/** What `cli/build.rs` asks. */
+/** What `cli/build.rs` asks of the build file of one package. */
 export interface Request extends Asked {
-  /** The build file. */
-  readonly file: string;
+  readonly folder: string;
+  /** Where the outcome is written. */
+  readonly answer: string;
   readonly version: string;
   /** PATH of a step: the package's `node_modules/.bin` folders first. */
   readonly path: string;
@@ -47,6 +51,10 @@ export interface Request extends Asked {
 export interface Outcome {
   readonly problems: readonly string[];
   readonly code: number;
+  /** The steps there are. */
+  readonly steps: readonly string[];
+  /** By step, what one that needs it puts in its key. */
+  readonly stamps: Readonly<Record<string, string>>;
 }
 
 /** A file and the hash of its content. */
@@ -87,15 +95,49 @@ const hashed = (path: string): string => {
 
 const isFolder = (path: string): boolean => statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
 
-/** The files of a folder, and of those in it. */
+const packages = new SafeMap<string, boolean>();
+
+/** Whether `folder` is a package of its own: one with a name, or a build file. */
+function isPackage(folder: string): boolean {
+  let is = packages.get(folder);
+  if (is === undefined) {
+    is = false;
+    try {
+      const manifest = JSONParse(readFileSync(join(folder, 'package.json'), 'utf8') as string) as
+        { name?: unknown; vela?: { build?: unknown } } | null;
+      is = manifest?.name !== undefined || manifest?.vela?.build !== undefined;
+    } catch {
+      // None, or one that says nothing.
+    }
+    packages.set(folder, is);
+  }
+  return is;
+}
+
+/** Whether a package inside this one holds `path`, one below what `pattern` names before any wildcard. */
+function held(path: string, pattern: string): boolean {
+  const parts = StringPrototypeSplit(path, '/');
+  const named = StringPrototypeSplit(pattern, '/');
+  let fixed = 0;
+  while (fixed < named.length && RegExpPrototypeExec(MAGIC, named[fixed]!) === null) fixed++;
+  let folder = '';
+  for (let i = 0; i < parts.length; i++) {
+    folder = folder === '' ? parts[i]! : `${folder}/${parts[i]}`;
+    if (i >= fixed && isPackage(folder)) return true;
+  }
+  return false;
+}
+
+/** The files of a folder, and of those in it that are not packages of their own. */
 function inside(folder: string, files: SafeSet<string>): void {
   const names = readdirSync(folder) as string[];
   for (let i = 0; i < names.length; i++) {
     const name = names[i]!;
     if (name === 'node_modules' || name === '.vela' || name === '.git') continue;
     const path = join(folder, name);
-    if (isFolder(path)) inside(path, files);
-    else files.add(path);
+    if (isFolder(path)) {
+      if (!isPackage(path)) inside(path, files);
+    } else files.add(path);
   }
 }
 
@@ -103,7 +145,10 @@ function inside(folder: string, files: SafeSet<string>): void {
 function matches(pattern: string): string[] {
   if (RegExpPrototypeExec(MAGIC, pattern) === null) return existsSync(pattern) ? [relative('.', pattern) || '.'] : [];
   const dependencies = StringPrototypeIncludes(pattern, 'node_modules');
-  return globSync(pattern, { exclude: (path: string) => !dependencies && StringPrototypeIncludes(path, 'node_modules') }) as string[];
+  const found = globSync(pattern, { exclude: (path: string) => !dependencies && StringPrototypeIncludes(path, 'node_modules') }) as string[];
+  // `**` stops at the folder of a package inside this one.
+  if (!StringPrototypeIncludes(pattern, '**')) return found;
+  return ArrayPrototypeFilter(found, (path: string) => !held(path, pattern));
 }
 
 /** The files that the patterns name, sorted: a folder stands for all in it. */
@@ -123,17 +168,19 @@ const withHashes = (paths: readonly string[]): Hashed[] =>
   ArrayPrototypeMap(paths, (path: string): Hashed => [path, hashed(path)]);
 
 /** `glob` and `read` of a function of the build file, which tell `seen` of what they read. */
-function reading(seen: (read: Read) => void, own: SafeSet<string>): Pick<StepGiven, 'glob' | 'read'> {
+function reading(seen: (read: Read) => void, own: SafeSet<string>, from: string): Pick<StepGiven, 'glob' | 'read'> {
+  const placed = (path: string): string => from === '' ? path : relative('.', resolve(from, path));
   return {
     glob: async (pattern) => {
-      const patterns = typeof pattern === 'string' ? [pattern] : pattern;
+      const patterns = ArrayPrototypeMap(typeof pattern === 'string' ? [pattern] : pattern, placed);
       const found = files(patterns);
       seen({ glob: patterns, found: withHashes(ArrayPrototypeFilter(found, (path: string) => !own.has(path))) });
-      return found;
+      return from === '' ? found : ArrayPrototypeMap(found, (path: string) => relative(from, path));
     },
     read: async (path) => {
-      const content = readFileSync(path, 'utf8') as string;
-      seen({ read: path, hash: hashed(path) });
+      const at = placed(path);
+      const content = readFileSync(at, 'utf8') as string;
+      seen({ read: at, hash: hashed(at) });
       return content;
     },
   };
@@ -215,7 +262,8 @@ const describe = (error: unknown): string =>
 /** The variables a step sees. */
 function environment(names: readonly string[], path: string): Record<string, string> {
   const seen: Record<string, string> = { PATH: path };
-  const all = ['HOME', 'TMPDIR', ...names];
+  // What a `vela build` of the step's own must not wait for.
+  const all = ['HOME', 'TMPDIR', 'VELA_BUILDING', ...names];
   for (let i = 0; i < all.length; i++) {
     const value = process.env[all[i]!];
     if (value !== undefined && all[i] !== 'PATH') seen[all[i]!] = value;
@@ -278,8 +326,32 @@ class Run {
     return this.later;
   }
 
-  given(seen: (read: Read) => void, written: SafeSet<string>): StepGiven {
-    return { ...reading(seen, written), ...this.plan.given, options: this.plan.values };
+  given(seen: (read: Read) => void, written: SafeSet<string>, from: string): StepGiven {
+    return { ...reading(seen, written, from), ...this.plan.given, options: this.plan.values };
+  }
+
+  /** Has the dependency run a step, unless it need not. */
+  external(task: Task & { kind: 'external' }): void {
+    const asked = JSONParse(readFileSync(task.of.request, 'utf8') as string) as Request;
+    const file = `${task.of.request}.${encodeURIComponent(task.step)}`;
+    const answer = `${file}.answer`;
+    writeFileSync(file, JSONStringify({ ...asked, answer, names: [], steps: [task.step], dependency: true }));
+    const building = process.env.VELA_BUILDING;
+    const env = {
+      ...process.env,
+      WATCH_REPORT_DEPENDENCIES: '1',
+      VELA_BUILDING: building === undefined ? asked.folder : `${building}${delimiter}${asked.folder}`,
+    };
+    const code = `import { main } from 'vela:build_run'; await main(${JSONStringify(file)});`;
+    const ran = spawnSync(process.execPath, ['--input-type=module', '-e', code], { cwd: asked.folder, env, stdio: 'inherit' });
+    // It said why.
+    if (ran.status !== 0 || !existsSync(answer)) throw new Failed('', ran.status || 1);
+    const outcome = JSONParse(readFileSync(answer, 'utf8') as string) as Outcome;
+    if (outcome.problems.length > 0) {
+      throw new Failed(`${task.of.name}: ${ArrayPrototypeJoin(outcome.problems, '\n')}`, outcome.code);
+    }
+    if (outcome.code !== 0) throw new Failed('', outcome.code);
+    this.stamps.set(task, outcome.stamps[task.step]!);
   }
 
   async step(task: Task & { kind: 'step' }): Promise<void> {
@@ -319,7 +391,7 @@ class Run {
     const reads: Read[] = [];
     if (typeof run === 'function') {
       try {
-        await withOnly(env, () => run(this.given((read) => ArrayPrototypePush(reads, read), written)));
+        await withOnly(env, () => run(this.given((read) => ArrayPrototypePush(reads, read), written, task.from)));
       } catch (error) {
         throw new Failed(`${at}: ${describe(error)}`);
       }
@@ -374,33 +446,49 @@ class Run {
     for (let i = 0; i <= tasks.length; i++) {
       if (i === generateAt) {
         for (let j = 0; j < modules.length; j++) {
-          await generate(modules[j]![0], modules[j]![1], this.given(() => {}, new SafeSet()));
+          await generate(modules[j]![0], modules[j]![1], this.given(() => {}, new SafeSet(), modules[j]![2]));
         }
       }
       const task = tasks[i];
       if (task === undefined) break;
       if (task.kind === 'step') await this.step(task);
       else if (task.kind === 'native') this.native(task);
+      else if (task.kind === 'external') this.external(task);
       else this.executable(task);
     }
   }
 }
 
 /** Does what `build`, the default export of the build file, says and `request` asks for. */
-export async function run(build: unknown, request: Request): Promise<Outcome> {
-  // Not for what is started from here.
-  delete process.env.WATCH_REPORT_DEPENDENCIES;
+async function run(build: unknown, request: Request): Promise<Outcome> {
   const made = await plan(build, request);
-  if (made.problems.length > 0) return { problems: made.problems, code: 1 };
+  const stamps: Record<string, string> = {};
+  const outcome = (problems: readonly string[], code: number): Outcome =>
+    ({ problems, code, steps: made.steps, stamps });
+  if (made.problems.length > 0) return outcome(made.problems, 1);
+  const run = new Run(request, made);
   try {
-    await new Run(request, made).all();
+    await run.all();
   } catch (error) {
     if (!(error instanceof Failed)) throw error;
-    return { problems: error.message === '' ? [] : [error.message], code: error.code };
+    return outcome(error.message === '' ? [] : [error.message], error.code);
   }
-  return { problems: [], code: 0 };
+  run.stamps.forEach((stamp: string, task: Task) => {
+    if (task.kind === 'step') stamps[task.name] = stamp;
+  });
+  return outcome([], 0);
 }
 
-const exported = { run };
+/** What the `vela` of a package runs: does what the file `asked` says of its build file. */
+export async function main(asked: string): Promise<void> {
+  // Not for what is started from here.
+  delete process.env.WATCH_REPORT_DEPENDENCIES;
+  const request = JSONParse(readFileSync(asked, 'utf8') as string) as Omit<Request, 'target'>;
+  const target = { os: process.platform, arch: process.arch };
+  const file = await import(pathToFileURL(request.file).href) as { default?: unknown };
+  writeFileSync(request.answer, JSONStringify(await run(file.default, { ...request, target })));
+}
+
+const exported = { main };
 export { exported as 'module.exports' };
 export default exported;

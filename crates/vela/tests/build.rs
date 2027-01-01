@@ -103,7 +103,7 @@ fn what_is_wrong_in_a_build_file_is_told_before_anything_is_built() {
         ("{ executables: { a: null } }", &[], "executables.a is not an object"),
         ("{ executables: { a: { main: 'main.ts', output: 'x' }, b: { main: 'main.ts', output: 'x' } } }", &[], "executables.b and executables.a have the same output, x"),
         ("{ executables: { a: { main: 'main.ts' } } }", &["c"], "there is no executable c: there are a"),
-        ("{ extends: [] }", &[], "extends: Vela does not have this part of build files yet"),
+        ("{ extends: 5 }", &[], "extends is not a list of texts"),
         ("{}", &[], "it names no executables"),
         ("{ options: { mode: true } }", &[], "options.mode: an option cannot have this name"),
         ("{ options: { a: [] } }", &[], "options.a is not"),
@@ -134,7 +134,7 @@ fn a_file_is_built_as_without_a_build_file() {
     let dir = folder("file", &[("package.json", MANIFEST), ("build.ts", "throw new Error('not read');"), ("main.ts", "console.log('alone');")]);
     built(&dir, &["build", "main.ts", "-o", "alone"]);
     assert_eq!(says(dir.join("alone")), "alone\n");
-    assert!(refused(&dir, &["build", "main.ts", "--set", "a=1"]).contains("--prepare are for a build file"));
+    assert!(refused(&dir, &["build", "main.ts", "--set", "a=1"]).contains("--package are for a build file"));
     assert!(refused(&dir, &["build", "-o", "x"]).contains("the build file says them"));
 }
 

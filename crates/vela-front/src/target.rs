@@ -492,6 +492,14 @@ fn find_package(dir: &Path) -> Option<PathBuf> {
     None
 }
 
+/// The folder of the workspace that `folder` is in: the nearest one, it or above, whose
+/// `package.json` has `workspaces` or is beside a `pnpm-workspace.yaml`.
+pub fn workspace_root(folder: &Path) -> Option<PathBuf> {
+    // The search begins above the package of the manifest, so this is one below.
+    let (manifest, _) = find_workspace(&folder.join("below").join("package.json"))?;
+    manifest.parent().map(Path::to_owned)
+}
+
 /// The `package.json` of the workspace that the package of `manifest` is in: the nearest one
 /// above it with `workspaces`, or beside a `pnpm-workspace.yaml`.
 fn find_workspace(manifest: &Path) -> Option<(PathBuf, serde_json::Value)> {

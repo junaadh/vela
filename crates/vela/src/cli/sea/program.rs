@@ -18,6 +18,9 @@ pub struct Program {
     /// (`"vela": { "build": "./build.ts" }`): all of them if there is nothing here.
     #[arg(value_name = "FILE_OR_NAME", value_hint = clap::ValueHint::FilePath)]
     what: Vec<String>,
+    /// Build this package of the workspace.
+    #[arg(short = 'p', long = "package", value_name = "NAME", conflicts_with_all = ["output", "include", "node_options", "conditions", "runtime"])]
+    package: Vec<String>,
     /// Run a step of the build file, and what it needs.
     #[arg(long, value_name = "NAME", conflicts_with_all = ["output", "include", "node_options", "conditions", "runtime"])]
     step: Vec<String>,
@@ -140,7 +143,8 @@ pub fn compile(program: &Program, mut options: Vec<String>, style: Style) -> Res
         if program.says_how() {
             return Err("options such as --output are for a file, `vela build app.ts`: the build file says them of its executables".into());
         }
-        return crate::cli::build::package(&crate::cli::build::Asked {
+        return crate::cli::build::packages(&crate::cli::build::Asked {
+            packages: &program.package,
             names: &program.what,
             steps: &program.step,
             set: &program.set,
@@ -148,8 +152,8 @@ pub fn compile(program: &Program, mut options: Vec<String>, style: Style) -> Res
             prepare: program.prepare,
         });
     };
-    if program.release || program.prepare || !program.set.is_empty() || !program.step.is_empty() {
-        return Err("--release, --set, --step and --prepare are for a build file, and not for a file".into());
+    if program.release || program.prepare || !program.set.is_empty() || !program.step.is_empty() || !program.package.is_empty() {
+        return Err("--release, --set, --step, --prepare and --package are for a build file, and not for a file".into());
     }
     let main = vela_front::resolve_main(file);
     if !main.is_file() {

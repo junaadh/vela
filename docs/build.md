@@ -32,6 +32,7 @@ vela build server --release               # one of them
 vela build --set channel=beta --set trace # with options
 vela build --step css                     # a step and what it needs
 vela build --prepare                      # options, generated modules and steps, no executable
+vela build -p @acme/server                # a package of the workspace, from anywhere in it
 ```
 
 `velac` is short for `vela build`. `vela build app.ts` makes an executable of a file and reads no build file
@@ -100,9 +101,54 @@ known before, so they run after all steps that need no executable, and before th
 whose `inputs` match a generated module has them run before it. A build of one executable runs only the steps
 it needs: one whose output only `generate` reads is named in the executable's `needs`.
 
-## Not there yet
+C libraries and frameworks are `native` ([ffi.md](ffi.md)).
 
-C libraries and frameworks, `extends` and workspaces. A field for one of these is refused.
+## A build file over several files
+
+`extends: ['./native/build.ts', './web/build.ts']` makes those files parts of this one; each is a
+`defineBuild` and can extend others. Paths in a file, and those its functions give `glob` and `read`, are from
+its own folder. Commands run in the package's folder, and what a command's words name is from there, as
+are the `flags` of `native`. On the same name (an option, a step, a field of `optimize`, ...) the extending
+file wins, and the same name in two extended files is an error.
+
+## Dependencies and workspaces
+
+A build does the builds of the packages in `dependencies` first, each once, in the order they depend on one
+another; `devDependencies` are not built. A dependency that is a package of the workspace has to be
+installed. Of a dependency only what others can use is made: its options,
+generated modules and C libraries, and the steps these need. A dependency that generates a module has all
+its steps run that need no executable, as what a module reads cannot be known. A circle is an error.
+
+A dependency from outside the workspace, with a build file, runs only if the root's `package.json` allows
+it by name: `"vela": { "trustedDependencies": ["some-gpu"] }`. What is trusted is the folder that Node finds for that
+name from the workspace's root or one of its packages, not what a package calls itself, nor a copy that only
+another dependency finds.
+
+`needs: ['@acme/gpu#shaders']` waits for a step of a direct dependency, which runs then. The steps of other
+packages cannot be named.
+
+The root of a workspace is the nearest folder, this one or above, whose `package.json` has `workspaces` or
+is beside a `pnpm-workspace.yaml`. `vela build` there builds all its packages that have a build file, and
+the root's if that is a `defineBuild`. `-p name` (`--package`, repeatable) picks packages from anywhere in
+it. With several, a name, `--step` or `--set` need only be of one of them. When more than one package is
+built, dependencies included, all their build files are first evaluated in one process and planned, and what
+is wrong in any is told before anything runs; each is evaluated again when it is built. `--set` is for the packages that
+are asked for, and not for their dependencies.
+
+The root's build file can say options and `optimize` for all packages:
+
+```ts
+export default defineWorkspace({ options: { channel: 'beta' }, defaults: { level: 'size' } });
+// or, when the root is a package too:
+export const workspace = defineWorkspace({ /* ... */ });
+```
+
+An option of the workspace wins over a package's own default and must be of its type; `--set` wins over
+both. A package's `optimize` is over `defaults`, field by field.
+
+A package inside a package builds by itself: the outer one's `**` patterns, and folders in `inputs`, stop
+at a folder whose `package.json` has a `name` or a build file. A step that runs `vela build` on a package that
+is being built is an error.
 
 ## Vela as a static library
 

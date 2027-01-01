@@ -2,7 +2,8 @@
 // `vela:build_run` does what it says.
 
 import { readFileSync } from 'node:fs';
-import { matchesGlob, relative, resolve } from 'node:path';
+import { dirname, matchesGlob, relative, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const {
   ArrayIsArray,
@@ -22,6 +23,7 @@ const {
   RegExpPrototypeExec,
   SafeMap,
   SafeSet,
+  SafeWeakSet,
   StringPrototypeIndexOf,
   StringPrototypeSlice,
   StringPrototypeStartsWith,
@@ -65,8 +67,8 @@ export interface Step<N extends string = string> {
   readonly outputs?: readonly string[];
   /** Variables it sees besides PATH, HOME and TMPDIR. */
   readonly env?: readonly string[];
-  /** What it waits for that the files do not show. */
-  readonly needs?: readonly NoInfer<N>[];
+  /** What it waits for that the files do not show, and `package#step` of a direct dependency. */
+  readonly needs?: readonly (NoInfer<N> | `${string}#${string}`)[];
 }
 
 export interface Executable<N extends string = string> {
@@ -80,8 +82,8 @@ export interface Executable<N extends string = string> {
   readonly conditions?: readonly string[];
   /** Options the program always runs with, as in NODE_OPTIONS. */
   readonly nodeOptions?: string;
-  /** What it waits for that the files do not show. */
-  readonly needs?: readonly NoInfer<N>[];
+  /** What it waits for that the files do not show, and `package#step` of a direct dependency. */
+  readonly needs?: readonly (NoInfer<N> | `${string}#${string}`)[];
 }
 
 /** How C is compiled: `-O0`, `-O3` or `-Os`. */
@@ -129,7 +131,7 @@ export interface NativePart {
 /** A C library that the program calls. The `types` of its name in package.json's `imports` are its functions. */
 export interface Native<N extends string = string> extends NativePart {
   /** What it waits for that the files do not show, as a step that writes a header. */
-  readonly needs?: readonly NoInfer<N>[];
+  readonly needs?: readonly (NoInfer<N> | `${string}#${string}`)[];
   readonly macos?: NativePart;
   readonly linux?: NativePart;
 }
@@ -149,6 +151,8 @@ export interface Parts<S extends string = string, E extends string = string> {
 }
 
 export interface Build<O extends Options = Options, S extends string = string, E extends string = string> extends Parts<S, E> {
+  /** Other build files that are parts of this one, by their paths from it. What is said here wins. */
+  readonly extends?: readonly string[];
   /** What `--set name=value` can say. The program has the values from `#options`. */
   readonly options?: O;
   /** The parts that depend on the options, the mode or the system. */
@@ -162,6 +166,34 @@ export function defineBuild<const O extends Options = Record<never, never>, S ex
   return build;
 }
 
+/** What the root of a workspace says for all of its packages. */
+export interface Workspace {
+  /** By name, over a package's own default; `--set` wins over these. */
+  readonly options?: Readonly<Record<string, boolean | number | string>>;
+  /** What a package's `optimize` does not say. */
+  readonly defaults?: Optimize;
+}
+
+const workspaces = new SafeWeakSet<object>();
+
+/** The default export of the build file of a workspace's root, or its export `workspace`. */
+export function defineWorkspace(workspace: Workspace): Workspace {
+  workspaces.add(workspace);
+  return workspace;
+}
+
+export const isWorkspace = (value: unknown): boolean =>
+  typeof value === 'object' && value !== null && workspaces.has(value);
+
+/** A direct dependency that has a build file, which was done before. */
+export interface Dependency {
+  readonly name: string;
+  /** Its steps, `null` if what is wrong with it leaves them unknown. */
+  readonly steps: readonly string[] | null;
+  /** The file that says what was asked of it, to ask for a step. */
+  readonly request: string;
+}
+
 /** What the command line asks for. */
 export interface Asked {
   readonly release: boolean;
@@ -173,6 +205,16 @@ export interface Asked {
   /** Options, generated modules and steps, and no executable. */
   readonly prepare: boolean;
   readonly target: Given['target'];
+  /** The build file. */
+  readonly file: string;
+  /** Only what the packages that depend on this one can use. */
+  readonly dependency: boolean;
+  /** More than one package was asked for: a name need only be one of theirs. */
+  readonly several: boolean;
+  /** Another package of this build depends on it. */
+  readonly depended: boolean;
+  readonly workspace: Workspace;
+  readonly dependencies: readonly Dependency[];
 }
 
 export interface PlannedStep {
@@ -182,6 +224,16 @@ export interface PlannedStep {
   readonly inputs: readonly string[];
   readonly outputs: readonly string[];
   readonly env: readonly string[];
+  /** The folder that a function's paths are from: that of the file which says it. */
+  readonly from: string;
+}
+
+/** A step of a dependency that is waited for. */
+export interface PlannedExternal {
+  readonly kind: 'external';
+  readonly name: string;
+  readonly of: Dependency;
+  readonly step: string;
 }
 
 export interface PlannedExecutable {
@@ -208,7 +260,7 @@ export interface PlannedNative {
   readonly reads: readonly string[];
 }
 
-export type Task = (PlannedStep | PlannedExecutable | PlannedNative) & {
+export type Task = (PlannedStep | PlannedExecutable | PlannedNative | PlannedExternal) & {
   readonly needs: readonly string[];
   /** The tasks it waits for, filled in when all are read. */
   after: Task[];
@@ -221,13 +273,19 @@ export interface Plan {
   /** The text of `#options`, if there are options. */
   options: string | null;
   values: Readonly<Record<string, boolean | number | string>>;
-  generate: (readonly [string, Generator])[];
+  generate: Module[];
+  /** What was asked for by name and is here, and the steps there are. */
+  used: string[];
+  steps: string[];
   /** What to do, each after what it waits for. */
   tasks: Task[];
   /** The task before which the modules are generated; the number of tasks if after them all. */
   generateAt: number;
   given: Given;
 }
+
+/** A module to generate: its name, function, and the folder its paths are from. */
+export type Module = readonly [string, Generator, string];
 
 type Fields = Record<string, unknown>;
 
@@ -243,9 +301,8 @@ const isTexts = (value: unknown): value is string[] => {
 const listed = (names: readonly string[]): string => ArrayPrototypeJoin(names, ', ');
 
 const PARTS = ['steps', 'generate', 'native', 'executables', 'optimize'];
-/** Designed, and refused until they are built, so that none is passed over in silence. */
-const LATER = ['extends'];
 const NATIVE = ['header', 'sources', 'link', 'level', 'lto', 'strip', 'flags'];
+export const OPTIMIZE = ['native', 'level', 'lto', 'strip', 'link'];
 const LINK = ['libraries', 'frameworks', 'pkgConfig', 'objects', 'searchPaths', 'script', 'args'];
 const LEVELS = ['none', 'speed', 'size'];
 /** Names a module cannot declare, or that the build is given besides the options. */
@@ -294,9 +351,7 @@ class Reader {
     for (let i = 0; i < names.length; i++) {
       const name = names[i]!;
       if (ArrayPrototypeIncludes(known, name)) continue;
-      this.wrong(at === 'the default export' && ArrayPrototypeIncludes(LATER, name)
-        ? `${name}: Vela does not have this part of build files yet`
-        : `${at} has no field ${name}: there are ${listed(known)}`);
+      this.wrong(`${at} has no field ${name}: there are ${listed(known)}`);
     }
     return value;
   }
@@ -340,7 +395,8 @@ class Reader {
   }
 
   /** The options' values and the text of `#options`. */
-  options(value: unknown, set: readonly string[]): { values: Record<string, boolean | number | string>; text: string | null } {
+  options(value: unknown, asked: Asked, used: string[]): { values: Record<string, boolean | number | string>; text: string | null } {
+    const { set } = asked;
     const values: Record<string, boolean | number | string> = ObjectCreate(null);
     const options: Record<string, Option> = ObjectCreate(null);
     if (value !== undefined && !isFields(value)) this.wrong('options is not an object');
@@ -361,10 +417,27 @@ class Reader {
       }
     }
     const names = ObjectKeys(options);
+    const shared = this.entries(asked.workspace.options, "the workspace's options");
+    for (let i = 0; i < shared.length; i++) {
+      const name = shared[i]![0];
+      const option = options[name];
+      if (option === undefined) continue;
+      const value = shared[i]![1] as boolean | number | string;
+      const fits = typeof option === 'object'
+        ? typeof value === 'string' && ArrayPrototypeIncludes(option, value)
+        : typeof value === typeof option;
+      if (fits) values[name] = value;
+      else {
+        const what = typeof option === 'object' ? `one of ${listed(option)}` : `a ${typeof option}`;
+        this.wrong(`options.${name}: the workspace gives it ${JSONStringify(value)}, and it is ${what}`);
+      }
+    }
     for (let i = 0; i < set.length; i++) {
       const equals = StringPrototypeIndexOf(set[i]!, '=');
       const name = equals < 0 ? set[i]! : StringPrototypeSlice(set[i]!, 0, equals);
       const option = options[name];
+      if (option !== undefined) ArrayPrototypePush(used, set[i]!);
+      else if (asked.several) continue;
       if (option === undefined) {
         this.wrong(`--set ${name}: ${names.length === 0 ? 'the build file has no options' : `the options are ${listed(names)}`}`);
         continue;
@@ -390,7 +463,7 @@ class Reader {
     return [];
   }
 
-  steps(value: unknown): Task[] {
+  steps(value: unknown, from: SafeMap<string, string>): Task[] {
     const steps: Task[] = [];
     const entries = this.entries(value, 'steps');
     for (let i = 0; i < entries.length; i++) {
@@ -409,6 +482,7 @@ class Reader {
         outputs: this.texts(fields.outputs, `${at}.outputs`),
         env: this.texts(fields.env, `${at}.env`),
         needs: this.texts(fields.needs, `${at}.needs`),
+        from: from.get(`steps.${name}`) ?? '',
         after: [],
       };
       const written = ArrayPrototypeMap(step.outputs, clean);
@@ -457,8 +531,8 @@ class Reader {
     return executables;
   }
 
-  generate(value: unknown, options: boolean): (readonly [string, Generator])[] {
-    const modules: (readonly [string, Generator])[] = [];
+  generate(value: unknown, options: boolean, from: SafeMap<string, string>): Module[] {
+    const modules: Module[] = [];
     const entries = this.entries(value, 'generate');
     for (let i = 0; i < entries.length; i++) {
       const name = entries[i]![0];
@@ -467,7 +541,7 @@ class Reader {
       if (RegExpPrototypeExec(MODULE, name) === null) this.wrong(`${at}: the name of a module to generate is # and letters, digits, - or _`);
       else if (name === '#options' && options) this.wrong(`${at}: #options is made of the options`);
       else if (typeof made !== 'function') this.wrong(`${at} is not a function`);
-      else ArrayPrototypePush(modules, [name, made as Generator] as const);
+      else ArrayPrototypePush(modules, [name, made as Generator, from.get(`generate.${name}`) ?? ''] as const);
     }
     return modules;
   }
@@ -497,7 +571,7 @@ class Reader {
     return reads;
   }
 
-  natives(value: unknown, optimize: PlannedNative['optimize'], os: string, generated: readonly (readonly [string, Generator])[]): Task[] {
+  natives(value: unknown, optimize: PlannedNative['optimize'], os: string, generated: readonly Module[]): Task[] {
     const natives: Task[] = [];
     const entries = this.entries(value, 'native');
     if (entries.length === 0) return natives;
@@ -510,7 +584,7 @@ class Reader {
         this.wrong(`${at}: the name of a C library is # and letters, digits, - or _`);
         continue;
       }
-      if (name === '#options' || ArrayPrototypeSome(generated, (module: readonly [string, Generator]) => module[0] === name)) {
+      if (name === '#options' || ArrayPrototypeSome(generated, (module: Module) => module[0] === name)) {
         this.wrong(`${at}: ${name} is the name of a generated module`);
       }
       const module = this.fields(entries[i]![1] ?? null, at, [...NATIVE, 'needs', 'macos', 'linux']);
@@ -535,8 +609,24 @@ class Reader {
     return natives;
   }
 
+  /** A task for `package#step`, `undefined` if there is none. */
+  external(ref: string, hash: number, asked: Asked, at: string): Task | undefined {
+    const name = StringPrototypeSlice(ref, 0, hash);
+    const step = StringPrototypeSlice(ref, hash + 1);
+    const of = ArrayPrototypeFilter(asked.dependencies, (dependency: Dependency) => dependency.name === name)[0];
+    if (of === undefined) {
+      this.wrong(`${at}.needs: ${name} is not a direct dependency with a build file, and only the steps of those can be named`);
+    } else if (of.steps !== null && !ArrayPrototypeIncludes(of.steps, step)) {
+      this.wrong(`${at}.needs: ${name} has no step ${step}`);
+    } else {
+      return { kind: 'external', name: ref, of, step, needs: [], after: [] };
+    }
+    return undefined;
+  }
+
   /** Fills in what each task waits for. */
-  order(tasks: readonly Task[]): void {
+  order(tasks: readonly Task[], asked: Asked): void {
+    const external = new SafeMap<string, Task>();
     const named = new SafeMap<string, Task>();
     for (let i = 0; i < tasks.length; i++) {
       const task = tasks[i]!;
@@ -547,9 +637,17 @@ class Reader {
       const task = tasks[i]!;
       const reads = readBy(task);
       for (let j = 0; j < task.needs.length; j++) {
-        const needed = named.get(task.needs[j]!);
-        if (needed === undefined) this.wrong(`${at(task)}.needs: there is no step, executable or C library ${task.needs[j]}`);
-        else ArrayPrototypePush(task.after, needed);
+        const ref = task.needs[j]!;
+        // `#name` is a C library of this package.
+        const hash = StringPrototypeIndexOf(ref, '#');
+        let needed = named.get(ref);
+        if (needed === undefined && hash > 0) {
+          needed = external.get(ref) ?? this.external(ref, hash, asked, at(task));
+          if (needed !== undefined) external.set(ref, needed);
+        } else if (needed === undefined) {
+          this.wrong(`${at(task)}.needs: there is no step, executable or C library ${ref}`);
+        }
+        if (needed !== undefined) ArrayPrototypePush(task.after, needed);
       }
       for (let j = 0; j < tasks.length; j++) {
         const other = tasks[j]!;
@@ -610,19 +708,23 @@ class Reader {
   }
 
   /** The tasks that are asked for and those they wait for, in the order to do them. */
-  asked(tasks: readonly Task[], asked: Asked): Task[] {
+  asked(tasks: readonly Task[], asked: Asked, generates: boolean, used: string[]): Task[] {
     const named = (kind: Task['kind'], names: readonly string[]): Task[] => {
       const all = ArrayPrototypeFilter(tasks, (task: Task) => task.kind === kind);
       const known = ArrayPrototypeMap(all, (task: Task) => task.name);
       for (let i = 0; i < names.length; i++) {
-        if (ArrayPrototypeIncludes(known, names[i]!)) continue;
+        if (ArrayPrototypeIncludes(known, names[i]!)) {
+          ArrayPrototypePush(used, names[i]!);
+          continue;
+        }
+        if (asked.several) continue;
         const what = kind === 'step' ? 'step' : 'executable';
         this.wrong(`there is no ${what} ${names[i]}: ${known.length === 0 ? `there are no ${what}s` : `there are ${listed(known)}`}`);
       }
       return ArrayPrototypeFilter(all, (task: Task) => ArrayPrototypeIncludes(names, task.name));
     };
     const all = asked.names.length === 0 && asked.steps.length === 0;
-    const roots = all ? tasks : [...named('step', asked.steps), ...named('executable', asked.names)];
+    let roots = all ? tasks : [...named('step', asked.steps), ...named('executable', asked.names)];
     if (this.problems.length > 0) return [];
 
     const needing = new SafeMap<Task, boolean>();
@@ -634,6 +736,13 @@ class Reader {
       }
       return needs;
     };
+    if (asked.dependency || (!all && asked.depended)) {
+      // What the packages that depend on it can use. What a generated module reads cannot be known,
+      // so with one every step may be needed.
+      const used = ArrayPrototypeFilter(tasks, (task: Task) =>
+        task.kind === 'native' || (generates && task.kind === 'step' && !needsExecutable(task)));
+      roots = asked.dependency ? [...used, ...named('step', asked.steps)] : [...used, ...roots];
+    }
     const done = new SafeSet<Task>();
     const order: Task[] = [];
     const add = (task: Task): void => {
@@ -650,11 +759,11 @@ class Reader {
         add(root);
       }
     }
-    if (!asked.prepare) return order;
+    if (!asked.prepare && !asked.dependency) return order;
     for (let i = 0; i < asked.steps.length; i++) {
       for (let j = 0; j < order.length; j++) {
         if (order[j]!.name === asked.steps[i] && needsExecutable(order[j]!)) {
-          this.wrong(`--step ${asked.steps[i]} needs an executable, which --prepare does not build`);
+          this.wrong(`--step ${asked.steps[i]} needs an executable, which --prepare does not build, nor a build for a dependent`);
         }
       }
     }
@@ -666,61 +775,211 @@ const at = (task: Task): string => task.kind === 'native' ? `native['${task.name
 /** The module of a C library. */
 const made = (library: PlannedNative): string => `.vela/gen/${StringPrototypeSlice(library.name, 1)}.js`;
 const readBy = (task: Task): readonly string[] =>
-  task.kind === 'step' ? task.inputs : task.kind === 'native' ? task.reads : [task.main, ...task.include];
+  task.kind === 'step' ? task.inputs
+    : task.kind === 'native' ? task.reads
+      : task.kind === 'executable' ? [task.main, ...task.include] : [];
+
+/** A build file, and those it extends. */
+interface Source {
+  /** From the package's folder, as is `folder`, which is empty for the folder itself. */
+  readonly name: string;
+  readonly folder: string;
+  readonly object: Fields;
+  readonly extended: Source[];
+}
+
+/** What a name has in the files, and which of them says it. */
+interface Entry {
+  readonly value: unknown;
+  readonly by: Source;
+}
+
+const SECTIONS = ['steps', 'generate', 'native', 'executables', 'optimize'];
+
+/** `object` and the files it extends, `undefined` for one that cannot be read. */
+async function source(reader: Reader, object: Fields, path: string, above: string[]): Promise<Source> {
+  const name = clean(path);
+  const folder = above.length === 0 ? '' : clean(dirname(path));
+  reader.fields(object, above.length === 0 ? 'the default export' : `the default export of ${name}`,
+    ['extends', 'options', 'build', ...PARTS]);
+  const extended: Source[] = [];
+  const paths = reader.texts(object.extends, 'extends');
+  ArrayPrototypePush(above, path);
+  for (let i = 0; i < paths.length; i++) {
+    const file = resolve(dirname(path), paths[i]!);
+    if (ArrayPrototypeIncludes(above, file)) {
+      reader.wrong(`${name} extends ${clean(file)}, which extends it`);
+      continue;
+    }
+    let made: unknown;
+    try {
+      made = (await import(pathToFileURL(file).href) as { default?: unknown }).default;
+    } catch (error) {
+      reader.wrong(`${name} extends ${paths[i]}, which cannot be loaded: ${(error as Error).message}`);
+      continue;
+    }
+    if (!isFields(made)) reader.wrong(`${clean(file)} has no default export made with defineBuild`);
+    else ArrayPrototypePush(extended, await source(reader, made, file, above));
+  }
+  above.length--;
+  return { name, folder, object, extended };
+}
+
+/** `path` as written in a file of `folder`, from the package's folder. */
+const from = (folder: string, path: unknown): unknown =>
+  folder === '' || typeof path !== 'string' || path === '' ? path : clean(resolve(folder, path)) || '.';
+const fromAll = (folder: string, paths: unknown): unknown =>
+  isTexts(paths) ? ArrayPrototypeMap(paths, (path: string) => from(folder, path)) : paths;
+
+/** `fields` with the paths of `names` counted from the package's folder. */
+function rebased(folder: string, fields: Fields, names: readonly string[]): Fields {
+  const made: Fields = { ...fields };
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i]!;
+    const value = made[name];
+    if (value !== undefined) made[name] = ArrayIsArray(value) ? fromAll(folder, value) : from(folder, value);
+  }
+  return made;
+}
+
+function library(folder: string, fields: Fields): Fields {
+  const made = rebased(folder, fields, ['header', 'sources']);
+  if (isFields(made.link)) {
+    const link = rebased(folder, made.link, ['objects', 'searchPaths', 'script']);
+    if (ArrayIsArray(link.frameworks)) {
+      link.frameworks = ArrayPrototypeMap(link.frameworks, (framework: unknown) =>
+        isFields(framework) ? rebased(folder, framework, ['path']) : framework);
+    }
+    made.link = link;
+  }
+  if (isFields(made.macos)) made.macos = library(folder, made.macos);
+  if (isFields(made.linux)) made.linux = library(folder, made.linux);
+  return made;
+}
+
+/** A part as it is read: with paths from the package's folder. */
+function placed(section: string, folder: string, value: unknown): unknown {
+  if (folder === '' || !isFields(value)) return value;
+  if (section === 'steps') return rebased(folder, value, ['inputs', 'outputs']);
+  if (section === 'executables') return rebased(folder, value, ['main', 'output', 'include']);
+  return section === 'native' ? library(folder, value) : value;
+}
+
+/** Adds what the files that `of` extends say, which two of them cannot both, and then what it says. */
+function merge(reader: Reader, into: SafeMap<string, Entry>, of: Source, own: (of: Source) => [string, Entry][]): void {
+  const theirs = new SafeMap<string, Entry>();
+  for (let i = 0; i < of.extended.length; i++) {
+    const one = new SafeMap<string, Entry>();
+    merge(reader, one, of.extended[i]!, own);
+    one.forEach((entry: Entry, key: string) => {
+      const other = theirs.get(key);
+      if (other !== undefined && other.by.name !== entry.by.name) {
+        reader.wrong(`${key} is in both ${other.by.name} and ${entry.by.name}, which ${of.name} extends`);
+      }
+      theirs.set(key, entry);
+    });
+  }
+  theirs.forEach((entry: Entry, key: string) => into.set(key, entry));
+  const entries = own(of);
+  for (let i = 0; i < entries.length; i++) into.set(entries[i]![0], entries[i]![1]);
+}
 
 /** What `build`, a build file's default export, comes to: `vela build` asks this. */
 export async function plan(build: unknown, asked: Asked): Promise<Plan> {
   const reader = new Reader();
   const given: Given = { mode: asked.release ? 'release' : 'dev', target: asked.target };
-  const none = (): Plan => ({ problems: reader.problems, options: null, values: {}, generate: [], tasks: [], generateAt: 0, given });
+  const used: string[] = [];
+  const none = (): Plan => ({
+    problems: reader.problems, options: null, values: {}, generate: [], used, steps: [], tasks: [], generateAt: 0, given,
+  });
   if (!isFields(build)) {
     reader.wrong('it has no default export made with defineBuild');
     return none();
   }
-  const file = reader.fields(build, 'the default export', ['options', 'build', ...PARTS]);
-  const options = reader.options(file.options, asked.set);
-  const parts: Fields = {};
-  for (let i = 0; i < PARTS.length; i++) parts[PARTS[i]!] = file[PARTS[i]!];
-  if (typeof file.build === 'function') {
-    // Not with values that are not the options'.
-    if (reader.problems.length > 0) return none();
-    const made: unknown = await file.build({ ...options.values, ...given });
-    const returned = reader.fields(made ?? null, 'what build returns', PARTS);
-    for (let i = 0; i < PARTS.length; i++) {
-      const name = PARTS[i]!;
-      if (returned[name] === undefined) continue;
-      if (parts[name] !== undefined) reader.wrong(`${name} is there twice: beside build and in what it returns`);
-      parts[name] = returned[name];
+  const root = await source(reader, build, asked.file, []);
+
+  const declared = new SafeMap<string, Entry>();
+  merge(reader, declared, root, (of: Source) =>
+    ArrayPrototypeMap(reader.entries(of.object.options, 'options'), (entry: [string, unknown]): [string, Entry] =>
+      [entry[0], { value: entry[1], by: of }]));
+  const merged: Fields = ObjectCreate(null);
+  declared.forEach((entry: Entry, name: string) => merged[name] = entry.value);
+  const options = reader.options(merged, asked, used);
+  // Not with values that are not the options'.
+  if (reader.problems.length > 0) return none();
+
+  // What each file says: beside `build`, and what that returns.
+  const said = new SafeMap<Source, Fields>();
+  const call = async (of: Source): Promise<void> => {
+    for (let i = 0; i < of.extended.length; i++) await call(of.extended[i]!);
+    const parts: Fields = {};
+    for (let i = 0; i < PARTS.length; i++) parts[PARTS[i]!] = of.object[PARTS[i]!];
+    const make = of.object.build;
+    if (typeof make === 'function') {
+      const made: unknown = await (make as (given: unknown) => unknown)({ ...options.values, ...given });
+      const returned = reader.fields(made ?? null, 'what build returns', PARTS);
+      for (let i = 0; i < PARTS.length; i++) {
+        const name = PARTS[i]!;
+        if (returned[name] === undefined) continue;
+        if (parts[name] !== undefined) reader.wrong(`${name} is there twice: beside build and in what it returns`);
+        parts[name] = returned[name];
+      }
+    } else if (make !== undefined) {
+      reader.wrong('build is not a function');
     }
-  } else if (file.build !== undefined) {
-    reader.wrong('build is not a function');
+    said.set(of, parts);
+  };
+  await call(root);
+
+  const sections: Fields = {};
+  const folders = new SafeMap<string, string>();
+  for (let i = 0; i < SECTIONS.length; i++) {
+    const section = SECTIONS[i]!;
+    const entries = new SafeMap<string, Entry>();
+    merge(reader, entries, root, (of: Source) =>
+      ArrayPrototypeMap(reader.entries(said.get(of)![section], section), (entry: [string, unknown]): [string, Entry] =>
+        [`${section}.${entry[0]}`, { value: placed(section, of.folder, entry[1]), by: of }]));
+    const made: Fields = ObjectCreate(null);
+    entries.forEach((entry: Entry, key: string) => {
+      made[StringPrototypeSlice(key, section.length + 1)] = entry.value;
+      folders.set(key, entry.by.folder);
+    });
+    sections[section] = made;
   }
-  const optimize = reader.fields(parts.optimize, 'optimize', ['native', 'level', 'lto', 'strip', 'link']);
+
+  const defaults = reader.fields(asked.workspace.defaults, "the workspace's defaults", OPTIMIZE);
+  const optimize: Fields = { ...defaults, ...reader.fields(sections.optimize, 'optimize', OPTIMIZE) };
   if (optimize.link !== undefined && optimize.link !== 'whole' && optimize.link !== 'separate') reader.wrong('optimize.link is one of whole, separate');
   if (optimize.native !== undefined && typeof optimize.native !== 'boolean') reader.wrong('optimize.native is not true or false');
-  const steps = reader.steps(parts.steps);
-  const executables = reader.executables(parts.executables, optimize.native === undefined ? asked.release : optimize.native === true, optimize.link === 'whole');
-  const generate = reader.generate(parts.generate, options.text !== null);
+  const steps = reader.steps(sections.steps, folders);
+  const executables = reader.executables(sections.executables, optimize.native === undefined ? asked.release : optimize.native === true, optimize.link === 'whole');
+  const generate = reader.generate(sections.generate, options.text !== null, folders);
   reader.compiling(optimize, 'optimize');
   const compiling = { level: optimize.level ?? (asked.release ? 'speed' : 'none'), lto: optimize.lto, strip: optimize.strip };
-  const natives = reader.natives(parts.native, compiling, asked.target.os, generate);
+  const natives = reader.natives(sections.native, compiling, asked.target.os, generate);
   const all = [...steps, ...natives, ...executables];
-  if (all.length === 0 && generate.length === 0 && !asked.prepare && reader.problems.length === 0) reader.wrong('it names no executables');
-  reader.order(all);
+  const nothing = all.length === 0 && generate.length === 0;
+  if (nothing && !asked.prepare && !asked.dependency && !asked.several && reader.problems.length === 0) {
+    reader.wrong('it names no executables');
+  }
+  reader.order(all, asked);
   if (reader.problems.length > 0) return none();
-  const tasks = reader.asked(all, asked);
+  const tasks = reader.asked(all, asked, generate.length > 0, used);
   if (reader.problems.length > 0) return none();
   // Before the first executable, and before a step that reads what is generated.
-  const modules = ArrayPrototypeMap(generate, (module: readonly [string, Generator]) => `.vela/gen/${StringPrototypeSlice(module[0], 1)}.ts`);
+  const modules = ArrayPrototypeMap(generate, (module: Module) => `.vela/gen/${StringPrototypeSlice(module[0], 1)}.ts`);
   let generateAt = 0;
   while (generateAt < tasks.length) {
     const task = tasks[generateAt]!;
     if (task.kind === 'executable' || overlaps(modules, readBy(task))) break;
     generateAt++;
   }
-  return { problems: reader.problems, options: options.text, values: options.values, generate, tasks, generateAt, given };
+  return {
+    problems: reader.problems, options: options.text, values: options.values, generate, used,
+    steps: ArrayPrototypeMap(steps, (step: Task) => step.name), tasks, generateAt, given,
+  };
 }
 
-const exported = { defineBuild, plan };
+const exported = { defineBuild, defineWorkspace, isWorkspace, plan };
 export { exported as 'module.exports' };
 export default exported;
