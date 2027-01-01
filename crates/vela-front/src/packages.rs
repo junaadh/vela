@@ -46,6 +46,9 @@ pub struct LoaderConfig {
     pub preserve_symlinks_main: bool,
     /// A release build: what the options of a build file make unreachable is left out.
     pub option_constants: bool,
+    /// A build with machine code or for release: a function that `new Function` makes of texts
+    /// written out in an ES module is compiled with it (see [crate::made]).
+    pub functions_ahead: bool,
     /// The host modules registered, when known: an `import` of a bare name that is
     /// neither a package nor one of these is `ERR_MODULE_NOT_FOUND`.
     pub hosts: Option<Vec<String>>,
@@ -78,6 +81,7 @@ static DEFAULT_LOADER: LoaderConfig = LoaderConfig {
     preserve_symlinks: false,
     preserve_symlinks_main: false,
     option_constants: false,
+    functions_ahead: false,
     hosts: None,
     host_sources: std::collections::BTreeMap::new(),
     prelude_hosts: None,

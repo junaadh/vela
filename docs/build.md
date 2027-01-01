@@ -50,7 +50,7 @@ Parts that depend on nothing can be beside `options`; `build` gives those that d
 | `generate` | by module name, a function (below) |
 | `native` | C libraries, by the name the program imports: sources, header, libraries and frameworks ([ffi.md](ffi.md)) |
 | `executables` | by name: `main`, `output` (`dist/` and the name), `include`, `conditions`, `nodeOptions`, as the options of `vela build` for a file, and `needs` |
-| `optimize.native` | machine code when it is built, as `--native`; in release unless said otherwise. With `'only'`, a program that is not all machine code is not built, and what has none is listed. No program passes yet, as Vela's own library does not. The interpreter is still in the executable: machine code goes back to it when a collection is due, when something throws, in very deep calls, and for operands it has no way for. With `'only'` the executable also runs with `--disallow-code-generation-from-strings`: `eval` and `new Function` throw an `EvalError` |
+| `optimize.native` | machine code when it is built, as `--native`; in release unless said otherwise. With `'only'`, a program that is not all machine code is not built, and what has none is listed. No program passes yet, as Vela's own library does not. The interpreter is still in the executable: machine code goes back to it when a collection is due, when something throws, in very deep calls, and for operands it has no way for. With `'only'` the executable also runs with `--disallow-code-generation-from-strings`: `eval` and `new Function` throw an `EvalError`, but for [texts that are known](#functions-made-from-written-text) |
 | `optimize.level`, `lto`, `strip` | for C: `none`, `speed` or `size` (`speed` in release and `none` otherwise), and two that are on or off |
 | `optimize.link` | `separate` (the default), or `whole`: one link of the runtime, the machine code and the C ([aot.md](aot.md)) |
 
@@ -75,6 +75,29 @@ left out code used, as a module can do things when it is loaded; `sideEffects` o
 A name is taken for a variable, and its tests are not decided, in a module that declares the same name again
 anywhere or assigns to it, and this can be so when a direct `eval` is given text that names it. So are tests
 of `import * as` members, `==`, `switch` and loops, and CommonJS modules are left as they are.
+
+## Functions made from written text
+
+In an executable built with machine code or by `vela build --release`, a function that `new Function`,
+`Function` or `globalThis.Function` makes of texts that are known is compiled with the program, in ES
+modules and CommonJS files alike:
+
+```ts
+const body = 'return a + b';
+const add = new Function('a', 'b', body);
+```
+
+A text is known when it is written out, or is a `const` that the file declares once, in scope of the call,
+or a sum or template of such. It is the function it would be when made while the program runs. A replaced
+or shadowed `Function` is called as written. A wrong text throws its `SyntaxError` when the call runs.
+
+It also works in an executable that refuses code made from text because of `native: 'only'`. A program
+that is itself given `--disallow-code-generation-from-strings`, as by `nodeOptions`, has nothing compiled
+ahead, and throws as it does in Node.
+
+Left to the run: other texts, a text with a backtick, `import()`, a `sourceURL` comment or a `Function`
+call of its own, a CommonJS file with `import()`, and a `Function` that is reached another way
+(`Function.call`, `Reflect.construct`). A function compiled ahead sees no `let` or `const` of a `vm` script.
 
 ## Steps
 
@@ -106,8 +129,8 @@ and Vela's version. A function's key also has the build file and the files it im
 `target`; what it read with `read` and `glob` has to be the same too (`node:fs` is not seen). A step
 without `outputs` runs each time. What is kept is in `.vela/cache`.
 
-**Code made from text.** An executable built with `optimize.native: 'only'` refuses `eval` and `new Function`, and
-the build names the places it finds. A step can write that code to a module instead, which the program imports and
+**Code made from text.** An executable built with `optimize.native: 'only'` refuses `eval` and `new Function`, but
+for [texts that are known](#functions-made-from-written-text), and the build names the places it finds. A step can write that code to a module instead, which the program imports and
 which is compiled as the rest:
 
 ```ts

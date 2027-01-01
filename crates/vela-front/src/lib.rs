@@ -18,6 +18,7 @@ mod files;
 pub mod graph;
 mod commonjs;
 mod constant;
+pub mod made;
 pub mod hooked;
 mod jsdoc;
 mod late;
@@ -496,6 +497,8 @@ struct Source {
     evaluated: bool,
     /// Code `eval` or `Function` made.
     eval: bool,
+    /// The file `require` loads, compiled as the function it is run in.
+    wrapper: bool,
     /// See `desugar::Desugared`.
     each_run: bool,
     /// Tells it from other text by the same name: evaluated code, each time it is, and a
@@ -507,6 +510,8 @@ struct Source {
     native: bool,
     /// It may have `%Name(…)` calls ([natives]).
     natives: bool,
+    /// Its calls of `Function` that are compiled ahead.
+    made: made::Made,
 }
 
 /// [Source::mark] of `text`.
@@ -683,10 +688,12 @@ impl Sources {
             script: false,
             evaluated: matches!(shape, Shape::Eval | Shape::Script(_) | Shape::Direct(_)),
             eval: false,
+            wrapper: matches!(shape, Shape::Wrapper { .. }),
             each_run: false,
             host: shape == Shape::Host,
             native: shape == Shape::Host && native_module(&path.to_string_lossy()),
             natives: false,
+            made: Default::default(),
         };
         let natives = natives::Natives::new(natives::allowed() && shape != Shape::Host && !json && !addon && source.text.contains('%'));
         source.natives = natives.allowed;
@@ -1362,6 +1369,8 @@ struct Unit {
     /// Its number, the prefix of its functions' names (`"0:main"`).
     id: String,
     source: Source,
+    /// The code its calls of `Function` make, by their numbers (see [made]).
+    made: Vec<Unit>,
     /// The directory its relative imports start from.
     base: Option<PathBuf>,
     /// Its functions, and once linked, the functions it imports.
@@ -2025,6 +2034,7 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%mapped_arguments", "mappedArgumentsObject"),
     ("%arguments_view", "argumentsView"),
     ("%function_apply", "functionApply"),
+    ("%function_constructor", "intrinsicFunction"),
     ("%sync_parameter", "syncParameter"),
     ("%get_iterator", "getIterator"),
     ("%iterator_made", "iteratorMade"),
@@ -3685,6 +3695,7 @@ impl Compiler<'_> {
         if key.is_some() {
             constant::leave_out_by_options(&mut source, self.loader, &self.sources.files);
         }
+        let made = self.made_ahead(&mut source, &id);
         let dynamic = if source.dynamic {
             modules::dynamic_imports(&mut source.body)
         } else {
@@ -3729,6 +3740,7 @@ impl Compiler<'_> {
             import_commonjs_runtime(&mut unit);
             unit.created_requires = Some(created.requires.into_iter().map(|(specifier, _)| specifier).collect());
         }
+        unit.made = made;
         // Whether `import defer` is allowed is not in the text.
         let defers = !dynamic.defers.is_empty() || unit.requests.iter().any(|(specifier, _)| specifier.ends_with(modules::DEFER));
         if let Some((mut key, around)) = self.keeping.take()
@@ -5849,7 +5861,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         let mut inits = Vec::with_capacity(units.len());
         for unit in &mut units {
             let long = self.waits_from.is_some_and(|length| unit.source.text.len() >= length);
-            let long = long && unit.host.is_none() && unit.apart.is_none();
+            let long = long && unit.host.is_none() && unit.apart.is_none() && unit.made.is_empty();
             inits.push(self.compile_unit(unit, self.wait || long)?);
         }
         let mut order = Vec::new();
@@ -6359,9 +6371,12 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 let made = self.compile_part(&renamed, Part::Own, false);
                 let functions = std::mem::replace(&mut self.module.functions, others);
                 unit.source = std::mem::take(&mut renamed.source);
+                unit.source.made.unit.clone_from(&unit.id);
+                unit.made = std::mem::take(&mut renamed.made);
                 unit.source.body = added;
                 made?;
                 let kept = apart::Kept::new(*declared, unit, cells, functions);
+                unit.made = Vec::new();
                 match (&self.code, self.first_global(), kept.bytes()) {
                     (Some(code), Some(first_global), Ok(bytes)) => {
                         let bytes = lint::repl::cache::Blob::new(bytes);
@@ -6387,6 +6402,13 @@ const $$vela_cjs_default = $$vela_cjs_exports;
     fn compile_part(&mut self, unit: &Unit, part: Part, wait: bool) -> Result<()> {
         let source = &unit.source;
         let id = &unit.id;
+        let first = self.module.functions.len();
+        // What the program adds to a module has none of its calls.
+        if part != Part::Added {
+            for made in &unit.made {
+                self.compile_part(made, Part::Whole, false)?;
+            }
+        }
         // The prelude's classes, unless the module declares the name itself.
         let prelude = if source.wants_prelude {
             let trusted = unit.host.is_some();
@@ -6485,6 +6507,9 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 builder.statements(statements[guard..].iter().copied())
             },
         )?);
+        if !unit.made.is_empty() {
+            self.place_made(unit, first);
+        }
         if let Some(late) = late {
             self.late.insert(id.clone(), (globals, names, late));
         }
@@ -14869,6 +14894,9 @@ impl<'a> Builder<'a> {
             ast::Expr::New(new) => {
                 let callee = self.expr(&new.callee)?.reg;
                 let args = new.args.as_deref().unwrap_or_default();
+                if let Some(site) = self.made_site(new.span) {
+                    return self.made_call(site, new.span, callee, None, args);
+                }
                 let spread = has_spread(args);
                 let regs = if spread {
                     vec![self.spread_array(args.iter().map(Some), None)?]
@@ -14907,6 +14935,21 @@ impl<'a> Builder<'a> {
                 let ast::Callee::Expr(callee) = &call.callee else {
                     return Err(self.error(call, "unsupported call target"));
                 };
+                if let Some(site) = self.made_site(call.span) {
+                    let (this, function) = match callee.unwrap_parens() {
+                        ast::Expr::Member(member) => {
+                            let object = self.expr(&member.obj)?.reg;
+                            let name = "Function".encode_utf16().collect();
+                            (object, self.value(Op::GetProp(object, name), Type::Value).reg)
+                        }
+                        callee => {
+                            let function = self.expr(callee)?.reg;
+                            (self.value(Op::Undefined, Type::Value).reg, function)
+                        }
+                    };
+                    self.loc = self.context.source.call_position(callee).unwrap_or(self.loc);
+                    return self.made_call(site, call.span, function, Some(this), &call.args);
+                }
                 // `(o.f)()` is called with `o`, as `o.f()` is.
                 let written = callee;
                 let callee = written.unwrap_parens();

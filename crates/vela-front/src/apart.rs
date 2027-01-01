@@ -248,6 +248,8 @@ pub(crate) struct Kept {
     ends: Vec<u32>,
     #[serde(skip)]
     code: Blob,
+    /// The texts the functions compiled for calls of `Function` are from, by their numbers.
+    made: Vec<String>,
     /// Where the file was when its code was made, and is, if that is elsewhere.
     #[serde(skip)]
     moved: Option<(String, String)>,
@@ -262,6 +264,8 @@ struct Fit {
     /// The numbers of [Kept::cells].
     slots: Vec<u32>,
     text: Arc<str>,
+    /// See [Kept::made].
+    made: Vec<Arc<str>>,
     file: String,
     moved: Option<(String, String)>,
 }
@@ -292,10 +296,17 @@ impl Fit {
         if let Some((from, to)) = &self.moved {
             cache::moved(std::slice::from_mut(function), from, to);
         }
+        let made = crate::made::number(&function.name).filter(|&number| number < self.made.len());
         if let Some(source) = &mut function.source {
-            source.text = vela_ir::FileText::Shared(self.text.clone());
+            let text = match made {
+                Some(number) => &self.made[number],
+                None => &self.text,
+            };
+            source.text = vela_ir::FileText::Shared(text.clone());
         }
-        if !function.file.is_empty() {
+        if made.is_some() {
+            function.file = function.file.replacen(&format!("({OWN}:"), &format!("({}:", self.file), 1);
+        } else if !function.file.is_empty() {
             self.file.clone_into(&mut function.file);
         }
         (fits && !missing).then_some(())
@@ -354,13 +365,22 @@ pub(crate) fn renamed(unit: &mut Unit) -> (Unit, Vec<String>) {
     let renamed = Unit {
         id: OWN.into(),
         symbols: symbols.collect(),
+        made: std::mem::take(&mut unit.made)
+            .into_iter()
+            .enumerate()
+            .map(|(number, made)| Unit { id: crate::made::id(OWN, number as u32), ..made })
+            .collect(),
         reassigned_fns: unit
             .reassigned_fns
             .iter()
             .map(|(local, ..)| (local.clone(), crate::reassigned(OWN, local), globals[local].slot))
             .collect(),
         globals,
-        source: std::mem::take(&mut unit.source),
+        source: {
+            let mut source = std::mem::take(&mut unit.source);
+            source.made.unit = OWN.into();
+            source
+        },
         ..Unit::default()
     };
     (renamed, cells)
@@ -389,7 +409,8 @@ impl Kept {
         let mut used = Vec::new();
         for function in &mut functions {
             // Which file it is, [Fit] says: a long path for each function would be much of a pack.
-            if !function.file.is_empty() {
+            // One of a `Function` text says where its call is, which has the name already.
+            if !function.file.is_empty() && crate::made::number(&function.name).is_none() {
                 OWN.clone_into(&mut function.file);
             }
             each(function, &mut |_| {}, &mut |slot| {
@@ -403,7 +424,8 @@ impl Kept {
             });
         }
         let links = declared.imports.iter().filter_map(|(local, ..)| Some((local.clone(), Link::of(unit, local)?))).collect();
-        Self { declared, links, cells: used, functions, ends: Vec::new(), code: Blob::default(), moved: None }
+        let made = unit.made.iter().map(|made| made.source.text.to_string()).collect();
+        Self { declared, links, cells: used, functions, ends: Vec::new(), code: Blob::default(), made, moved: None }
     }
 
     /// It for another run: the length of what is read at once, that, and the code of the
@@ -431,8 +453,8 @@ impl Kept {
                 ..*function
             });
         }
-        let Self { declared, links, cells, .. } = self;
-        let first = postcard::to_stdvec(&(declared, links, cells, functions, ends))?;
+        let Self { declared, links, cells, made, .. } = self;
+        let first = postcard::to_stdvec(&(declared, links, cells, functions, ends, made))?;
         Ok([&(first.len() as u32).to_le_bytes(), &first[..], &code].concat())
     }
 
@@ -461,6 +483,7 @@ impl Kept {
             imported: imported.collect(),
             slots: self.cells.iter().map(|name| Some(unit.globals.get(name)?.slot)).collect::<Option<_>>()?,
             text: unit.source.text.clone(),
+            made: self.made.iter().map(|text| text.as_str().into()).collect(),
             file: file.to_owned(),
             moved: self.moved,
         };

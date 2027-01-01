@@ -578,6 +578,7 @@ impl EvalLoader {
         own.expose_internals = loader.expose_internals;
         own.gates = loader.gates;
         own.package_map.clone_from(&loader.package_map);
+        own.functions_ahead = loader.functions_ahead;
         own.no_addons = loader.no_addons;
         own.no_require_module = loader.no_require_module;
         own.preserve_symlinks = loader.preserve_symlinks;
@@ -672,9 +673,18 @@ impl ScriptKind<'_> {
     }
 }
 
+/// The code of the function of `kind` (`function`, `async function*` and so on) that `Function`
+/// and its kin make of `params` and `body`, and the byte its body starts at (see
+/// [ScriptKind::Function]).
+pub fn function_text(kind: &str, params: &str, body: &str) -> (String, u32) {
+    let head = format!("({kind} anonymous({params}\n) ");
+    let body_at = head.len() as u32;
+    (head + "{\n" + body + "\n})", body_at)
+}
+
 /// Refuses parameters or a body that end the function early, or start its body late: the
 /// text around them would mean something else than it says.
-fn check_function(source: &crate::Source, body_at: u32) -> Result<()> {
+pub(crate) fn check_function(source: &crate::Source, body_at: u32) -> Result<()> {
     use std::cmp::Ordering;
     // The first function in it, which is all there may be.
     let Some(ast::ModuleItem::Stmt(ast::Stmt::Expr(statement))) = source.body.first() else {
@@ -923,7 +933,8 @@ fn compile_now(
     for function in &mut module.functions {
         // Those of modules it loads are in files of their own.
         let own = function.name.split_once(':').is_none_or(|(unit, _)| unit == entry_id);
-        if own && !function.file.is_empty() {
+        // One compiled ahead of `Function` texts says where its call is.
+        if own && !function.file.is_empty() && crate::made::number(&function.name).is_none() {
             function.file = shown.clone();
         }
     }

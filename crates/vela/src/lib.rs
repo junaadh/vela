@@ -1122,9 +1122,8 @@ impl Rt {
             // `Function` and its kin: `kind` is `function`, `async function*` and so on. The
             // code is one function expression: nothing at the top level that two runs would share.
             .function("evalFunction", move |cx: &mut Cx, kind: String, params: String, body: String| -> Result<JsValue, Throw> {
-                let head = format!("({kind} anonymous({params}\n) ");
-                let body_at = head.len() as u32;
-                run_eval(cx, &functions, &made, head + "{\n" + &body + "\n})", Asked::Function(body_at))
+                let (code, body_at) = vela_front::lint::repl::function_text(&kind, &params, &body);
+                run_eval(cx, &functions, &made, code, Asked::Function(body_at))
             })
             .expect("evalFunction registers once")
             // `module.enableCompileCache`: Node's `CompileCacheEnableStatus`, the message and the

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 #[cfg(feature = "jit")]
-use vela::asked::Reason;
+use vela::asked::{Reason, Unknown};
 use vela::diagnostic::{Style, render};
 use vela::lint::{Group, Level, LintConfig, Selector};
 use vela::{Error, LoaderConfig, Rt};
@@ -38,6 +38,9 @@ pub struct Program {
     /// What `vela build --release` of a build file adds: its options are constants.
     #[arg(long, hide = true)]
     constant_options: bool,
+    /// Refuse code made from text as `--native=only` does, which no program can be built with yet.
+    #[arg(long, hide = true)]
+    refuse_code_from_text: bool,
     /// Where to write the executable; the name of the main file without its extension.
     #[arg(short, long, value_name = "FILE", value_hint = clap::ValueHint::FilePath)]
     output: Option<PathBuf>,
@@ -83,6 +86,15 @@ impl Program {
         (file.components().nth(1).is_some() || file.is_file()).then_some(file)
     }
 
+    /// Whether the executable refuses code made from text, whatever its options say.
+    fn refuses_code(&self) -> bool {
+        #[cfg(feature = "jit")]
+        if self.native == Some(Native::Only) {
+            return true;
+        }
+        self.refuse_code_from_text
+    }
+
     /// Whether something was said of the one executable that is made of a file.
     fn says_how(&self) -> bool {
         self.output.is_some() || !self.include.is_empty() || self.node_options.is_some() || !self.conditions.is_empty() || self.runtime.is_some() || self.native() || self.link_whole
@@ -96,14 +108,24 @@ impl Program {
     }
 }
 
-/// The options the application runs with: those given, and with `--native=only` the one that
-/// refuses code made from text, as there is no interpreter for it. The last of an option counts.
-#[cfg(feature = "jit")]
-fn application_options(mut options: Vec<String>, native: Option<Native>) -> Vec<String> {
-    if native == Some(Native::Only) {
+/// The options the application runs with: those given, and where it is to `refuse` code made
+/// from text, as with `--native=only`, which has no interpreter for it, the one that does. The
+/// last of an option counts.
+fn application_options(mut options: Vec<String>, refuse: bool) -> Vec<String> {
+    if refuse {
         options.push("--disallow-code-generation-from-strings".into());
     }
     options
+}
+
+/// Whether the options given for the application refuse code made from text. The last counts.
+fn refuses_code_from_text(options: &[String]) -> bool {
+    let said = options.iter().rev().find_map(|option| match option.as_str() {
+        "--disallow-code-generation-from-strings" => Some(true),
+        "--no-disallow-code-generation-from-strings" => Some(false),
+        _ => None,
+    });
+    said.unwrap_or(false)
 }
 
 /// What is at a path, all links resolved.
@@ -193,11 +215,13 @@ pub fn compile(program: &Program, mut options: Vec<String>, style: Style) -> Res
         return Err(format!("{} is a folder: name the executable with --output", output.display()).into());
     }
     options.extend(program.conditions.iter().map(|condition| format!("--conditions={condition}")));
-    #[cfg(feature = "jit")]
-    let options = application_options(options, program.native);
+    // A function compiled ahead runs where code made from text is refused, which is for what
+    // `--native=only` adds: a program that is given the option throws, as it does in Node.
+    let functions_ahead = (program.constant_options || program.native()) && !refuses_code_from_text(&options);
+    let options = application_options(options, program.refuses_code());
 
     let mut rt = Rt::new();
-    let loader = LoaderConfig { conditions: program.conditions.clone(), option_constants: program.constant_options, ..Default::default() };
+    let loader = LoaderConfig { conditions: program.conditions.clone(), option_constants: program.constant_options, functions_ahead, ..Default::default() };
     rt.set_loader(loader.clone());
     let main = std::path::absolute(main)?;
     let graph = rt.graph(&main, &program.include)?;
@@ -212,8 +236,21 @@ pub fn compile(program: &Program, mut options: Vec<String>, style: Style) -> Res
         if let Some(name) = ["node:vm", "node:repl"].into_iter().find(|&name| left.asked.modules.contains(name)) {
             return Err(format!("--native=only: {} is not built, as it uses {name}, which runs code made from text", output.display()).into());
         }
-        for made in left.asked.unknown.iter().filter(|unknown| matches!(unknown.reason, Reason::Eval | Reason::FunctionText)) {
-            eprintln!("warning: {} at {}:{}:{} throws an EvalError with --native=only\n  make the code in a step of the build file, and import it\n", made.reason, made.file.display(), made.line, made.column);
+        // The calls of `Function`, by file: those whose functions are compiled ahead need no word.
+        let calls: Vec<_> = graph.modules.iter().map(|(path, is_commonjs)| (path, vela_front::made::places(&loader, path, *is_commonjs))).collect();
+        let places = || calls.iter().flat_map(|(path, places)| places.iter().map(move |place| (*path, place)));
+        let told = |unknown: &&Unknown| matches!(unknown.reason, Reason::Eval | Reason::FunctionText);
+        for made in left.asked.unknown.iter().filter(told) {
+            let ahead = places().any(|(path, place)| functions_ahead && place.compiled && *path == made.file && place.line == made.line && place.column == made.column);
+            if !ahead {
+                eprintln!("warning: {} at {}:{}:{} throws an EvalError with --native=only\n  make the code in a step of the build file, and import it\n", made.reason, made.file.display(), made.line, made.column);
+            }
+        }
+        // Texts that are written out, whose functions are not compiled ahead all the same.
+        for (path, place) in places().filter(|(_, place)| !(functions_ahead && place.compiled)) {
+            if !left.asked.unknown.iter().filter(told).any(|unknown| unknown.file == *path && unknown.line == place.line) {
+                eprintln!("warning: a call of Function at {}:{}:{} is not compiled ahead, and throws an EvalError with --native=only\n  make the code in a step of the build file, and import it\n", path.display(), place.line, place.column);
+            }
         }
         if !left.functions.is_empty() || left.library > 0 {
             return Err(format!("--native=only: {} is not built, as not all of it has machine code\n\n{}", output.display(), crate::cli::left_out(&left)).into());
@@ -338,15 +375,23 @@ mod tests {
     #[test]
     fn only_refuses_code_made_from_text() {
         let given = || vec!["--no-warnings".to_owned()];
-        let only = application_options(given(), Some(Native::Only));
+        let only = application_options(given(), true);
         assert_eq!(only, ["--no-warnings", "--disallow-code-generation-from-strings"]);
-        assert_eq!(application_options(given(), Some(Native::True)), given());
-        assert_eq!(application_options(given(), None), given());
+        assert_eq!(application_options(given(), false), given());
+    }
+
+    #[test]
+    fn the_last_option_says_whether_code_from_text_is_refused() {
+        let options = |list: &[&str]| list.iter().map(|option| (*option).to_owned()).collect::<Vec<_>>();
+        let (refuse, allow) = ("--disallow-code-generation-from-strings", "--no-disallow-code-generation-from-strings");
+        assert!(refuses_code_from_text(&options(&[allow, refuse])));
+        assert!(!refuses_code_from_text(&options(&[refuse, allow])));
+        assert!(!refuses_code_from_text(&[]));
     }
 
     #[test]
     fn the_application_takes_the_option_of_only() {
-        let options = application_options(Vec::new(), Some(Native::Only));
+        let options = application_options(Vec::new(), true);
         assert!(crate::cli::direct_parser().try_get_matches_from(options).is_ok());
     }
 }

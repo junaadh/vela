@@ -171,6 +171,8 @@ for (const key of ["call", "apply", "bind", "toString"] as const) {
 // What `f.apply` mostly is: then `f.apply(t, arguments)` needs no `arguments` object (see
 // `ArgumentsUse` in desugar.rs).
 const functionApply = functionMethods.apply;
+// `Function`, which a call that a build compiled ahead asks for (see `made.rs`).
+const intrinsicFunction = Function;
 
 // A function put under a computed key takes the key as its `name` (SetFunctionName): a
 // symbol gives "[description]", or "" with none; accessors add "get " or "set ". Returns

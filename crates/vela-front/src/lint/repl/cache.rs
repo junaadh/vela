@@ -25,7 +25,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use vela_ir::{Function, FunctionSource, Module};
 
-const MAGIC: &[u8; 8] = b"VELACOD3";
+const MAGIC: &[u8; 8] = b"VELACOD4";
 /// The magic, the build, the checksum of what follows, and the index's length.
 const HEADER: usize = 8 + 8 + 8 + 4;
 /// Less new code than this is not worth a first pack: small programs leave no files.
@@ -152,6 +152,8 @@ struct Entry {
     around: Option<u64>,
     prelude_globals: u32,
     module: Blob,
+    /// The texts its functions compiled ahead for calls of `Function` are from, by their numbers.
+    made: Vec<Arc<str>>,
     /// The functions compiled when they were first called; `None` when the file left none.
     late: Option<FxHashMap<String, Blob>>,
 }
@@ -165,6 +167,7 @@ struct Indexed {
     around: Option<u64>,
     prelude_globals: u32,
     module: (u32, u32),
+    made: Vec<String>,
     late: Option<Vec<(String, (u32, u32))>>,
 }
 
@@ -322,7 +325,17 @@ impl Cache {
     /// Adds what `path` compiled to, and sees to it that its functions are added as they
     /// are compiled.
     pub(super) fn keep(self: &Rc<Self>, path: &Path, made: &mut Evaluated, eval: &EvalLoader) {
-        let of_file = |function: &Function| function.source.as_ref().is_none_or(|source| std::ptr::eq(source.text.as_bytes(), made.text.as_bytes()));
+        let of_file = |function: &Function| {
+            crate::made::number(&function.name).is_some() || function.source.as_ref().is_none_or(|source| std::ptr::eq(source.text.as_bytes(), made.text.as_bytes()))
+        };
+        // The texts compiled ahead of `Function` calls, which its functions of them are from.
+        let mut texts: Vec<Arc<str>> = Vec::new();
+        for function in &made.module.functions {
+            if let (Some(number), Some(source)) = (crate::made::number(&function.name), &function.source) {
+                texts.resize(texts.len().max(number + 1), "".into());
+                texts[number] = String::from_utf8_lossy(source.text.as_bytes()).into();
+            }
+        }
         // Code under a made-up name may have another one in each run.
         if !made.module.functions.iter().all(of_file) || !crate::files::is_file(path) {
             return;
@@ -336,6 +349,7 @@ impl Cache {
             around: None,
             prelude_globals: made.prelude_globals,
             module: Blob::new(bytes),
+            made: texts,
             late: made.late.is_some().then(FxHashMap::default),
         };
         self.insert(key.clone(), entry);
@@ -372,7 +386,7 @@ impl Cache {
         if !crate::files::is_file(Path::new(&key.path)) {
             return;
         }
-        let entry = Entry { stamp: Stamp::of(text), at: None, around: Some(around), prelude_globals: first_global, module, late: None };
+        let entry = Entry { stamp: Stamp::of(text), at: None, around: Some(around), prelude_globals: first_global, module, made: Vec::new(), late: None };
         self.insert(key, entry);
     }
 
@@ -424,10 +438,17 @@ fn functions(entry: &Entry, blob: &Blob, text: &Arc<str>, file: &str) -> Option<
         moved(&mut functions, at, file);
     }
     for function in &mut functions {
+        // One of a `Function` text has its own text, and says where its call is.
+        let made = crate::made::number(&function.name).filter(|&number| number < entry.made.len());
         if let Some(source) = &mut function.source {
+            let text = made.map_or(text, |number| &entry.made[number]);
             source.text = vela_ir::FileText::Shared(text.clone());
         }
-        if !function.file.is_empty() {
+        if made.is_some() {
+            if let Some(at) = &entry.at {
+                function.file = function.file.replacen(&format!("({at}:"), &format!("({file}:"), 1);
+            }
+        } else if !function.file.is_empty() {
             file.clone_into(&mut function.file);
         }
     }
@@ -481,8 +502,8 @@ fn read(bytes: Bytes, build: Option<u64>) -> Option<State> {
     let blob = |(start, end): (u32, u32)| Blob { of: of.clone(), start: start + blobs as u32, end: end + blobs as u32 };
     let entries = index.into_iter().map(|entry| {
         let late = entry.late.map(|late| late.into_iter().map(|(name, at)| (name, blob(at))).collect());
-        let Indexed { key, stamp, at, around, prelude_globals, module, .. } = entry;
-        (key, Entry { stamp, at, around, prelude_globals, module: blob(module), late })
+        let Indexed { key, stamp, at, around, prelude_globals, module, made, .. } = entry;
+        (key, Entry { stamp, at, around, prelude_globals, module: blob(module), made: made.into_iter().map(Into::into).collect(), late })
     });
     Some(State { entries: entries.collect(), saved, added: 0 })
 }
@@ -530,6 +551,7 @@ fn packed(build: u64, entries: &[(Key, Entry)]) -> io::Result<Vec<u8>> {
                 around: entry.around,
                 prelude_globals: entry.prelude_globals,
                 module: place(&entry.module),
+                made: entry.made.iter().map(|text| text.to_string()).collect(),
                 late: entry.late.as_ref().map(|late| late.iter().map(|(name, blob)| (name.clone(), place(blob))).collect()),
             })
             .collect();
