@@ -179,6 +179,19 @@ TypeError: The \"x\" argument must be of type number. Received function \n3 7 11
     );
 }
 
+/// From compiled code, which does a C call where it stands.
+#[test]
+fn a_hot_loop_calls_them() {
+    prints(
+        "const float = (n) => new Float64Array([n])[0];
+function hot(i) { let sum = c.add(i, 1) + c.bytes('ab') + c.half.call(null, i) + c.add.bind(null, 1)(i); try { sum += c.counted(i === 40000 ? 2 ** 52 : c.i8_(i % 100 === 99 ? 200 : float(i % 100))); } catch (error) { sum += error.message.length; } return sum; }
+let total = 0;
+for (let i = 0; i < 50000; i++) total += hot(i);
+console.log(total, c.count());",
+        "3130022542 49500\n",
+    );
+}
+
 #[test]
 fn many_arguments_of_all_sizes_arrive() {
     prints(

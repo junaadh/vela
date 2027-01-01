@@ -11,6 +11,7 @@ mod kinds;
 mod functions;
 mod lower;
 mod stubs;
+mod tight;
 mod worker;
 mod webs;
 
@@ -73,7 +74,10 @@ impl Codegen {
 
     fn function(&mut self, region: &Region) -> Option<Vec<u8>> {
         self.context.clear();
-        functions::lower(region, &*self.isa, &mut self.context.func, &mut self.builder)?;
+        match &region.guesses {
+            Some(guesses) => tight::lower(region, guesses, &*self.isa, &mut self.context.func)?,
+            None => functions::lower(region, &*self.isa, &mut self.context.func, &mut self.builder)?,
+        }
         self.bytes()
     }
 
@@ -217,7 +221,9 @@ impl Compiler for Jit {
     }
 
     fn ask(&mut self, asked: Asked, region: Region, now: bool) {
-        if let Some((code, stubs)) = self.archive.as_ref().and_then(|archive| Some((archive.get(&region)?, archive.stubs()?))) {
+        // What guesses is of this run alone.
+        let archive = self.archive.as_ref().filter(|_| region.guesses.is_none());
+        if let Some((code, stubs)) = archive.and_then(|archive| Some((archive.get(&region)?, archive.stubs()?))) {
             if self.stubs.is_none() {
                 self.stubs = Stubs::new(stubs).map(Arc::new);
             }

@@ -1112,6 +1112,10 @@ pub(crate) enum ReceiverTypeKey {
 /// capacity, so a warmed-up VM does not allocate.
 #[derive(Default)]
 pub(crate) struct Heap {
+    /// What [Heap::world] gave, or 0.
+    world: u64,
+    /// The closures compiled code compares with, which are kept so that it can.
+    pub(crate) held: Vec<Val>,
     /// The Rust values host objects carry.
     pub(crate) hosted: hosted::Hosted,
     /// The snapshot a host function asked for.
@@ -1514,8 +1518,20 @@ impl ForInCache {
 }
 
 impl Heap {
+    /// A number that no other heap has, and that this one has until it is reset: what is known
+    /// of its structures holds for as long.
+    pub(crate) fn world(&mut self) -> u64 {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        if self.world == 0 {
+            self.world = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.world
+    }
+
     /// Empties the heap for a new top-level call and creates `globals` uninitialized cells.
     pub(crate) fn reset(&mut self, globals: u32) {
+        self.world = 0;
+        self.held.clear();
         *self.intrinsics = [Val::UNDEFINED; INTRINSICS];
         self.array_iteration = None;
         self.array_text_guard = None;
@@ -9025,6 +9041,14 @@ impl Heap {
             cache::ABSENT => Some(Val::UNDEFINED),
             holder => self.slots.data.get((self.objects.get(holder)?.start + ic.slot) as usize).copied(),
         }
+    }
+
+    /// What `ic` finds on a prototype, for whichever object has its structure.
+    pub(crate) fn inherited_cached(&self, ic: Ic) -> Option<Val> {
+        if ic.holder == cache::ABSENT || !self.chains.holds(ic.chain) {
+            return None;
+        }
+        self.slots.data.get((self.objects.get(ic.holder)?.start + ic.slot) as usize).copied()
     }
 
     /// The getter cache `ic` finds for an object or a function: `undefined` when the

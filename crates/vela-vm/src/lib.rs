@@ -2575,6 +2575,7 @@ impl Vm {
         self.unwritten = self.unwritten.max(top);
         let mut roots = self.regs[..top].to_vec();
         roots.extend(keep);
+        roots.extend(&self.heap.held);
         roots.push(self.current_realm);
         roots.push(self.run_realm);
         roots.extend(self.frames.iter().map(|frame| frame.realm));
@@ -4762,20 +4763,13 @@ impl Vm {
         let Some(rec) = captures.filter(|_| !self.heap.construct_call) else {
             return Ok(None);
         };
-        if let Some(quick) = self.quick(rec)
+        if let Some(quick) = self.heap.quick_of(rec)
             && let Some(value) = quick.call(&self.regs[top..top + argc])?
         {
             return Ok(Some(value));
         }
         self.hand_over(this, argc, top);
         self.finish_body(program, host, limits, callee, rec, this, argc, top)
-    }
-
-    /// The code to try before the body of the native function whose closure is `rec`.
-    #[inline(always)]
-    fn quick(&self, rec: ClosureRec) -> Option<Quick> {
-        let &[carrier, _] = self.heap.captures(rec)? else { return None };
-        self.heap.quick(*self.heap.cells.get(carrier)?)
     }
 
     /// [`call_body`](Self::call_body) for a call an instruction makes, whose operand list
@@ -4796,7 +4790,7 @@ impl Vm {
         let Some((_, Some(rec))) = self.function(callee).filter(|_| !self.heap.construct_call) else {
             return Ok(None);
         };
-        if let Some(quick) = self.quick(rec) {
+        if let Some(quick) = self.heap.quick_of(rec) {
             let argc = self.pass_args(program, args, base, top);
             if let Some(value) = quick.call(&self.regs[top..top + argc])? {
                 return Ok(Some(value));

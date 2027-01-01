@@ -72,6 +72,7 @@ pub(crate) fn lower(webs: &Webs, kinds: &Kinds, isa: &dyn TargetIsa, func: &mut 
         written,
         steps,
         whole: None,
+        tight: None,
         globals: Vec::new(),
         sites: Vec::new(),
         blocks,
@@ -155,6 +156,8 @@ pub(crate) struct Lower<'a> {
     pub(crate) steps: Var,
     /// For a function, whose values are in the frame at all times.
     pub(crate) whole: Option<Whole<'a>>,
+    /// For the second compiler, where the values are in registers.
+    pub(crate) tight: Option<crate::tight::Regs>,
     /// Where each of the region's globals and property sites is.
     pub(crate) globals: Vec<Value>,
     pub(crate) sites: Vec<Value>,
@@ -180,6 +183,7 @@ impl<'a> Lower<'a> {
             written: BTreeSet::new(),
             steps,
             whole: Some(whole),
+            tight: None,
             globals: Vec::new(),
             sites: Vec::new(),
             blocks,
@@ -360,6 +364,9 @@ impl Lower<'_> {
     }
 
     pub(crate) fn get(&mut self, slot: u16) -> Side {
+        if self.tight.as_ref().is_some_and(|regs| regs.on) {
+            return self.register(slot);
+        }
         if self.whole.is_some() {
             return self.known(slot);
         }
@@ -375,6 +382,11 @@ impl Lower<'_> {
 
     /// Writes `side`, of a kind that the slot's covers.
     pub(crate) fn set(&mut self, slot: u16, side: Side) {
+        if self.tight.as_ref().is_some_and(|regs| regs.on) {
+            // Boxed, as one variable whatever way it is written from.
+            let value = self.boxed(side);
+            return self.define(slot, Side::Boxed(value));
+        }
         if self.whole.is_some() {
             return self.keep(slot, side);
         }
@@ -508,13 +520,22 @@ impl Lower<'_> {
     }
 
     pub(crate) fn exit(&mut self, gives: u64) -> Block {
-        if let Some(&block) = self.exits.get(&gives) {
-            return block;
+        if let Some(undo) = self.tight.as_ref().and_then(|regs| regs.undo) {
+            return undo;
         }
-        let block = self.b.create_block();
-        self.cold(block);
-        self.exits.insert(gives, block);
-        block
+        let block = match self.exits.get(&gives) {
+            Some(&block) => block,
+            None => {
+                let block = self.b.create_block();
+                self.cold(block);
+                self.exits.insert(gives, block);
+                block
+            }
+        };
+        match self.tight.as_ref().is_some_and(|regs| regs.on) {
+            true => self.leaves_storing(block),
+            false => block,
+        }
     }
 
     /// Where a jump at `from` to `to` goes.

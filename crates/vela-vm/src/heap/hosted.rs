@@ -5,7 +5,7 @@
 //! instead of aliased.
 
 use super::serialize::Serial;
-use super::{Heap, Kind, V, Val};
+use super::{ClosureRec, Heap, Kind, V, Val};
 use crate::api::NativeFn;
 use crate::quick::Quick;
 use std::any::{Any, TypeId};
@@ -247,6 +247,13 @@ impl Heap {
             Slot::Body(_, quick) => *quick,
             _ => None,
         }
+    }
+
+    /// The code to try before the body of the native function whose closure is `rec`.
+    #[inline(always)]
+    pub(crate) fn quick_of(&self, rec: ClosureRec) -> Option<Quick> {
+        let &[carrier, _] = self.captures(rec)? else { return None };
+        self.quick(*self.cells.get(carrier)?)
     }
 
     /// Takes out the `T` `object` carries, for [Heap::put_back].

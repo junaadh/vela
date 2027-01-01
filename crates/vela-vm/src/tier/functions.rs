@@ -22,6 +22,10 @@ use crate::value::V;
 use crate::{Host, Limits, RunError};
 use vela_ir::AsyncOp;
 
+#[path = "examples.rs"]
+mod examples;
+pub use examples::{Found, Guess, Guesses, Hint, Inline, moved};
+
 /// How many registers there are above every frame that code runs in: room for a call's arguments,
 /// so that they are put there before anything is asked.
 pub const ABOVE: usize = 32;
@@ -100,7 +104,9 @@ pub mod left {
     pub const FAILED: u64 = 4;
     /// It is an [Op::Cross].
     pub const CROSSES: u64 = 5;
-    pub const NO_STEPS: u64 = 6;
+    /// A guess of the second compiler did not hold before it.
+    pub const GUESSED: u64 = 6;
+    pub const NO_STEPS: u64 = 7;
     /// All of it, for who called it by [Helpers::step_into]: it yields the value.
     pub const YIELDED: u64 = 1;
 }
@@ -199,6 +205,9 @@ pub struct Helpers {
     pub native: Helper,
     pub host: Helper,
     pub copy_properties: Helper,
+    /// A call that [Helpers::call_other] answered [helpers::BODY]: the instruction after it, the
+    /// frame, and the slot for the result in the high half. As [Helpers::native] answers.
+    pub body: Helper,
 }
 
 pub mod helpers {
@@ -207,6 +216,8 @@ pub mod helpers {
     pub const AGAIN: u64 = FOUND + 1;
     /// The code it called left, and [Context::entered] has how.
     pub const LEFT: u64 = FOUND + 2;
+    /// What to call is a function with a native body, which [Helpers::body] calls.
+    pub const BODY: u64 = FOUND + 3;
     pub const DUE: u64 = 1;
     pub const FAILED: u64 = 2;
     pub const REFUSED: u64 = 3;
@@ -215,7 +226,7 @@ pub mod helpers {
     pub const STEPS: u64 = 3;
 }
 
-static HELPERS: Helpers = Helpers { unit_at, length, same, alike, free, truthy, is, property, method, set_property, look_up, call_other, push, getter, construct_super, make, add, rest, element, set_element, construct, constructed, super_property, asks: ASKS, define_property, find_case, try_enter, try_exit, plain_array, spread, step_into, step_over, step_back, step_left, native, host, copy_properties };
+static HELPERS: Helpers = Helpers { unit_at, length, same, alike, free, truthy, is, property, method, set_property, look_up, call_other, push, getter, construct_super, make, add, rest, element, set_element, construct, constructed, super_property, asks: ASKS, define_property, find_case, try_enter, try_exit, plain_array, spread, step_into, step_over, step_back, step_left, native, host, copy_properties, body };
 
 /// In the order of [Ask].
 const ASKS: [Helper; Ask::COUNT] =
@@ -781,7 +792,40 @@ extern "C" fn host(context: *mut Context, args: u64, at: u64, frame: u64) -> u64
     let argc = vm.pass_args(program, args as u32 + 1, base, top);
     // SAFETY: the host outlives the run it is the host of.
     let gave = vm.host_call(program, &unsafe { &*running }, id, top, argc, limits);
-    // JavaScript may have run: more registers, records, files, and another heap's worth of values.
+    after_javascript(context, vm, gave, at, base, top)
+}
+
+/// A call of a function with a native body, which [call_new] said is next: [Context::again] has whom,
+/// and the arguments are above the frame. As `host`, with the instruction after the call for the
+/// instruction; the third has the frame's slots, and the slot for the result in the high half.
+extern "C" fn body(context: *mut Context, back: u64, frame: u64, into: u64) -> u64 {
+    let at = into >> 32 << 32 | (back - 1);
+    // SAFETY: as in `unit_at`.
+    let program = unsafe { program(context) };
+    // SAFETY: as in `vm`; the limits are those of `run_native`, and the context the code's own.
+    let (Some(vm), limits, context) = (unsafe { vm(context, at) }, unsafe { *(*context).limits.cast::<Limits>() }, unsafe { &mut *context }) else {
+        return helpers::REFUSED;
+    };
+    let [callee, this, argc] = context.again;
+    let (callee, this) = (Val::from_raw(callee), Val::from_raw(this));
+    let (Some((_, Some(rec))), Some(running)) = (vm.function(callee), vm.active_host) else {
+        return helpers::REFUSED;
+    };
+    let base = (frame - context.regs as u64) as usize / size_of::<Val>();
+    let (top, argc) = (base + into as u32 as usize, argc as usize);
+    vm.hand_over(this, argc, top);
+    // SAFETY: the host outlives the run it is the host of.
+    let gave = vm.finish_body(program, unsafe { &*running }, limits, callee, rec, this, argc, top);
+    // Only `new` gives none.
+    let gave = gave.map(|value| value.unwrap_or(Val::UNDEFINED));
+    // The call's.
+    context.steps = context.steps.saturating_sub(1);
+    after_javascript(context, vm, gave, at, base, top)
+}
+
+/// What an [Op::Runtime] or a call gave, once JavaScript may have run: more registers, records, files,
+/// and another heap's worth of values.
+fn after_javascript(context: &mut Context, vm: &mut Vm, gave: Result<Val, RunError>, at: u64, base: usize, top: usize) -> u64 {
     let (regs, sites) = (vm.regs.as_mut_ptr().cast::<u64>(), vm.sites.as_mut_ptr().cast::<u8>().cast_const());
     let nests = context.deepest - context.depth;
     let stays = regs == context.regs && sites == context.sites && context.inherited == u64::from(vm.heap.proto_indices) && !vm.realms;
@@ -1196,9 +1240,7 @@ fn call_new(context: *mut Context, callee: u64, this: u64, args: u64) -> u64 {
         let sent = unsafe { arguments(args) }.first().copied().unwrap_or(Val::UNDEFINED);
         return generator_next(context, Val::from_raw(this), sent).unwrap_or(bits::UNINIT);
     }
-    if look_up(context, callee, this, args) == helpers::FOUND {
-        return helpers::FOUND;
-    }
+    let (name, on, above) = (callee, this, args);
     let (callee, this) = (Val::from_raw(callee), Val::from_raw(this));
     // SAFETY: the code's own.
     let args = unsafe { arguments(args) };
@@ -1208,8 +1250,15 @@ fn call_new(context: *mut Context, callee: u64, this: u64, args: u64) -> u64 {
         _ => None,
     };
     let direct = func.and_then(|func| heap.direct(func));
+    // One of a program, which is not looked up for the built-ins.
     if direct.is_none() {
+        if look_up(context, name, on, above) == helpers::FOUND {
+            return helpers::FOUND;
+        }
         return gather(context, callee, this, args.len(), args.as_mut_ptr());
+    }
+    if direct.is_some_and(|entry| entry.direct == Direct::Body) {
+        return call_native(context, callee, this, args);
     }
     // There is room for as many.
     let (given, room) = (args.len(), args.as_mut_ptr());
@@ -1243,6 +1292,35 @@ fn call_new(context: *mut Context, callee: u64, this: u64, args: u64) -> u64 {
         heap.targets.remember_built_in(callee, direct, leaf);
     }
     call_leaf(context, leaf, this, args)
+}
+
+/// A call of `callee`, a function with a native body, as [call_other]: what its quick code gives, or
+/// [helpers::BODY], with whom to call in [Context::again].
+fn call_native(context: *mut Context, callee: Val, this: Val, args: &[Val]) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let heap = unsafe { heap(context) };
+    let V::Closure(index) = callee.unpack() else { return bits::UNINIT };
+    let Some(rec) = heap.closure(index).filter(|rec| rec.realm == Val::UNDEFINED && !heap.construct_call) else {
+        return bits::UNINIT;
+    };
+    if let Some(quick) = heap.quick_of(rec) {
+        let gave = match quick.call(args) {
+            Ok(Some(value)) => Some(value.raw_bits()),
+            Ok(None) => None,
+            Err(error) => {
+                heap.failed = Some(error);
+                Some(bits::HOLE)
+            }
+        };
+        if let Some(gave) = gave {
+            // SAFETY: the context is the running code's own.
+            unsafe { (*context).steps -= 1 };
+            return gave;
+        }
+    }
+    // SAFETY: as above.
+    unsafe { (*context).again = [callee.raw_bits(), this.raw_bits(), args.len() as u64] };
+    helpers::BODY
 }
 
 /// As [Vm::redirect], for what needs no more than these: whom a call of `direct` calls, on what, and
@@ -1695,6 +1773,7 @@ impl Region {
             lists: names.lists,
             switches: names.switches,
             values: names.values,
+            guesses: None,
         })
     }
 
@@ -1747,6 +1826,10 @@ struct Made {
     /// What it was made from is kept as long as the program: another may be on its way out of it.
     _native: Native,
     constants: Box<[u64]>,
+    /// Of how many steps.
+    steps: u32,
+    /// What the second compiler made of it.
+    tight: Option<examples::Tight>,
     /// The instructions its entries took the place of.
     patched: Vec<(u32, Insn)>,
     /// Where [Functions::ways] has it.
@@ -1762,6 +1845,12 @@ struct State {
     gone: Vec<Made>,
     /// The instructions left to the interpreter, though there is code for their kind.
     declined: FastMap<u32, ()>,
+    /// For the second compiler: how far it is with each function; how often guesses failed at
+    /// instructions, and how often that made it guess less; and its code that calls no longer
+    /// go to.
+    hot: FastMap<u32, examples::Hot>,
+    missed: FastMap<u32, (u8, u8)>,
+    dropped: Vec<examples::Tight>,
 }
 
 /// The functions of a program that have code.
@@ -1828,6 +1917,14 @@ fn no_ways(len: usize) -> Option<Box<[Cell<Way>]>> {
     }
 }
 
+/// What the code of the function `region` is gets when it runs (see [Way::constants]).
+fn constants(region: &Region) -> Box<[u64]> {
+    let slots = region.function.map_or(0, |function| function.slots);
+    let sites = region.sites.iter().map(|&site| site as u64 * layout::SITE as u64);
+    let globals = region.globals.iter().map(|&cell| cell.into());
+    [u64::from(slots)].into_iter().chain(sites).chain(globals).chain(region.values.iter().copied()).collect()
+}
+
 /// What a function's code is made for, on its way there and back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Asked {
@@ -1876,17 +1973,15 @@ impl Functions {
     /// Gives the function at `asked` its code.
     fn install(&self, code: &[Cell<Insn>], asked: Asked, region: &Region, native: Native) {
         let Some(ways) = self.ways.get_or_init(|| no_ways(code.len())) else { return };
-        let (Some(frame), Some((stubs, body))) = (region.function, native.function()) else { return };
+        let (Some(_), Some((stubs, body))) = (region.function, native.function()) else { return };
         if body as u64 >> ways::SHIFT != 0 {
             return;
         }
         self.remove(code, asked.entry);
         self.stubs.set(stubs);
         let start = asked.entry as usize;
-        let sites = region.sites.iter().map(|&site| site as u64 * layout::SITE as u64);
-        let globals = region.globals.iter().map(|&cell| cell.into());
-        let constants: Box<[u64]> = [u64::from(frame.slots)].into_iter().chain(sites).chain(globals).chain(region.values.iter().copied()).collect();
-        let mut made = Made { _native: native, constants, patched: Vec::new(), ways: Vec::new() };
+        let constants = constants(region);
+        let mut made = Made { _native: native, constants, steps: region.steps.len() as u32, tight: None, patched: Vec::new(), ways: Vec::new() };
         let all = region.entries.iter().enumerate().map(|(at, &to)| (to, ways::ENTRIES + at as u64));
         // Its start last: that one is a call's, also when a jump goes there.
         for (to, way) in all.chain([(0, ways::CALL)]) {
@@ -1910,6 +2005,10 @@ impl Functions {
     fn remove(&self, code: &[Cell<Insn>], entry: u32) {
         let mut state = self.state.borrow_mut();
         let Some(made) = state.made.remove(&entry) else { return };
+        // The second compiler's code goes with it, and is made again of the new.
+        if let Some(hot) = state.hot.get_mut(&entry) {
+            hot.asked = false;
+        }
         for &(pc, original) in &made.patched {
             // Not where a loop's own code took its place since.
             if matches!(code[pc as usize].get(), Insn::Loop { at } if at & ENTRY != 0) {
@@ -2085,7 +2184,10 @@ impl Vm {
         }
         for (asked, region, native) in tier.ready.extract_if(.., |(asked, ..)| asked.program == id) {
             if let Some(native) = native {
-                functions.install(&program.code, asked, &region, native);
+                match region.guesses {
+                    Some(_) => functions.install_tight(asked, &region, native),
+                    None => functions.install(&program.code, asked, &region, native),
+                }
             }
         }
         // A run takes its first steps before any time went into it.
@@ -2096,6 +2198,8 @@ impl Vm {
             return;
         }
         tier.sampled = left;
+        self.warm_tight(program, pc, base);
+        let Some(tier) = &mut self.tier else { return };
         let callers = self.frames.iter().rev().take(CALLERS).map(|frame| frame.ret_pc as usize);
         let warm = if tier.when == When::Always { 1 } else { WARM };
         for pc in [pc].into_iter().chain(callers) {
@@ -2411,6 +2515,7 @@ impl Vm {
             stubs: functions.stubs.get(),
             slots: slots as u64,
             due: 0,
+            world: self.heap.world(),
             site_count: self.sites.len() as u64,
             constructor: 0,
             heap: (&raw mut self.heap).cast(),
@@ -2549,6 +2654,7 @@ impl Vm {
         }
         let all = self.heap.steps + *steps;
         match how {
+            left::GUESSED => self.guess_failed(program, to),
             left::REFUSED if functions.refused.count(to, all, REFUSED).is_some_and(|steps| steps < u64::from(REFUSED) * OFTEN) => self.decline(program, to),
             left::PLANNED if functions.calls.count(to, all, CALLED).is_some() => {
                 self.warm_callee(program, to, *base);

@@ -72,6 +72,7 @@ pub(crate) enum Stub {
     Host,
     CopyProperties,
     Push,
+    Body,
 }
 
 /// Those that are written here, in order.
@@ -117,6 +118,7 @@ impl Stub {
             Self::Host => offset_of!(Helpers, host),
             Self::CopyProperties => offset_of!(Helpers, copy_properties),
             Self::Push => offset_of!(Helpers, push),
+            Self::Body => offset_of!(Helpers, body),
         })
     }
 }
@@ -346,8 +348,8 @@ impl Lower<'_> {
             self.b.ins().jump(asked, &[BlockArg::Value(value)]);
         }
         self.b.switch_to_block(asked);
-        let [found, again, left, nothing, failed] = [(); 5].map(|()| self.b.create_block());
-        for (bits, to) in [(helpers::FOUND, found), (helpers::AGAIN, again), (helpers::LEFT, left), (bits::UNINIT, nothing), (bits::HOLE, failed)] {
+        let [found, again, left, native, nothing, failed] = [(); 6].map(|()| self.b.create_block());
+        for (bits, to) in [(helpers::FOUND, found), (helpers::AGAIN, again), (helpers::LEFT, left), (helpers::BODY, native), (bits::UNINIT, nothing), (bits::HOLE, failed)] {
             let is_it = self.is(value, bits);
             let next = self.b.create_block();
             self.b.ins().brif(is_it, to, &[], next, &[]);
@@ -363,6 +365,22 @@ impl Lower<'_> {
             self.b.switch_to_block(block);
             self.enters_not(why);
         }
+        // A native body, which the runtime calls from here, with the arguments where they are.
+        self.b.switch_to_block(native);
+        let dst = self.b.ins().band_imm_u(call, 0xffff);
+        let dst = self.b.ins().ishl_imm_u(dst, 32);
+        let into = self.b.ins().bor(slots, dst);
+        let odd = self.ask(Stub::Body, back, frame, into);
+        let other = self.b.create_block();
+        self.b.ins().brif(odd, other, &[], done, &[]);
+        self.b.switch_to_block(other);
+        for (answer, to) in [(helpers::DUE, is_due), (helpers::FAILED, failed)] {
+            let is_it = self.b.ins().icmp_imm_u(IntCC::Equal, odd, answer as i64);
+            let next = self.b.create_block();
+            self.b.ins().brif(is_it, to, &[], next, &[]);
+            self.b.switch_to_block(next);
+        }
+        self.b.ins().jump(nothing, &[]);
         self.b.switch_to_block(left);
         // As [vela_vm::tier::Helpers::step_left] has it: the slots, and where the result goes.
         let dst = self.b.ins().band_imm_u(call, 0xffff);

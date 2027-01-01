@@ -19,6 +19,7 @@ mod functions;
 pub(crate) use functions::Visit;
 
 pub(crate) use functions::{ENTRY, FIRST, Out};
+pub use functions::{Found, Guess, Guesses, Hint, Inline, moved};
 pub use functions::{ABOVE, Asked, Gave, Helpers, LeftOut, Shim, Way, helpers, layout_of_calls, left, ways};
 
 use std::any::Any;
@@ -804,6 +805,9 @@ pub struct Region {
     /// What it names that has another number each time the program's files are loaded: strings,
     /// functions and tables. As with `globals`, the code gets them when it runs.
     pub values: Vec<u64>,
+    /// For the second compiler: what it takes for granted. Code made with it is of this run
+    /// alone, and its [Region::key] does not tell it from other code.
+    pub guesses: Option<Box<Guesses>>,
 }
 
 /// A function's frame: its parameters, then the variables a call clears, the captured ones first.
@@ -1221,6 +1225,8 @@ pub struct Context {
     pub helpers: *const Helpers,
     /// The program's string constants (see [layout::STR]).
     pub strs: *const u8,
+    /// Which heap this is, and since when: [Guesses::world].
+    pub world: u64,
 }
 
 impl Context {

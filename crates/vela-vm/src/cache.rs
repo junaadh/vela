@@ -71,8 +71,8 @@ impl Ic {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
 pub(crate) struct Chain {
-    id: u32,
-    count: u32,
+    pub(crate) id: u32,
+    pub(crate) count: u32,
 }
 
 impl Chain {

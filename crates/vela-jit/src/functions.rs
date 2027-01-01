@@ -33,9 +33,9 @@ pub(crate) struct Whole<'a> {
     pub(crate) region: &'a Region,
     pub(crate) function: Frame,
     /// The values in registers, by their slots.
-    known: BTreeMap<u16, Side>,
+    pub(crate) known: BTreeMap<u16, Side>,
     /// The instruction it starts at, which differs from program to program.
-    start: Var,
+    pub(crate) start: Var,
     constants: Value,
     /// Where it leaves at an instruction for another reason than that it could not do it, by that.
     planned: BTreeMap<(i32, u64), Block>,
@@ -151,7 +151,7 @@ impl<'a> Lower<'a> {
     }
 
     /// What is at `at` of [Region::values].
-    fn given_value(&mut self, at: u32) -> Value {
+    pub(crate) fn given_value(&mut self, at: u32) -> Value {
         let region = self.own().region;
         self.constant(1 + region.sites.len() + region.globals.len() + at as usize)
     }
@@ -216,14 +216,23 @@ impl<'a> Lower<'a> {
         self.leaves_as(place, left::PLANNED)
     }
 
-    fn leaves_as(&mut self, place: i32, why: u64) -> Block {
-        if let Some(&block) = self.own().planned.get(&(place, why)) {
-            return block;
+    pub(crate) fn leaves_as(&mut self, place: i32, why: u64) -> Block {
+        if let Some(undo) = self.tight.as_ref().and_then(|regs| regs.undo) {
+            return undo;
         }
-        let block = self.b.create_block();
-        self.cold(block);
-        self.own().planned.insert((place, why), block);
-        block
+        let block = match self.own().planned.get(&(place, why)) {
+            Some(&block) => block,
+            None => {
+                let block = self.b.create_block();
+                self.cold(block);
+                self.own().planned.insert((place, why), block);
+                block
+            }
+        };
+        match self.tight.as_ref().is_some_and(|regs| regs.on) {
+            true => self.leaves_storing(block),
+            false => block,
+        }
     }
 
     /// The instruction at `place`.
@@ -275,7 +284,7 @@ impl<'a> Lower<'a> {
     }
 
     /// What a call does to the frame, where the arguments are already.
-    fn open_frame(&mut self) {
+    pub(crate) fn open_frame(&mut self) {
         let Frame { params, captures, cleared, counting, .. } = self.own().function;
         let given = self.load(self.given, offset_of!(Context, called_with));
         let low = self.b.ins().ireduce(I32, given);
@@ -351,7 +360,7 @@ impl<'a> Lower<'a> {
     }
 
     /// Everywhere the code leaves, by one way.
-    fn ways_out(&mut self) {
+    pub(crate) fn ways_out(&mut self) {
         let out = self.b.create_block();
         self.cold(out);
         let gives = self.b.append_block_param(out, I64);
@@ -1261,7 +1270,7 @@ impl<'a> Lower<'a> {
         self.b.ins().brif(is_it, is_done, &[], leave, &[]);
     }
 
-    fn gives_back(&mut self, value: Value) {
+    pub(crate) fn gives_back(&mut self, value: Value) {
         let returned = self.b.ins().iconst(I64, left::RETURNED as i64);
         self.returns(returned, value);
     }
