@@ -38,7 +38,7 @@ use crate::heap::Heap;
 use crate::heap::buffers::ElementKind;
 use crate::load::{Insn, Site, order, target};
 use crate::table::Table;
-use crate::value::{CHAR_CODE_AT, CODE_POINT_AT, DATA_GETS, DATA_KINDS, Val};
+use crate::value::{CHAR_CODE_AT, CODE_POINT_AT, DATA_GETS, DATA_KINDS, MATH_GLOBAL, MATH_NAMES, Val};
 use crate::{FastMap, Program, Vm};
 use vela_ir::Type;
 
@@ -222,6 +222,8 @@ pub enum Arith {
     Rem,
     /// `Add` for `++` and a counter, which is of numbers also when it is given a string.
     Step,
+    /// `**`, which gives a float.
+    Pow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -447,10 +449,26 @@ pub enum Like {
     /// Of a string, where whole functions do them; loops have [Op::UnitAt] for these.
     CharCodeAt,
     CodePointAt,
+    Round,
+    Sign,
+    /// A function of `Math` that code calls in the runtime, numbers in and a number out: its
+    /// place in [MATH].
+    Math(u8),
 }
 
+/// The functions of [Like::Math]: the native's id and how many numbers it takes.
+pub(crate) const MATH: [(u32, u32); 22] = {
+    use crate::native::id::*;
+    [(ACOS, 1), (ACOSH, 1), (ASIN, 1), (ASINH, 1), (ATAN, 1), (ATANH, 1), (ATAN2, 2), (CBRT, 1), (COS, 1), (COSH, 1), (EXP, 1), (EXPM1, 1), (LOG, 1), (LOG1P, 1), (LOG10, 1), (LOG2, 1), (POW, 2), (SIN, 1), (SINH, 1), (TAN, 1), (TANH, 1), (HYPOT, 2)]
+};
+
+/// Where `pow` is in [MATH], which `**` calls too.
+pub const MATH_POW: u8 = 16;
+
+const _: () = assert!(MATH[MATH_POW as usize].0 == crate::native::id::POW);
+
 impl Like {
-    pub const COUNT: usize = 11 + 2 * 12 + 2;
+    pub const COUNT: usize = 11 + 2 * 12 + 4 + MATH.len();
 
     /// As a number below [Like::COUNT].
     pub fn code(self) -> usize {
@@ -470,6 +488,9 @@ impl Like {
             Self::Set(kind) => 23 + kind as usize,
             Self::CharCodeAt => 35,
             Self::CodePointAt => 36,
+            Self::Round => 37,
+            Self::Sign => 38,
+            Self::Math(at) => 39 + at as usize,
         }
     }
 
@@ -490,6 +511,12 @@ impl Like {
             PUSH => Self::Push,
             CHAR_CODE_AT => Self::CharCodeAt,
             CODE_POINT_AT => Self::CodePointAt,
+            crate::value::ROUND => Self::Round,
+            crate::value::SIGN => Self::Sign,
+            _ if atom >= MATH_NAMES => {
+                let at = atom - MATH_NAMES;
+                Self::Math(u8::try_from(at).ok().filter(|&at| usize::from(at) < MATH.len())?)
+            }
             _ => {
                 let at = atom.checked_sub(DATA_GETS)? as usize;
                 match DATA_KINDS.get(at) {
@@ -507,8 +534,26 @@ impl Like {
             Self::Min | Self::Max | Self::Imul => count == 2,
             Self::Get(_) => count == 1 || count == 2,
             Self::Set(_) => count == 2 || count == 3,
+            Self::Math(at) => count == MATH[usize::from(at)].1,
             _ => count == 1,
         }
+    }
+
+    /// Whether code rounds to do it, which not every processor has an instruction for.
+    pub fn rounds(self) -> bool {
+        matches!(self, Self::Floor | Self::Ceil | Self::Trunc | Self::Round)
+    }
+
+    /// Whether what it gives is mostly an index or a count, which then goes on in the form of
+    /// whole numbers.
+    pub fn whole_result(self) -> bool {
+        !matches!(self, Self::Sqrt | Self::Fround | Self::Math(_))
+    }
+
+    /// Whether only `Math`'s in a loop is taken for it: objects of the program often have a
+    /// method of its name, which the loop would leave for.
+    fn common_name(self) -> bool {
+        matches!(self, Self::Round | Self::Sign | Self::Math(_))
     }
 
     /// Whether it reads a unit of the string it is called on.
@@ -1241,6 +1286,7 @@ fn steps(program: &Program, pc: usize, start: usize, names: &mut Names) -> Optio
         Insn::Mul { dst, a, b } | Insn::MulNum { dst, a, b } => arith(Arith::Mul, dst, a, Slot(b)),
         Insn::Div { dst, a, b } | Insn::DivNum { dst, a, b } => arith(Arith::Div, dst, a, Slot(b)),
         Insn::Rem { dst, a, b } | Insn::RemNum { dst, a, b } => arith(Arith::Rem, dst, a, Slot(b)),
+        Insn::Pow { dst, a, b } => arith(Arith::Pow, dst, a, Slot(b)),
         Insn::AddImm { dst, a, imm, .. } => arith(Arith::Add, dst, a, Int(imm.into())),
         Insn::SubImm { dst, a, imm, .. } => arith(Arith::Sub, dst, a, Int(imm.into())),
         Insn::MulImm { dst, a, imm, .. } => arith(Arith::Mul, dst, a, Int(imm.into())),
@@ -1312,12 +1358,15 @@ fn steps(program: &Program, pc: usize, start: usize, names: &mut Names) -> Optio
                 return Some(vec![Step { from, leave: from, op }]);
             }
             let like = Like::named(atom)?;
+            if like.common_name() && !is_math(program, names, pc, object) {
+                return None;
+            }
             math(like, dst, Callee::Method { object, site, like: Some(like) }, words.get(1..)?)?
         }
         Insn::CallThis { dst, args } => {
             let words = program.operands.get(args as usize..)?;
             let callee = u16::try_from(*words.first()?).ok()?;
-            let like = named_before(program, names.sites, pc, callee)?;
+            let like = named_before(program, names.sites, pc, callee).filter(|like| !like.common_name())?;
             let called = match like.of_view() {
                 true => Callee::On { callee, this: u16::try_from(*words.get(1)?).ok()?, like: Some(like) },
                 false => Callee::Slot(callee),
@@ -1328,6 +1377,21 @@ fn steps(program: &Program, pc: usize, start: usize, names: &mut Names) -> Optio
     };
     Some(vec![Step { from, leave: from, op }])
 }
+
+/// Whether `object` is by its name `Math` at `pc`, read into its slot a little before. Only a guess,
+/// as [named_before].
+fn is_math(program: &Program, names: &Names, pc: usize, object: u16) -> bool {
+    (pc.saturating_sub(BACK)..pc).rev().find_map(|before| match program.insn(before)?.plain() {
+        Insn::GetFree { dst, args } if dst == object => {
+            let site = names.sites.get(*program.operands.get(args as usize)? as usize)?;
+            Some(site.atom == MATH_GLOBAL)
+        }
+        _ => None,
+    }) == Some(true)
+}
+
+/// As far back as a call's arguments may be made.
+const BACK: usize = 48;
 
 /// [Op::Math] of built-in `like`, when `words`, how many arguments and their slots, are what it
 /// takes.
@@ -1349,8 +1413,6 @@ fn math(like: Like, dst: u16, callee: Callee, words: &[u32]) -> Option<Op> {
 /// The built-in that by its name `callee` may be, which the call at `pc` reads from there: by the
 /// property read into it a little before. Only a guess: code looks at what it calls.
 fn named_before(program: &Program, sites: &[Site], pc: usize, callee: u16) -> Option<Like> {
-    /// As far back as its arguments may be made.
-    const BACK: usize = 48;
     (pc.saturating_sub(BACK)..pc).rev().find_map(|before| match program.insn(before)?.plain() {
         Insn::GetProp { dst, site } if dst == callee => Some(Like::named(sites.get(site as usize)?.atom)),
         _ => None,

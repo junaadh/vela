@@ -126,13 +126,13 @@ impl Kinds {
                     (None, _) | (_, None) => None,
                     _ => Some(Kind::Float),
                 },
-                Like::Sqrt | Like::Abs | Like::Fround | Like::Push => Some(Kind::Float),
+                Like::Sqrt | Like::Abs | Like::Fround | Like::Push | Like::Round | Like::Sign | Like::Math(_) => Some(Kind::Float),
             },
             Op::Load { .. } | Op::Element { .. } | Op::Property { .. } => {
                 Some(seen.filter(|_| !careful).and_then(|seen| seen.found[at]).unwrap_or(Kind::Other))
             }
             Op::ArrayLength { .. } | Op::UnitAt { .. } => Some(Kind::Int),
-            Op::Arith { op: Arith::Div, .. } | Op::Negate { .. } => Some(Kind::Float),
+            Op::Arith { op: Arith::Div | Arith::Pow, .. } | Op::Negate { .. } => Some(Kind::Float),
             Op::Arith { op: Arith::Rem, .. } => Some(Kind::Int),
             Op::Arith { a, b, .. } => match (operand(a), operand(b)) {
                 (Some(Kind::Float), _) | (_, Some(Kind::Float)) => Some(Kind::Float),

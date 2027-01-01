@@ -6,10 +6,11 @@ use super::Heap;
 use crate::{Fault, RunError};
 use crate::value::{Big, Pool, SMALL_MAX, SMALL_MIN, V, Val, is_whitespace, to_int32, units};
 use num_bigint::{BigInt, Sign};
+use hashbrown::HashTable;
 use num_traits::{FromPrimitive, One, Signed, ToPrimitive, Zero};
+use std::hash::BuildHasher;
 use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::collections::hash_map::Entry;
 use vela_ir::NumericOp;
 
 /// V8's limit: a BigInt of more bits is a `RangeError`.
@@ -20,7 +21,8 @@ const MAX_BITS: u64 = 1 << 30;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Held {
     Wide(i128),
-    Big(BigInt),
+    /// Boxed, so that the others take less room.
+    Big(Box<BigInt>),
 }
 
 /// The interned BigInts, by index.
@@ -29,8 +31,20 @@ pub(crate) struct Bigints {
     items: Vec<Option<Held>>,
     marked: Vec<bool>,
     free: Vec<u32>,
-    wide: crate::FastMap<i128, u32>,
+    /// Of the `Wide` ones, their places only: a loop makes values faster than collections free
+    /// them, and a table with the values in it would be the larger part of what they cost.
+    wide: HashTable<u32>,
+    hasher: foldhash::fast::RandomState,
     big: crate::FastMap<BigInt, u32>,
+}
+
+/// The value at `index`, one of `Bigints::wide`'s.
+#[inline]
+fn wide_at(items: &[Option<Held>], index: u32) -> i128 {
+    match items[index as usize] {
+        Some(Held::Wide(n)) => n,
+        _ => unreachable!("`wide` has the places of the wide ones"),
+    }
 }
 
 impl Bigints {
@@ -56,15 +70,41 @@ impl Bigints {
     /// Frees the unmarked entries and unmarks the rest; the bytes still held.
     pub(super) fn sweep(&mut self) -> usize {
         let mut live = 0;
+        let (mut kept, mut freed) = (0, 0);
+        for (item, &marked) in self.items.iter().zip(&self.marked) {
+            match item {
+                Some(Held::Wide(_)) if marked => kept += 1,
+                Some(Held::Wide(_)) => freed += 1,
+                _ => {}
+            }
+        }
+        // Mostly all are garbage: then the table is made again of the rest, which costs less
+        // than taking the others out one by one.
+        let remade = freed > kept;
+        if remade {
+            self.wide.clear();
+        }
         for (index, (item, marked)) in self.items.iter_mut().zip(&mut self.marked).enumerate() {
+            let index = index as u32;
             if std::mem::take(marked) {
                 live += item.as_ref().map_or(0, bytes);
+                if remade && let Some(Held::Wide(n)) = item {
+                    let hash = self.hasher.hash_one(*n);
+                    // Room for them was there before.
+                    self.wide.insert_unique(hash, index, |_| unreachable!("no growth"));
+                }
             } else if let Some(held) = item.take() {
                 match held {
-                    Held::Wide(n) => self.wide.remove(&n),
-                    Held::Big(n) => self.big.remove(&n),
-                };
-                self.free.push(index as u32);
+                    Held::Wide(n) => {
+                        if !remade && let Ok(entry) = self.wide.find_entry(self.hasher.hash_one(n), |&at| at == index) {
+                            entry.remove();
+                        }
+                    }
+                    Held::Big(n) => {
+                        self.big.remove(&*n);
+                    }
+                }
+                self.free.push(index);
             }
         }
         live
@@ -216,7 +256,7 @@ impl Heap {
             return Val::heap_bigint(index);
         }
         let n = n.into_owned();
-        let held = Held::Big(n.clone());
+        let held = Held::Big(Box::new(n.clone()));
         self.allocated += bytes(&held);
         let index = add(&mut self.bigints.items, &mut self.bigints.marked, &mut self.bigints.free, held);
         self.bigints.big.insert(n, index);
@@ -235,16 +275,16 @@ impl Heap {
         {
             return Val::small_bigint(small);
         }
-        let bigints = &mut self.bigints;
-        match bigints.wide.entry(n) {
-            Entry::Occupied(entry) => Val::heap_bigint(*entry.get()),
-            Entry::Vacant(entry) => {
-                let held = Held::Wide(n);
-                self.allocated += bytes(&held);
-                let index = add(&mut bigints.items, &mut bigints.marked, &mut bigints.free, held);
-                Val::heap_bigint(*entry.insert(index))
-            }
+        let Bigints { items, marked, free, wide, hasher, .. } = &mut self.bigints;
+        let hash = hasher.hash_one(n);
+        if let Some(&index) = wide.find(hash, |&at| wide_at(items, at) == n) {
+            return Val::heap_bigint(index);
         }
+        let held = Held::Wide(n);
+        self.allocated += bytes(&held);
+        let index = add(items, marked, free, held);
+        wide.insert_unique(hash, index, |&at| hasher.hash_one(wide_at(items, at)));
+        Val::heap_bigint(index)
     }
 
     /// The BigInt `value` is, if it is one.
@@ -253,7 +293,7 @@ impl Heap {
             V::BigInt(Big::Small(n)) => Some(Cow::Owned(BigInt::from(n))),
             V::BigInt(Big::Heap(index)) => self.bigint_held(index).map(|held| match held {
                 Held::Wide(n) => Cow::Owned(BigInt::from(*n)),
-                Held::Big(n) => Cow::Borrowed(n),
+                Held::Big(n) => Cow::Borrowed(n.as_ref()),
             }),
             _ => None,
         }

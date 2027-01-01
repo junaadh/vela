@@ -117,6 +117,9 @@ pub type Helper = extern "C" fn(*mut Context, u64, u64, u64) -> u64;
 
 #[repr(C)]
 pub struct Helpers {
+    /// The functions of [MATH], numbers in and a number out: they take no context and look at
+    /// nothing. The second is for those of two.
+    pub math: [extern "C" fn(f64, f64) -> f64; MATH.len()],
     // The first three are what loops ask: they only look, and allocate nothing.
     /// The value that the cache of a name's site (the second says where it is) finds;
     /// [bits::HOLE] when it finds none.
@@ -168,8 +171,12 @@ pub struct Helpers {
     /// Makes what the first says ([Make::words], the second in the high half) of the values at
     /// the second, as many as the third; [bits::HOLE] when there is no room.
     pub make: Helper,
-    /// `a + b` of primitives that are not both numbers; [bits::HOLE] for others.
-    pub add: Helper,
+    /// The operator the third says ([helpers::BITWISE]) of the first two, which are not both
+    /// numbers: `+` of primitives, and the rest of two BigInts; [bits::HOLE] for all else.
+    pub operate: Helper,
+    /// Whether two BigInts are in one of the orders of the third: 1 or 0, [bits::HOLE] for
+    /// other values.
+    pub compare: Helper,
     /// `a % b` of numbers; [bits::HOLE] for others.
     pub rest: Helper,
     /// The element of the first at the second, of any value; [bits::HOLE] when JavaScript runs.
@@ -245,13 +252,28 @@ pub mod helpers {
     pub const ITEM: u64 = 1;
     pub const OVER: u64 = 2;
     pub const STEPS: u64 = 3;
+    /// What [Helpers::operate] is to do: a [crate::tier::Arith] by its number, or this and a
+    /// [crate::tier::Bitwise]'s.
+    pub const BITWISE: u64 = 8;
 }
 
-pub(super) static HELPERS: Helpers = Helpers { global, typed_length, like_of, view_method, char_of, unit_at, length, same, alike, free, truthy, is, property, method, set_property, look_up, call_other, push, getter, construct_super, make, add, rest, element, set_element, construct, constructed, super_property, asks: ASKS, define_property, find_case, try_enter, try_exit, plain_array, spread, step_into, step_over, step_back, step_left, native, host, copy_properties, body, refuel, collect };
+pub(super) static HELPERS: Helpers = Helpers { math: math_functions(), global, typed_length, like_of, view_method, char_of, unit_at, length, same, alike, free, truthy, is, property, method, set_property, look_up, call_other, push, getter, construct_super, make, operate, compare, rest, element, set_element, construct, constructed, super_property, asks: ASKS, define_property, find_case, try_enter, try_exit, plain_array, spread, step_into, step_over, step_back, step_left, native, host, copy_properties, body, refuel, collect };
 
 /// In the order of [Ask].
 const ASKS: [Helper; Ask::COUNT] =
     [type_of, instance_of, has, private_get, for_in_still, walk_next, walk_item, iterator_method, array_push, array_extend, async_start, async_await, async_resolve, last_result, new_generator, join, step_result, private_set, private_add];
+
+/// The function at `AT` of [MATH], as the interpreter computes it: the bits are the same.
+extern "C" fn math<const AT: usize>(x: f64, y: f64) -> f64 {
+    match MATH[AT].0 {
+        crate::native::id::HYPOT => crate::native::math_of_numbers(crate::native::id::HYPOT, &[Val::num(x), Val::num(y)]).unwrap_or(f64::NAN),
+        id => crate::native::math(id, x, y),
+    }
+}
+
+const fn math_functions() -> [extern "C" fn(f64, f64) -> f64; MATH.len()] {
+    [math::<0>, math::<1>, math::<2>, math::<3>, math::<4>, math::<5>, math::<6>, math::<7>, math::<8>, math::<9>, math::<10>, math::<11>, math::<12>, math::<13>, math::<14>, math::<15>, math::<16>, math::<17>, math::<18>, math::<19>, math::<20>, math::<21>]
+}
 
 /// # Safety
 ///
@@ -482,17 +504,49 @@ extern "C" fn set_property(context: *mut Context, target: u64, site: u64, value:
     1
 }
 
-extern "C" fn add(context: *mut Context, a: u64, b: u64, _: u64) -> u64 {
+extern "C" fn operate(context: *mut Context, a: u64, b: u64, what: u64) -> u64 {
+    use crate::heap::bigint::Arith as Op;
+    const BITS: [Op; 6] = [Op::BitAnd, Op::BitOr, Op::BitXor, Op::Shl, Op::Shr, Op::UShr];
+    const OPS: [Op; 7] = [Op::Add, Op::Sub, Op::Mul, Op::Div, Op::Rem, Op::Inc, Op::Pow];
+    let op = match what.checked_sub(helpers::BITWISE) {
+        Some(at) => BITS[at as usize],
+        None => OPS[what as usize],
+    };
     // SAFETY: as in `unit_at`.
     let (heap, program) = unsafe { (heap(context), program(context)) };
     let (a, b) = (Val::from_raw(a), Val::from_raw(b));
-    if a.converts() || b.converts() {
+    let big = |value: Val| matches!(value.unpack(), V::BigInt(_));
+    let takes = match op {
+        Op::Add => !a.converts() && !b.converts(),
+        // `++`, whose second is the number 1.
+        Op::Inc => big(a),
+        _ => big(a) && big(b),
+    };
+    if !takes {
         return bits::HOLE;
     }
-    let sum = heap.operate(program.pool(), crate::Arith::Add, a, b);
+    // What it refuses changes nothing: the interpreter does it again and throws.
+    let value = heap.operate(program.pool(), op, a, b);
     // SAFETY: as in `property`.
     unsafe { made(context, heap) };
-    sum.map_or(bits::HOLE, Val::raw_bits)
+    value.map_or(bits::HOLE, Val::raw_bits)
+}
+
+extern "C" fn compare(context: *mut Context, a: u64, b: u64, orders: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let (heap, program) = unsafe { (heap(context), program(context)) };
+    let (a, b) = (Val::from_raw(a), Val::from_raw(b));
+    if !matches!((a.unpack(), b.unpack()), (V::BigInt(_), V::BigInt(_))) {
+        return bits::HOLE;
+    }
+    let order = heap.compare_numeric(program.pool(), crate::heap::bigint::Operand::Value(a), crate::heap::bigint::Operand::Value(b));
+    let Ok(Some(order)) = order else { return bits::HOLE };
+    let order = u64::from(match order {
+        std::cmp::Ordering::Less => crate::tier::orders::LESS,
+        std::cmp::Ordering::Equal => crate::tier::orders::EQUAL,
+        std::cmp::Ordering::Greater => crate::tier::orders::GREATER,
+    });
+    u64::from(orders & order != 0)
 }
 
 extern "C" fn rest(_: *mut Context, a: u64, b: u64, _: u64) -> u64 {

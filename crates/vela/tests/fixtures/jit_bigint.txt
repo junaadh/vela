@@ -1,0 +1,40 @@
+0 1976950728 -340282366920938463463374607431768211453 5 1
+1 -601567500 -340282366920938463463374607431768211457 9 1
+2 624717128 -680564733841876926926749214863536422910 -14 0
+3 -473489484 -170141183460469231731687303715884105727 -3 RangeError
+4 -1429345228 -1 1 RangeError
+5 411364788 0 6 0
+6 2061569204 -340282366920938463463374607431768211453 -1 1
+7 -1209823308 -340282366920938463463374607431768211453 -7 1
+8 1014201420 true false false
+9 1537276428 true false false
+10 -1707350044 false true true
+11 -1562439260 false true true
+12 1866865500 false false false
+13 -1345372908 false false false
+14 -910830956 TypeError TypeError TypeError
+15 1080825448 2 18446744073709551602 0
+16 301248808 3 5 1
+shift 0 71409512 3298534883328 -1 RangeError
+shift 1 -646361432 0 -40 0
+shift 2 672965304 12157665459056928801 RangeError 1
+0 9 1.5 72 TypeError TypeError TypeError
+1 5 3.5 TypeError TypeError TypeError TypeError
+2 14 -2.5 TypeError TypeError TypeError TypeError
+3 3.5 -2.5 TypeError TypeError TypeError TypeError
+4 1 0.5 TypeError TypeError TypeError TypeError
+5 2 2 TypeError TypeError TypeError TypeError
+6 7 -1 TypeError TypeError TypeError TypeError
+7 5 -3 TypeError TypeError TypeError TypeError
+8 false false false false false true
+9 false false false false false true
+10 true true true true true false
+11 true true true true true false
+12 false false false false false false
+13 false false false false false false
+14 1 0 TypeError TypeError TypeError TypeError
+15 TypeError TypeError TypeError TypeError TypeError TypeError
+16 TypeError TypeError 72 TypeError TypeError TypeError
+5711389090541074433n 2095976631 40
+4999950000,99999,100000,-100000,-100001 184467440737095516155,18446744073709551620,18446744073709551621,-18446744073709551621,-18446744073709551622 -1844089417
+25 RangeError

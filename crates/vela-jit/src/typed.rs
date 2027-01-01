@@ -9,7 +9,7 @@
 use crate::lower::{Lower, Side};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::types::{F32, F64, I8, I16, I32, I64};
-use cranelift_codegen::ir::{Block, BlockArg, InstBuilder, MemFlagsData, Value};
+use cranelift_codegen::ir::{AbiParam, Block, BlockArg, InstBuilder, MemFlagsData, Signature, Value};
 use cranelift_frontend::Variable as Var;
 use std::mem::offset_of;
 use vela_vm::ElementKind;
@@ -727,10 +727,24 @@ impl Lower<'_> {
         self.b.ins().select(little, value, swapped)
     }
 
+    /// What the function at `at` of [Helpers::math] gives for these.
+    pub(crate) fn math_called(&mut self, at: u8, x: Value, y: Value) -> Value {
+        let table = self.field_of_context(offset_of!(Context, helpers));
+        let place = offset_of!(Helpers, math) + usize::from(at) * 8;
+        let code = self.b.ins().load(I64, MemFlagsData::trusted().with_readonly(true).with_can_move(true), table, place as i32);
+        // The system's convention, which is that of the function being made but for its own calls.
+        let mut signature = Signature::new(self.system);
+        signature.params.extend([AbiParam::new(F64), AbiParam::new(F64)]);
+        signature.returns.push(AbiParam::new(F64));
+        let signature = self.b.import_signature(signature);
+        let call = self.b.ins().call_indirect(signature, code, &[x, y]);
+        self.b.inst_results(call)[0]
+    }
+
     /// What built-in `like` of `Math` gives; `second` only for one that takes two. Goes on at
     /// `other` for arguments it takes more for.
     pub(crate) fn built_in_of(&mut self, like: Like, first: Side, second: Side, other: Block) -> Side {
-        if matches!(like, Like::Floor | Like::Ceil | Like::Trunc) && !self.rounds {
+        if like.rounds() && !self.rounds {
             self.b.ins().jump(other, &[]);
             let never = self.b.create_block();
             self.b.switch_to_block(never);
@@ -747,6 +761,43 @@ impl Lower<'_> {
             (Like::Clz32, ..) => {
                 let x = self.int32_of(first, other);
                 Side::Int(self.b.ins().clz(x))
+            }
+            // Their bits are what the interpreter's are, so a NaN stays as it came.
+            (Like::Math(at), ..) => {
+                let x = self.real(first, other);
+                let y = match like.takes(2) {
+                    true => self.real(second, other),
+                    false => x,
+                };
+                Side::Float(self.math_called(at, x, y))
+            }
+            (Like::Round, ..) => {
+                let x = self.real(first, other);
+                // Halves go up, and the sign of zero stays.
+                let floor = self.b.ins().floor(x);
+                let part = self.b.ins().fsub(x, floor);
+                let half = self.b.ins().f64const(0.5);
+                let up = self.b.ins().fcmp(FloatCC::GreaterThanOrEqual, part, half);
+                let one = self.b.ins().f64const(1.0);
+                let above = self.b.ins().fadd(floor, one);
+                let near = self.b.ins().select(up, above, floor);
+                let zero = self.b.ins().f64const(0.0);
+                let none = self.b.ins().fcmp(FloatCC::Equal, near, zero);
+                let below = self.b.ins().fcmp(FloatCC::LessThan, x, zero);
+                let minus = self.b.ins().band(none, below);
+                let negative = self.b.ins().f64const(-0.0);
+                let near = self.b.ins().select(minus, negative, near);
+                let number = self.b.ins().fcmp(FloatCC::Equal, x, x);
+                Side::Float(self.b.ins().select(number, near, x))
+            }
+            (Like::Sign, ..) => {
+                let x = self.real(first, other);
+                let zero = self.b.ins().f64const(0.0);
+                let (one, less) = (self.b.ins().f64const(1.0), self.b.ins().f64const(-1.0));
+                let above = self.b.ins().fcmp(FloatCC::GreaterThan, x, zero);
+                let below = self.b.ins().fcmp(FloatCC::LessThan, x, zero);
+                let rest = self.b.ins().select(above, one, x);
+                Side::Float(self.b.ins().select(below, less, rest))
             }
             _ => {
                 let x = self.real(first, other);
@@ -765,7 +816,7 @@ impl Lower<'_> {
                         let y = self.real(second, other);
                         if like == Like::Min { self.b.ins().fmin(x, y) } else { self.b.ins().fmax(x, y) }
                     }
-                    Like::Imul | Like::Clz32 | Like::Push | Like::Get(_) | Like::Set(_) | Like::CharCodeAt | Like::CodePointAt => unreachable!("done above, and by their own"),
+                    Like::Round | Like::Sign | Like::Math(_) | Like::Imul | Like::Clz32 | Like::Push | Like::Get(_) | Like::Set(_) | Like::CharCodeAt | Like::CodePointAt => unreachable!("done above, and by their own"),
                 };
                 Side::Float(self.canonical(number))
             }

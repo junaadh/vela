@@ -3468,6 +3468,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "foldhash",
+ "hashbrown 0.17.2",
  "icu_collator",
  "icu_normalizer",
  "icu_provider",

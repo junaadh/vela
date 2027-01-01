@@ -73,7 +73,13 @@ pub(crate) const DATA_KINDS: [ElementKind; 8] = {
 /// Of the methods of strings that loops do by [crate::tier::Op::UnitAt].
 pub(crate) const CHAR_CODE_AT: u32 = 48;
 pub(crate) const CODE_POINT_AT: u32 = 49;
-pub(crate) const ATOM_NAMES: [&str; 50] = [
+/// The global whose functions code calls by their names.
+pub(crate) const MATH_GLOBAL: u32 = 50;
+pub(crate) const ROUND: u32 = 51;
+pub(crate) const SIGN: u32 = 52;
+/// The first of the functions of [crate::tier::MATH], in their order.
+pub(crate) const MATH_NAMES: u32 = 53;
+pub(crate) const ATOM_NAMES: [&str; 75] = [
     "length",
     "push",
     "pop",
@@ -124,6 +130,31 @@ pub(crate) const ATOM_NAMES: [&str; 50] = [
     "setFloat64",
     "charCodeAt",
     "codePointAt",
+    "Math",
+    "round",
+    "sign",
+    "acos",
+    "acosh",
+    "asin",
+    "asinh",
+    "atan",
+    "atanh",
+    "atan2",
+    "cbrt",
+    "cos",
+    "cosh",
+    "exp",
+    "expm1",
+    "log",
+    "log1p",
+    "log10",
+    "log2",
+    "pow",
+    "sin",
+    "sinh",
+    "tan",
+    "tanh",
+    "hypot",
 ];
 
 /// The largest number bits. Arithmetic on canonical NaNs only makes canonical NaNs (on

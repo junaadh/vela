@@ -483,7 +483,7 @@ impl Vm {
                 }
                 Op::Arith { op, a, b, .. } => {
                     let all = numbers(&[operand(&seen, a), operand(&seen, b)]);
-                    guess.operands = after(all.map(|all| if op == Arith::Div { Hint::Number } else { all }), here);
+                    guess.operands = after(all.map(|all| if matches!(op, Arith::Div | Arith::Pow) { Hint::Number } else { all }), here);
                     gives = all.and_then(|_| number(guess.operands));
                 }
                 Op::Bitwise { a, b, .. } => {

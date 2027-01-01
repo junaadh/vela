@@ -22,7 +22,7 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable as Va
 use std::collections::{BTreeMap, HashMap};
 use std::mem::offset_of;
 use vela_vm::tier::orders::{LOOSE, STRICT};
-use vela_vm::tier::{Arith, Bitwise, Callee, Context, Found, Guess, Guesses, Hint, Inline, Kind, Like, Op, Operand, Region, Step, bits, moved, layout, layout_of_calls as calls, leaves, left};
+use vela_vm::tier::{Arith, Bitwise, Callee, Context, Found, Guess, Guesses, Hint, Inline, Kind, Op, Operand, Region, Step, bits, moved, layout, layout_of_calls as calls, leaves, left};
 
 /// The passes after which a function is given up: each widens what some slot is held as.
 const PASSES: usize = 24;
@@ -1016,7 +1016,7 @@ impl Pass<'_> {
         let (first, second) = (lower.register(first), lower.register(second));
         let result = match lower.built_in_of(like, first, second, miss) {
             // Mostly an index, or a count.
-            Side::Float(number) if like != Like::Sqrt && like != Like::Fround => Side::Boxed(lower.compact(number)),
+            Side::Float(number) if like.whole_result() => Side::Boxed(lower.compact(number)),
             side => side,
         };
         match spent {
@@ -1158,7 +1158,7 @@ impl Pass<'_> {
         let (x, y) = (lower.operand(a).1, lower.operand(b).1);
         let fits = |slot: Slot| slot.number() || (slot.form == Form::Boxed && slot.fact == Fact::None && guess.operands.is_some());
         let int = |slot: Slot| slot.form == Form::Int || (slot.form == Form::Boxed && !matches!(slot.fact, Fact::Shape(_)) && guess.operands == Some(Hint::Int));
-        let ints = guess.ints && op != Arith::Div && int(x) && int(y);
+        let ints = guess.ints && !matches!(op, Arith::Div | Arith::Pow) && int(x) && int(y);
         if !ints && (op == Arith::Rem || !(fits(x) && fits(y))) {
             return false;
         }

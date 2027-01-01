@@ -6,7 +6,7 @@ use std::cell::Cell;
 
 use super::ClosureRec;
 use super::direct::{Direct, Leaf};
-use crate::tier::Like;
+use crate::tier::{Like, MATH};
 use crate::load::{FuncInfo, Insn};
 use crate::value::{DATA_KINDS, Val};
 use super::buffers::ElementKind;
@@ -29,8 +29,16 @@ pub(crate) fn like_of(direct: Direct) -> Option<Like> {
         Direct::DataViewGet(code) => Like::Get(ElementKind::from_code(code).filter(|kind| DATA_KINDS.contains(kind))?),
         Direct::DataViewSet(code) => Like::Set(ElementKind::from_code(code).filter(|kind| DATA_KINDS.contains(kind))?),
         Direct::Math(id::CLZ32) => Like::Clz32,
+        Direct::Math(id::ROUND) => Like::Round,
+        Direct::Math(id::SIGN) => Like::Sign,
+        Direct::Math(id) => math(id)?,
+        Direct::MathOfNumbers(id::HYPOT) => math(id::HYPOT)?,
         _ => return None,
     })
+}
+
+fn math(id: u32) -> Option<Like> {
+    Some(Like::Math(MATH.iter().position(|&(of, _)| of == id)? as u8))
 }
 
 /// How to enter a function. 32 bytes, half a cache line.

@@ -14,7 +14,7 @@ use crate::webs::Webs;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::types::{F64, I32, I64};
 use cranelift_codegen::ir::{Block, BlockArg, Function, InstBuilder, MemFlagsData, SigRef, Value};
-use cranelift_codegen::isa::TargetIsa;
+use cranelift_codegen::isa::{CallConv, TargetIsa};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch, Variable as Var};
 use std::collections::{BTreeMap, HashMap};
 use std::mem::offset_of;
@@ -49,13 +49,15 @@ pub(crate) struct Whole<'a> {
     pub(crate) stubs: SigRef,
     /// Whether the processor rounds floats to whole ones by an instruction.
     pub(crate) rounds: bool,
+    /// The calling convention of the runtime's functions that take no context.
+    pub(crate) system: CallConv,
 }
 
 impl<'a> Whole<'a> {
     pub(crate) fn new(region: &'a Region, function: Frame, constants: Value, isa: &dyn TargetIsa, b: &mut FunctionBuilder) -> Self {
         let (codes, enters, stubs) = (b.import_signature(code()), b.import_signature(enters()), b.import_signature(asked(isa)));
         let rounds = crate::lower::rounds(isa);
-        Self { region, function, known: BTreeMap::new(), start: b.declare_var(I64), constants, planned: BTreeMap::new(), returns: None, not_entered: None, codes, enters, stubs, rounds }
+        Self { region, function, known: BTreeMap::new(), start: b.declare_var(I64), constants, planned: BTreeMap::new(), returns: None, not_entered: None, codes, enters, stubs, rounds, system: isa.default_call_conv() }
     }
 }
 
@@ -596,9 +598,23 @@ impl<'a> Lower<'a> {
             self.b.ins().brif(holds, yes, &[], no, &[]);
             return;
         }
-        let (x, y) = (self.real(a, leave), self.real(c, leave));
+        // Two values that are no numbers may be BigInts, which the runtime orders.
+        let big = matches!((a, c), (Side::Boxed(_), Side::Boxed(_))).then(|| self.b.create_block());
+        let (x, y) = (self.real(a, big.unwrap_or(leave)), self.real(c, big.unwrap_or(leave)));
         let holds = self.b.ins().fcmp(reals, x, y);
         self.b.ins().brif(holds, yes, &[], no, &[]);
+        if let Some(big) = big {
+            self.cold(big);
+            self.b.switch_to_block(big);
+            let (x, y) = (self.boxed(a), self.boxed(c));
+            let orders = self.b.ins().iconst(I64, i64::from(orders));
+            let holds = self.ask(Stub::Compare, x, y, orders);
+            let none = self.is(holds, bits::HOLE);
+            let next = self.b.create_block();
+            self.b.ins().brif(none, leave, &[], next, &[]);
+            self.b.switch_to_block(next);
+            self.b.ins().brif(holds, yes, &[], no, &[]);
+        }
     }
 
     /// Goes to `yes` when `value` is true.
@@ -624,16 +640,19 @@ impl<'a> Lower<'a> {
     pub(crate) fn arith_of_values(&mut self, from: i32, dst: u16, op: Arith, a: Operand, c: Operand, leave: Block) {
         let (a, c) = (self.numeric(a), self.numeric(c));
         if op == Arith::Rem {
-            return self.rest_of_values(dst, a, c, leave);
+            return self.rest_of_values(from, dst, a, c, leave);
         }
-        let floats = op == Arith::Div || matches!((a, c), (Side::Float(_), _) | (_, Side::Float(_)));
+        let floats = matches!(op, Arith::Div | Arith::Pow) || matches!((a, c), (Side::Float(_), _) | (_, Side::Float(_)));
         // A counter that has become a float goes back to the other form, which is quicker for
         // whoever reads it.
-        let counts = op != Arith::Div && matches!((a, c), (Side::Int(_), _) | (_, Side::Int(_)));
+        let counts = !matches!(op, Arith::Div | Arith::Pow) && matches!((a, c), (Side::Int(_), _) | (_, Side::Int(_)));
         // What `+` gives may be text, unless both are known to be numbers.
         let numbers = self.is_number(a) && self.is_number(c);
         // What is a float for sure is kept as one, for the step that reads it.
-        let open = floats && !counts && (op != Arith::Add || numbers);
+        // The runtime does `+` of text, and what two BigInts give.
+        let values = matches!((a, c), (Side::Boxed(_), Side::Boxed(_)));
+        let others_too = !numbers && (op == Arith::Add || op == Arith::Step || values);
+        let open = floats && !counts && !others_too && (op != Arith::Add || numbers);
         let done = self.b.create_block();
         let result = self.b.append_block_param(done, if open { F64 } else { I64 });
         if !floats {
@@ -644,7 +663,7 @@ impl<'a> Lower<'a> {
             self.b.ins().jump(done, &[BlockArg::Value(value)]);
             self.b.switch_to_block(others);
         }
-        let texts = (op == Arith::Add && !numbers).then(|| self.b.create_block());
+        let texts = others_too.then(|| self.b.create_block());
         let (x, y) = (self.real(a, texts.unwrap_or(leave)), self.real(c, texts.unwrap_or(leave)));
         let number = self.float_arith(op, Side::Float(x), Side::Float(y), leave);
         let value = match (open, counts) {
@@ -656,22 +675,30 @@ impl<'a> Lower<'a> {
         if let Some(texts) = texts {
             self.cold(texts);
             self.b.switch_to_block(texts);
-            let (x, y) = (self.boxed(a), self.boxed(c));
-            let value = self.ask(Stub::Add, x, y, y);
-            let none = self.is(value, bits::HOLE);
-            let next = self.b.create_block();
-            self.b.ins().brif(none, leave, &[], next, &[]);
-            self.b.switch_to_block(next);
-            self.store(value, self.frame, usize::from(dst) * 8);
-            self.collects(from + 1);
+            let value = self.operate(from, dst, op as u64, a, c, leave);
             self.b.ins().jump(done, &[BlockArg::Value(value)]);
         }
         self.b.switch_to_block(done);
         self.set(dst, if open { Side::Float(result) } else { Side::Boxed(result) });
     }
 
+    /// [Helpers::operate], whose result is in the slot `dst` when code goes on, where a
+    /// collection finds it; leaves when the runtime does not do it.
+    fn operate(&mut self, from: i32, dst: u16, what: u64, a: Side, c: Side, leave: Block) -> Value {
+        let (x, y) = (self.boxed(a), self.boxed(c));
+        let what = self.b.ins().iconst(I64, what as i64);
+        let value = self.ask(Stub::Operate, x, y, what);
+        let none = self.is(value, bits::HOLE);
+        let next = self.b.create_block();
+        self.b.ins().brif(none, leave, &[], next, &[]);
+        self.b.switch_to_block(next);
+        self.store(value, self.frame, usize::from(dst) * 8);
+        self.collects(from + 1);
+        value
+    }
+
     /// `a % c`: of `i32`s here, and of all else by the runtime.
-    fn rest_of_values(&mut self, dst: u16, a: Side, c: Side, leave: Block) {
+    fn rest_of_values(&mut self, from: i32, dst: u16, a: Side, c: Side, leave: Block) {
         let (others, done) = (self.b.create_block(), self.b.create_block());
         self.cold(others);
         let result = self.b.append_block_param(done, I64);
@@ -687,7 +714,15 @@ impl<'a> Lower<'a> {
         let (x, y) = (self.boxed(a), self.boxed(c));
         let value = self.ask(Stub::Rest, x, y, y);
         let none = self.is(value, bits::HOLE);
-        self.b.ins().brif(none, leave, &[], done, &[BlockArg::Value(value)]);
+        // No numbers: two BigInts have one too.
+        let big = matches!((a, c), (Side::Boxed(_), Side::Boxed(_))).then(|| self.b.create_block());
+        self.b.ins().brif(none, big.unwrap_or(leave), &[], done, &[BlockArg::Value(value)]);
+        if let Some(big) = big {
+            self.cold(big);
+            self.b.switch_to_block(big);
+            let value = self.operate(from, dst, Arith::Rem as u64, a, c, leave);
+            self.b.ins().jump(done, &[BlockArg::Value(value)]);
+        }
         self.b.switch_to_block(done);
         self.set(dst, Side::Boxed(result));
     }
@@ -714,11 +749,26 @@ impl<'a> Lower<'a> {
         result
     }
 
-    pub(crate) fn bitwise_of_values(&mut self, dst: u16, op: Bitwise, a: Operand, c: Operand, leave: Block) {
+    pub(crate) fn bitwise_of_values(&mut self, from: i32, dst: u16, op: Bitwise, a: Operand, c: Operand, leave: Block) {
         let (a, c) = (self.numeric(a), self.numeric(c));
-        let (x, y) = (self.low(a, leave), self.low(c, leave));
-        let side = self.bits_of(op, x, y, Kind::Other, leave);
-        self.set(dst, side);
+        // Of two values nothing is known of, which may be BigInts.
+        if !matches!((a, c), (Side::Boxed(_), Side::Boxed(_))) {
+            let (x, y) = (self.low(a, leave), self.low(c, leave));
+            let side = self.bits_of(op, x, y, Kind::Other, leave);
+            return self.set(dst, side);
+        }
+        let (others, done) = (self.b.create_block(), self.b.create_block());
+        self.cold(others);
+        let result = self.b.append_block_param(done, I64);
+        let (x, y) = (self.low(a, others), self.low(c, others));
+        let side = self.bits_of(op, x, y, Kind::Other, others);
+        let value = self.boxed(side);
+        self.b.ins().jump(done, &[BlockArg::Value(value)]);
+        self.b.switch_to_block(others);
+        let value = self.operate(from, dst, helpers::BITWISE + op as u64, a, c, leave);
+        self.b.ins().jump(done, &[BlockArg::Value(value)]);
+        self.b.switch_to_block(done);
+        self.set(dst, Side::Boxed(result));
     }
 
     /// `target[key]`.
@@ -981,7 +1031,7 @@ impl<'a> Lower<'a> {
     /// Does a call of `callee` here, and goes on at `to`, when it is the built-in `like` and its
     /// arguments are what that takes. Code goes on after for all else, which the call does.
     fn built_in(&mut self, to: i32, dst: u16, like: Like, callee: Value, this: Value, (args, count): (usize, u16)) {
-        if matches!(like, Like::Floor | Like::Ceil | Like::Trunc) && !self.rounds {
+        if like.rounds() && !self.rounds {
             return;
         }
         let (other, known) = (self.b.create_block(), self.own().known.clone());
@@ -1035,7 +1085,7 @@ impl<'a> Lower<'a> {
                 };
                 match self.built_in_of(like, first, second, other) {
                     // Mostly an index, or a count.
-                    Side::Float(number) if like != Like::Sqrt && like != Like::Fround => Side::Boxed(self.compact(number)),
+                    Side::Float(number) if like.whole_result() => Side::Boxed(self.compact(number)),
                     side => side,
                 }
             }

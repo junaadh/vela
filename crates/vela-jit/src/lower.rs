@@ -69,6 +69,7 @@ pub(crate) fn lower(webs: &Webs, kinds: &Kinds, isa: &dyn TargetIsa, func: &mut 
         cached: BTreeMap::new(),
         looks: Some(looks),
         rounds: rounds(isa),
+        system: isa.default_call_conv(),
         b,
         webs,
         kinds,
@@ -188,6 +189,8 @@ pub(crate) struct Lower<'a> {
     pub(crate) looks: Option<SigRef>,
     /// See [rounds].
     pub(crate) rounds: bool,
+    /// See [Whole::system].
+    pub(crate) system: cranelift_codegen::isa::CallConv,
 }
 
 impl<'a> Lower<'a> {
@@ -199,6 +202,7 @@ impl<'a> Lower<'a> {
             cached: BTreeMap::new(),
             looks: None,
             rounds: whole.rounds,
+            system: whole.system,
             b,
             webs,
             kinds,
@@ -692,11 +696,11 @@ impl Lower<'_> {
         }
         let floats = matches!((a, c), (Side::Float(_), _) | (_, Side::Float(_)));
         match wanted {
-            Kind::Int => {
+            Kind::Int if op != Arith::Pow => {
                 let (x, y) = (self.int(a, leave), self.int(c, leave));
                 return Side::Int(self.int_arith(op, x, y, leave));
             }
-            Kind::Other if op != Arith::Div && !floats => {}
+            Kind::Other if !matches!(op, Arith::Div | Arith::Pow) && !floats => {}
             _ => return Side::Float(self.float_arith(op, a, c, leave)),
         }
         let (others, done) = (self.b.create_block(), self.b.create_block());
@@ -731,7 +735,25 @@ impl Lower<'_> {
             Arith::Mul => self.b.ins().fmul(x, y),
             Arith::Div => self.b.ins().fdiv(x, y),
             Arith::Rem => unreachable!("`arith` does that with whole numbers"),
+            Arith::Pow => self.power(x, y),
         }
+    }
+
+    /// `x ** y`: a square here, which is what the runtime gives for one, and the rest by it.
+    fn power(&mut self, x: Value, y: Value) -> Value {
+        let (square, other, done) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+        let result = self.b.append_block_param(done, F64);
+        let two = self.b.ins().f64const(2.0);
+        let is_two = self.b.ins().fcmp(FloatCC::Equal, y, two);
+        self.b.ins().brif(is_two, square, &[], other, &[]);
+        self.b.switch_to_block(square);
+        let value = self.b.ins().fmul(x, x);
+        self.b.ins().jump(done, &[BlockArg::Value(value)]);
+        self.b.switch_to_block(other);
+        let value = self.math_called(vela_vm::tier::MATH_POW, x, y);
+        self.b.ins().jump(done, &[BlockArg::Value(value)]);
+        self.b.switch_to_block(done);
+        result
     }
 
     /// `x % y` for `y` from 1 up, as most are; leaves for others, and when it is `-0`.
@@ -992,7 +1014,7 @@ impl Lower<'_> {
                 self.b.ins().store(MemFlagsData::trusted(), value, at, 0);
             }
             Op::Arith { op, dst, a, b } if self.whole.is_some() => self.arith_of_values(from, dst, op, a, b, leave),
-            Op::Bitwise { op, dst, a, b } if self.whole.is_some() => self.bitwise_of_values(dst, op, a, b, leave),
+            Op::Bitwise { op, dst, a, b } if self.whole.is_some() => self.bitwise_of_values(from, dst, op, a, b, leave),
             Op::Arith { op, dst, a, b } => {
                 let value = match self.kinds.is_wide(dst) {
                     true => self.sum(op, a, b),
