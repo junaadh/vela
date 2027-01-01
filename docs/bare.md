@@ -121,7 +121,8 @@ export default defineBuild({
 ```
 
 With a `target` there is no operating system under it, and nothing is taken from one: not a header, not a library of
-C. The compiler has to be one for other machines (clang), and the linker is `$LD`, `ld.lld`, or the one that Rust
+C. The compiler has to be one for other machines: `cc` or `clang` when that is clang, or what `CC` names, such as
+`aarch64-none-elf-gcc`. For ARM a kernel that has not mapped its memory needs `-mstrict-align` among its `flags`. The linker is `$LD`, `ld.lld`, or the one that Rust
 brings along. A program that has only whole numbers has no instruction for fractions in it, which
 `-mgeneral-regs-only` makes sure of: an `i32` is one, and a `let` that is given other values is a `number`, so a
 fraction, unless its type says more. With such a flag, the build refuses a program that has fractions, and shows where they come from.

@@ -3190,6 +3190,13 @@ const HEAD: &str = r#"#include <stdbool.h>
 #define V_EXPORT __attribute__((visibility("default")))
 #define V_INLINE static inline __attribute__((always_inline, unused))
 #pragma GCC diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wunused-variable"
+#pragma GCC diagnostic ignored "-Wunused-const-variable"
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wimplicit-fallthrough"
+#if defined(__clang__)
+#pragma GCC diagnostic ignored "-Wparentheses-equality"
+#endif
 #else
 #define V_EXPORT
 #define V_INLINE static inline

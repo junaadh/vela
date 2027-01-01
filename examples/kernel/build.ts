@@ -15,7 +15,8 @@ export default defineBuild({
       entry: '_start',
       target: 'aarch64-none-elf',
       link: { script: 'boot/arm.ld' },
-      flags: [whole],
+      // Before memory is mapped, this processor reads only whole words where they begin.
+      flags: [whole, '-mstrict-align'],
     },
     x86: {
       main: 'src/kernel.ts',

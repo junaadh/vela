@@ -142,7 +142,6 @@ fn objects_are_structures_of_c() {
 }
 
 /// What the library needs of others: functions of C's mathematics at most.
-#[cfg(target_os = "macos")]
 #[test]
 fn nothing_of_vela_is_in_it() {
     let dir = folder("nothing");
@@ -150,7 +149,8 @@ fn nothing_of_vela_is_in_it() {
     let made = vela(&dir, &["build", "mean.ts", "--no-runtime", "-o", "out/mean.o"]);
     assert!(made.status.success(), "{made:?}");
     let undefined = Command::new("nm").arg("-u").arg(dir.join("out/mean.o")).output().unwrap();
-    assert_eq!(text(&undefined.stdout).trim(), "");
+    // On Linux what can be in a shared library says so.
+    assert_eq!(text(&undefined.stdout).replace("U _GLOBAL_OFFSET_TABLE_", "").trim(), "");
     let header = std::fs::read_to_string(dir.join("out/mean.h")).unwrap();
     assert!(header.contains("double mean(const double *values, size_t values_length);"), "{header}");
 }
@@ -260,19 +260,14 @@ fn a_kernel_boots_into_typescript() {
             std::fs::copy(file.path(), dir.join(folder).join(file.file_name())).unwrap();
         }
     }
-    std::fs::write(dir.join("empty.c"), "").unwrap();
     // Each has its own memory, of which the pages are: conditions say which file is the machine's.
     let machines = [
-        ("arm", "aarch64-none-elf", &["qemu-system-aarch64", "-M", "virt", "-cpu", "cortex-a57"][..], 0x4100_0000),
-        ("x86", "x86_64-none-elf", &["qemu-system-x86_64", "-no-reboot"][..], 0x100_0000),
+        ("arm", &["qemu-system-aarch64", "-M", "virt", "-cpu", "cortex-a57"][..], 0x4100_0000),
+        ("x86", &["qemu-system-x86_64", "-no-reboot"][..], 0x100_0000),
     ];
-    for (machine, target, qemu, memory) in machines {
-        if !has("cc", &[&format!("--target={target}"), "-c", "-o", "/dev/null", dir.join("empty.c").to_str().unwrap()]) {
-            eprintln!("left out: this C compiler makes no code for {target}");
-            continue;
-        }
+    for (machine, qemu, memory) in machines {
         let made = vela(&dir, &["build", machine]);
-        if text(&made.stderr).contains("there is no linker for") {
+        if ["there is no linker for", "makes code for this machine only"].iter().any(|missing| text(&made.stderr).contains(missing)) {
             eprintln!("left out: {}", text(&made.stderr));
             continue;
         }

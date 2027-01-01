@@ -142,6 +142,22 @@ impl Compiler {
         Ok(compiler)
     }
 
+    /// One that makes code for another machine: `$CC`, or the first of `cc` and `clang` that is a clang.
+    pub(super) fn for_other_machine(root: &Path) -> Result<Self, Error> {
+        let usual = Self::find(root);
+        if std::env::var_os("CC").is_some() || usual.as_ref().is_ok_and(Self::is_clang) {
+            return usual;
+        }
+        let mut clang = Self { program: "clang".into(), first: Vec::new(), version: String::new(), root: root.to_owned() };
+        clang.version = clang.run(&["--version".into()]).map_err(|_| "the C compiler here makes code for this machine only: install clang, or name one for the target in CC")?;
+        Ok(clang)
+    }
+
+    /// Whether it can be told what machine to make code for.
+    pub(super) fn is_clang(&self) -> bool {
+        self.version.contains("clang")
+    }
+
     /// Runs it. What it says when it fails is the error, as it wrote it.
     pub(super) fn run(&self, arguments: &[OsString]) -> Result<String, Error> {
         let mut command = Command::new(&self.program);

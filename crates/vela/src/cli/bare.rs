@@ -211,12 +211,16 @@ pub fn executable(asked: &str, style: Style) -> Result<i32, Error> {
         files.extend(super::native::sources(&root, pattern)?);
     }
 
-    let compiler = Compiler::find(&root)?;
+    let compiler = if target.is_some() { Compiler::for_other_machine(&root)? } else { Compiler::find(&root)? };
     let mut common: Vec<OsString> = FLAGS.into_iter().chain(["-O3", "-I"]).map(OsString::from).collect();
     common.push(folder.path().into());
     if let Some(target) = &target {
+        // Another compiler is for one machine, which is the target then.
+        if compiler.is_clang() {
+            common.push(format!("--target={target}").into());
+        }
         // Nothing of this system is under it.
-        common.extend([format!("--target={target}").into(), "-ffreestanding".into(), "-fno-pic".into(), "-fno-stack-protector".into()]);
+        common.extend(["-ffreestanding".into(), "-fno-pic".into(), "-fno-stack-protector".into()]);
     }
     common.extend(flags.iter().map(OsString::from));
     let mut objects = Vec::with_capacity(files.len());
