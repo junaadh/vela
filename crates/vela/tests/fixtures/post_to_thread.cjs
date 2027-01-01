@@ -42,13 +42,13 @@ if (role === 'main') {
     console.log('id', second.ids[0]);
     console.log(await send(second.ids[0], 1));
     worker.postMessage('report');
-    worker.once('message', async (lines) => {
-      for (const line of lines) console.log(line);
-      second.worker.postMessage('end');
-      worker.postMessage('end');
-      await new Promise((resolve) => worker.once('exit', resolve));
-      console.log(await send(ids[0], 1));
-    });
+    const lines = await new Promise((resolve) => worker.once('message', resolve));
+    for (const line of lines) console.log(line);
+    second.worker.postMessage('end');
+    worker.postMessage('end');
+    await new Promise((resolve) => worker.once('exit', resolve));
+    console.log(await send(ids[0], 1));
+    // After the others are gone: which of two ends first is nobody's to say.
     const gone = await start('closes');
     gone.worker.once('exit', (code) => console.log('closed its port and ended', code));
   })();
