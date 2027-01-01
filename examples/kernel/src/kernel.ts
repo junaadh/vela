@@ -1,25 +1,29 @@
 import { bytes } from 'vela:ffi';
 import type { u32 } from 'vela:ffi';
+import { allocate, release, used } from './pages.ts';
 import { print, printNumber } from './uart.ts';
 
-/** What boot.S jumps to. `pages`: which page each page of memory is, filled here. */
-export function kmain(pages: Uint32Array): void {
+/** What boot.S jumps to. */
+export function kmain(): void {
   const hello = bytes('hello from TypeScript, with no runtime\n');
   print(hello);
-  for (let i = 0; i < pages.length; i++) pages[i] = i * 4096;
 
-  const pagesText = bytes('pages: ');
-  print(pagesText);
-  printNumber(pages.length >>> 0);
-  const sumText = bytes(', checksum: ');
-  print(sumText);
-  printNumber(checksum(pages));
-  const end = bytes('\n');
-  print(end);
+  let last: u32 = 0;
+  for (let i = 0; i < 100; i++) last = allocate(i % 3);
+  const gave = bytes('pages in use: ');
+  line(gave, used());
+  const where = bytes('the last is at: ');
+  line(where, last);
+  const back = bytes('given back by 1: ');
+  line(back, release(1));
+  line(gave, used());
+  // The first that is free is the second page again.
+  line(where, allocate(7));
 }
 
-function checksum(words: Uint32Array): u32 {
-  let sum: u32 = 0;
-  for (let i = 0; i < words.length; i++) sum = (Math.imul(sum, 31) + words[i]!) >>> 0;
-  return sum;
+function line(text: Uint8Array, value: u32): void {
+  print(text);
+  printNumber(value);
+  const end = bytes('\n');
+  print(end);
 }

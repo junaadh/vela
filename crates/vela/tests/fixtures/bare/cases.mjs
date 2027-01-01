@@ -24,6 +24,7 @@ for (let i = 0; i < 60; i++) {
   const sx = num(); put('shape', 0, [sx]); show('shape', k.shape(sx));
   const w = int(1, 9), h = int(1, 9), p = arr(Uint8ClampedArray, int(1, 90)); put('pixels', 0, [w, h], p); k.pixels(p, w, h); show('pixels', undefined, p);
   const da = rnd() < 0.5 ? int(0, 1000) : Math.floor(rnd() * 2 ** int(1, 53)), db = rnd() < 0.3 ? int(0, 12) : arr(Uint32Array, 1)[0], dc = num(); put('divided', 0, [da, db, dc]); show('divided', k.divided(da, db, dc));
+  const cx = num(), ck = int(-20, 20); put('chosen', 0, [cx, ck]); show('chosen', k.chosen(cx, ck));
   const wn = rnd() < 0.2 ? num() : int(1, 200); put('while_', 0, [wn]); show('while_', k.while_(wn));
 }
 writeFileSync(process.argv[2], input.join('\n') + '\n'); console.log(out.join('\n'));

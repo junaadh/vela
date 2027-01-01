@@ -61,3 +61,19 @@ export function divided(a: usize, b: u32, c: number): number {
   if (b > 0) { const q = (a / b) >>> 0; sum += q + Math.floor(a / b) + Math.trunc(a / b) * 2 + (a / b | 0) + Math.ceil(a / b); }
   return sum + Math.floor(a / c) + (c / (b + 1) | 0) + a / (b + 1) + Math.floor(c / 3) + (b % 7) * (b % 5);
 }
+export function chosen(x: number, k: i32): number {
+  let sum = 0;
+  for (let i = 0; i < 6; i++) {
+    switch ((k + i) & 7) {
+      case 0: sum += 1;
+      case 1: sum += 10; break;
+      default: sum += 100;
+      case 3: { const y = sum * 2; sum = y; break; }
+      case 4: if (i === 2) continue; sum -= 3; break;
+      case 5: for (let j = 0; j < 3; j++) { if (j === 1) continue; if (j === 2) break; sum += j + 0.5; } break;
+    }
+    sum = sum * 2 + 1;
+  }
+  switch (x) { case 0: return sum; case 1.5: return -sum; case NaN: return 7; default: return sum + named(x & 3); }
+}
+function named(k: i32): number { switch (k) { case 1: return 11; case 2: case 3: return 23; default: return 0; } }

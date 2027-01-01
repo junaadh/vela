@@ -3,7 +3,7 @@
 
 import { TextEncoder } from 'node:internal/encoding';
 
-const { Error } = primordials;
+const { ArrayPrototypePush, Error } = primordials;
 
 export type i8 = number;
 export type u8 = number;
@@ -40,6 +40,14 @@ export function bytes(text: string): Uint8Array {
   return new TextEncoder().encode(text);
 }
 
-const exported = { register, bytes };
+/** So many new objects of a class without a constructor, as `objects(Page, 256)`: in a program without a runtime
+ * one after another in memory. */
+export function objects<T>(of: new () => T, count: number): readonly T[] {
+  const made: T[] = [];
+  for (let i = 0; i < count; i++) ArrayPrototypePush(made, new of());
+  return made;
+}
+
+const exported = { register, bytes, objects };
 export { exported as 'module.exports' };
 export default exported;

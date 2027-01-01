@@ -60,6 +60,9 @@ impl Form {
 /// For the C compiler: what a number is must not hang on the machine, so no operation is made of two.
 const FLAGS: [&str; 3] = ["-std=c11", "-ffp-contract=off", "-fno-math-errno"];
 
+/// What tells the C compiler to leave the registers for fractions alone.
+const WITHOUT_FRACTIONS: [&str; 4] = ["-mgeneral-regs-only", "-mno-sse", "-msoft-float", "-mno-fp"];
+
 /// Writes `made` as `output`, and its header beside it.
 fn write(made: &Made, output: &Path) -> Result<(), Error> {
     let form = Form::of(output)?;
@@ -124,6 +127,9 @@ pub fn module(asked: &str, style: Style) -> Result<i32, Error> {
     let made = compiled(&main, &[], style)?;
     for output in &outputs {
         write(&made, output)?;
+    }
+    if let Some(function) = made.functions.iter().find(|function| function.objects) {
+        return Err(format!("{}: {} takes an object, which only C and the package itself can give it: export it from a file of its own", main.display(), function.name).into());
     }
     let folder = Path::new(".vela/native").join(LIBRARY);
     std::fs::create_dir_all(&folder)?;
@@ -210,7 +216,16 @@ pub fn executable(asked: &str, style: Style) -> Result<i32, Error> {
         let object = folder.path().join(format!("{at}.o"));
         let mut arguments = common.clone();
         arguments.extend(["-c".into(), "-o".into(), object.clone().into(), file.into()]);
-        compiler.run(&arguments)?;
+        if let Err(error) = compiler.run(&arguments) {
+            // What the compiler says of the C is no help to who wrote the TypeScript.
+            if at == 0 && !made.fractions.is_empty() && flags.iter().any(|flag| WITHOUT_FRACTIONS.contains(&flag.as_str())) {
+                for place in &made.fractions {
+                    eprintln!("{}\n", render(place, style));
+                }
+                return Err("the program is built without fractions, and has some: where these are".into());
+            }
+            return Err(error);
+        }
         objects.push(object);
     }
 

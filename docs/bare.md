@@ -40,6 +40,40 @@ The same file runs in Vela and in Node, and a function gives the same there, to 
 What C gives a function is taken to be of its type, and a pointer to have the length that is given with it, of
 2^33 elements at most, as in Node.
 
+## Objects
+
+A class whose fields have types that are known is a structure of C, its fields in their order:
+
+```ts
+import { objects } from 'vela:ffi';
+import type { u16, u32 } from 'vela:ffi';
+
+export class Page {
+  address: u32 = 0;
+  owner: u16 = 0;
+  used = false;
+  marks = new Uint8Array(16);      // in the object itself, and so is `new Point()`
+
+  take(owner: u16): void { this.owner = owner; this.used = true; }
+}
+
+const pages = objects(Page, 256);  // 256 of them, one after another in memory
+
+export function first(): u32 { return pages[0]!.address; }
+export function clear(page: Page): void { page.used = false; }   // void clear(Page *page);
+```
+
+As in JavaScript, a name is of the object and not of a copy: `const page = pages[3]!` changes the one in the table.
+What is not there in JavaScript would throw, and here the program stops (`pages[256]!.used`).
+
+Nothing keeps objects, so they stay where they are made. `new Page()` and `new Uint32Array(16)` in a function are on its
+stack, and outside functions they are there from the start and for good, as zeros take no room in the file. An object
+cannot be returned, put into another, or named anew by `let`: fill one that the caller gives. A table is of a class
+without a constructor, and so is an object outside functions, since nothing runs there when a program starts. Classes
+that extend others, getters, static and private members are not there.
+
+In Node a program that imports values of `vela:ffi` (`objects`, `bytes`) does not run; in Vela it does.
+
 ## In a package
 
 `optimize.runtime` of `none` makes a package's library so. Its main file is the TypeScript that `exports` names, or
@@ -81,7 +115,7 @@ With a `target` there is no operating system under it, and nothing is taken from
 C. The compiler has to be one for other machines (clang), and the linker is `$LD`, `ld.lld`, or the one that Rust
 brings along. A program that has only whole numbers has no instruction for fractions in it, which
 `-mgeneral-regs-only` makes sure of: an `i32` is one, and a `let` that is given other values is a `number`, so a
-fraction, unless its type says more.
+fraction, unless its type says more. The build shows where fractions come from, when such a flag refuses them.
 
 ```ts
 import { bytes, register } from 'vela:ffi';
@@ -102,10 +136,11 @@ function.
 | --- | --- |
 | Types | `number`, `boolean`, `void`; `f64`, `f32`, `i8` to `i32`, `u8` to `u32`, `usize` of `vela:ffi`; typed arrays but those of bigints; names for these (`type Id = u32`) |
 | Functions | with the types of all parameters and of the result; also `const f = (a: number): number => ...`; of other files and packages, by `import` |
-| Statements | `let`, `const`, `if`, `for`, `while`, `do`, `break`, `continue`, labels, `return` |
+| Statements | `let`, `const`, `if`, `for`, `while`, `do`, `switch` over numbers, `break`, `continue`, labels, `return` |
+| Classes | fields of numbers, `boolean`, typed arrays of a known size and other objects; a constructor; methods |
 | `Math` | `sqrt`, `abs`, `floor`, `ceil`, `trunc`, `round`, `min`, `max`, `fround`, `imul`, `clz32`, and the constants |
-| Memory | arrays that the caller gives; `new Float64Array(16)` of a known size and `bytes('text')`, on the stack, 64 KiB a function at most |
+| Memory | arrays that the caller gives; `new Float64Array(16)` of a known size, `bytes('text')`, objects and tables of them: on the stack, 64 KiB a function at most, or outside functions |
 
-All else is refused with its place: `any`, strings, objects and classes, growing arrays, closures, `async`, errors,
-modules of Node, and variables outside functions. Not there yet, and possible: `switch`, `Math.sin` and the like (they
-have to give what Node gives), `**`, 64-bit integers, and classes with fields of fixed types.
+All else is refused with its place: `any`, strings, objects that are not of a class, growing arrays, closures, `async`,
+errors, modules of Node, and `let` outside functions. Not there yet, and possible: `Math.sin` and the like (they have to
+give what Node gives), `**`, and 64-bit integers.

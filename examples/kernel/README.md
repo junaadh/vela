@@ -16,4 +16,5 @@ brings along), and QEMU to run it.
 | `boot/boot.S` | the first instructions, up to `bl kmain` |
 | `boot/kernel.ld` | where in memory it is |
 | `src/uart.ts` | the serial port: hardware registers by their addresses |
+| `src/pages.ts` | which page of memory is whose: a table of objects, which are structures of C |
 | `src/kernel.ts` | `kmain` |

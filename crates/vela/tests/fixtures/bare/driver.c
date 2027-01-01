@@ -19,5 +19,6 @@ int main(int c,char**v){ static char line[1<<16]; FILE*f=fopen(v[1],"r"); while(
  else if(!strcmp(n,"shape"))show(shape(d()));
  else if(!strcmp(n,"pixels")){int32_t w=(int32_t)d(),h=(int32_t)d();ARR(uint8_t,a) pixels(a,an,w,h);printf(" -");ALL(a)}
  else if(!strcmp(n,"divided")){size_t a=(size_t)d();uint32_t b=(uint32_t)d();show(divided(a,b,d()));}
+ else if(!strcmp(n,"chosen")){double x=d();show(chosen(x,(int32_t)d()));}
  else if(!strcmp(n,"while_"))show(while_(d()));
  printf("\n");} return 0;}

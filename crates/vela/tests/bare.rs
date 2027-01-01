@@ -57,6 +57,34 @@ fn a_function_gives_in_c_what_it_gives_in_node() {
     }
 }
 
+/// Objects, in tables and in one another, with methods and under two names; `objects.txt` is what Node prints.
+#[test]
+fn objects_are_structures_of_c() {
+    let dir = folder("objects");
+    for name in ["objects.ts", "point.ts", "objects.mjs", "objects.c"] {
+        std::fs::copy(fixtures().join(name), dir.join(name)).unwrap();
+    }
+    let expected = std::fs::read_to_string(fixtures().join("objects.txt")).unwrap();
+    assert_eq!(text(&vela(&dir, &["objects.mjs"]).stdout), expected);
+    let made = vela(&dir, &["build", "objects.ts", "--no-runtime"]);
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    cc(&dir, &["objects.c", "libobjects.a", "-lm", "-o", "objects"]);
+    assert_eq!(text(&Command::new(dir.join("objects")).output().unwrap().stdout), expected);
+    assert!(vela(&dir, &["build", "objects.ts", "--no-runtime", "-o", "made/program.c"]).status.success());
+    cc(&dir, &["-I.", "-fsanitize=undefined", "-fno-sanitize-recover=undefined", "-ffp-contract=off", "made/program.c", "objects.c", "-lm", "-o", "checked"]);
+    assert_eq!(text(&Command::new(dir.join("checked")).output().unwrap().stdout), expected);
+
+    // JavaScript would throw for an object that is not there.
+    std::fs::write(dir.join("there.ts"), "import { objects } from 'vela:ffi';\nclass A { x = 5; }\nconst all = objects(A, 4);\nexport function at(i: number): number { return all[i]!.x; }\n").unwrap();
+    std::fs::write(dir.join("there.c"), "#include \"there.h\"\n#include <stdlib.h>\nint main(int n, char **v) { return (int)at(atof(v[1])); }\n").unwrap();
+    assert!(vela(&dir, &["build", "there.ts", "--no-runtime"]).status.success());
+    cc(&dir, &["there.c", "libthere.a", "-lm", "-o", "there"]);
+    assert_eq!(Command::new(dir.join("there")).arg("3").status().unwrap().code(), Some(5));
+    for none in ["4", "-1", "1.5"] {
+        assert_eq!(Command::new(dir.join("there")).arg(none).status().unwrap().code(), None, "it stops at {none}");
+    }
+}
+
 /// What the library needs of others: functions of C's mathematics at most.
 #[cfg(target_os = "macos")]
 #[test]
@@ -83,7 +111,7 @@ fn what_needs_a_runtime_is_refused_with_its_place() {
         ("export function f(a: number) { return 1; }", "what f returns is not said"),
         ("export async function f(a: number): number { return 1; }", "a function that waits needs a runtime"),
         ("export function f(a: number): number { console.log(a); return a; }", "console.log needs a runtime"),
-        ("export function f(a: number): number { const o = { a }; return o.a; }", "objects need a runtime"),
+        ("export function f(a: number): number { const o = { a }; return o.a; }", "an object that is not of a class needs a runtime"),
         ("export function f(a: number): number { throw a; }", "errors need a runtime"),
         ("export function f(a: number): number { return Math.sin(a); }", "Math.sin is not there yet without a runtime"),
         ("export function f(a: number): i32 { return a; }", "this number may not be an i32"),
@@ -97,6 +125,17 @@ fn what_needs_a_runtime_is_refused_with_its_place() {
         ("import { register } from 'vela:ffi'; const R = register<number>(1); export function f(): number { return 1; }", "a register is one of the whole types"),
         ("import { register } from 'vela:ffi'; const R = register<i32>(4); export function f(a: number): void { R.value = a; }", "this number may not be an i32"),
         ("import { bytes } from 'vela:ffi'; function g(a: Uint8Array): number { return a.length; } export function f(): number { return g(bytes('a')); }", "an array has a name here"),
+        ("class A { x = 0; } export function f(): A { const a = new A(); return a; }", "an object that is returned has to be kept somewhere"),
+        ("class A { x = 0; } export function f(a: A, b: A): void { let c = a; c = b; }", "an object has one name here"),
+        ("class A { x: i32 = 0; } export function f(a: A): void { a.x = a.x + 1; }", "this number may not be an i32"),
+        ("class A { x = 0; } export function f(a: A): number { return a.y; }", "A has no field y"),
+        ("class A { x = 0; } export function f(a: A): void { a.g(); }", "A has no method g"),
+        ("class A { x: number; } export function f(a: A): number { return a.x; }", "x has no value at first"),
+        ("class A { x = 0; } class B extends A {} export function f(a: B): number { return 1; }", "a class that extends another needs a runtime"),
+        ("class A { x = 0; constructor(x: number) { this.x = x; } } const a = new A(1); export function f(): number { return a.x; }", "an object outside functions is one of a class without a constructor"),
+        ("class A { x = 0; } export function f(a: readonly A[], b: A): void { a[0] = b; }", "a table always has the same objects"),
+        ("export function f(a: number): number { switch (a) { case g(): return 1; default: return 2; } } function g(): number { return 1; }", "a case here is a number that is known"),
+        ("export function f(a: number): number { switch (a) { case 1: return 1; } }", "a way through the function ends without a return"),
         ("import { readFileSync } from 'node:fs'; export function f(a: number): number { return a; }", "'node:fs' is a part of Vela's runtime"),
         ("let count = 0; export function f(): number { return count; }", "a variable outside functions is state"),
         ("console.log(1); export function f(): number { return 1; }", "code outside functions runs when a program starts"),
@@ -144,7 +183,7 @@ fn has(program: &str, args: &[&str]) -> bool {
 fn a_kernel_boots_into_typescript() {
     let dir = folder("kernel");
     let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/kernel");
-    for path in ["package.json", "build.ts", "boot/boot.S", "boot/kernel.ld", "src/kernel.ts", "src/uart.ts"] {
+    for path in ["package.json", "build.ts", "boot/boot.S", "boot/kernel.ld", "src/kernel.ts", "src/pages.ts", "src/uart.ts"] {
         std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
         std::fs::copy(example.join(path), dir.join(path)).unwrap();
     }
@@ -159,6 +198,13 @@ fn a_kernel_boots_into_typescript() {
         return;
     }
     assert!(made.status.success(), "{}", text(&made.stderr));
+    // It is built without fractions: what has one is told, and not in the words of the C compiler.
+    let pages = std::fs::read_to_string(dir.join("src/pages.ts")).unwrap();
+    std::fs::write(dir.join("src/pages.ts"), pages.replace("counted[0] = counted[0]! + 1", "counted[0] = counted[i]! + 1")).unwrap();
+    let error = text(&vela(&dir, &["build", "kernel"]).stderr);
+    assert!(error.contains("an element here may not be there") && error.contains("src/pages.ts:27:") && !error.contains("program.c"), "{error}");
+    std::fs::write(dir.join("src/pages.ts"), pages).unwrap();
+    assert!(vela(&dir, &["build", "kernel"]).status.success());
     if !has("qemu-system-aarch64", &["--version"]) {
         eprintln!("built, and not started: there is no QEMU");
         return;
@@ -167,6 +213,5 @@ fn a_kernel_boots_into_typescript() {
     let qemu = ["-e", "alarm 60; exec @ARGV", "qemu-system-aarch64", "-M", "virt", "-cpu", "cortex-a57", "-nographic", "-kernel", "dist/kernel.elf"];
     let ran = Command::new("perl").args(qemu).current_dir(&dir).stdin(std::process::Stdio::null()).output().unwrap();
     assert!(ran.status.success(), "{ran:?}");
-    // The sum is what Node gives for the same words.
-    assert_eq!(text(&ran.stdout).replace('\r', ""), "hello from TypeScript, with no runtime\npages: 256, checksum: 4027056128\n");
+    assert_eq!(text(&ran.stdout).replace('\r', ""), "hello from TypeScript, with no runtime\npages in use: 100\nthe last is at: 1090924544\ngiven back by 1: 33\npages in use: 67\nthe last is at: 1090523136\n");
 }
