@@ -4,8 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, globSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { declarable, plan } from 'vela:build';
+import { declarable, isManifest, load, plan } from 'vela:build';
 import type { Asked, Generator, Plan, StepGiven, Task } from 'vela:build';
 import { takeDependencies } from 'vela:node/process';
 
@@ -458,9 +457,12 @@ class Run {
   }
 
   async all(): Promise<void> {
-    own('.vela/gen');
-    // Before any step, so that one can check the program's types.
-    generated('.vela/types/vela.d.ts', this.request.types);
+    // A `package.json` alone has nothing made for it but its programs.
+    if (!isManifest(this.request.file)) {
+      own('.vela/gen');
+      // Before any step, so that one can check the program's types.
+      generated('.vela/types/vela.d.ts', this.request.types);
+    }
     const { tasks, generate: modules, generateAt, options } = this.plan;
     if (options !== null) generated('.vela/gen/options.ts', options);
     for (let i = 0; i <= tasks.length; i++) {
@@ -505,8 +507,8 @@ export async function main(asked: string): Promise<void> {
   delete process.env.WATCH_REPORT_DEPENDENCIES;
   const request = JSONParse(readFileSync(asked, 'utf8') as string) as Omit<Request, 'target'>;
   const target = { os: process.platform, arch: process.arch };
-  const file = await import(pathToFileURL(request.file).href) as { default?: unknown };
-  writeFileSync(request.answer, JSONStringify(await run(file.default, { ...request, target })));
+  const build = await load(request.file);
+  writeFileSync(request.answer, JSONStringify(await run(build, { ...request, target })));
 }
 
 const exported = { main };

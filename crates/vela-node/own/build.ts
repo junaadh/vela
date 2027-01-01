@@ -2,7 +2,7 @@
 // `vela:build_run` does what it says.
 
 import { readFileSync } from 'node:fs';
-import { dirname, matchesGlob, relative, resolve } from 'node:path';
+import { basename, dirname, matchesGlob, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const {
@@ -208,7 +208,7 @@ export interface Asked {
   /** Options, generated modules and steps, and no executable. */
   readonly prepare: boolean;
   readonly target: Given['target'];
-  /** The build file. */
+  /** The build file, or the `package.json` of a package without one. */
   readonly file: string;
   /** Only what the packages that depend on this one can use. */
   readonly dependency: boolean;
@@ -799,6 +799,30 @@ interface Entry {
 
 const SECTIONS = ['steps', 'generate', 'native', 'executables', 'optimize'];
 
+/** The programs that the `bin` of a `package.json` names by their TypeScript, each with its main file. One
+ * that names JavaScript is made already, by another tool or for npm. */
+export function programs(manifest: unknown): Record<string, string> {
+  const made: Record<string, string> = ObjectCreate(null);
+  if (!isFields(manifest)) return made;
+  const { bin, name } = manifest;
+  const add = (name: string, main: unknown): void => {
+    if (typeof main === 'string' && RegExpPrototypeExec(/\.(?:ts|mts|cts|tsx)$/, main) !== null) made[name] = main;
+  };
+  // As npm names it: the package's name without its scope.
+  if (typeof bin === 'string' && typeof name === 'string') add(StringPrototypeSlice(name, StringPrototypeIndexOf(name, '/') + 1), bin);
+  const entries = isFields(bin) ? ObjectEntries(bin) : [];
+  for (let i = 0; i < entries.length; i++) add(entries[i]![0], entries[i]![1]);
+  return made;
+}
+
+/** Whether what a package builds is in its `package.json` alone, as `file` is that and no build file. */
+export const isManifest = (file: string): boolean => basename(file) === 'package.json';
+
+/** The default export of a build file, which for a `package.json` says nothing more than that does. */
+export async function load(file: string): Promise<unknown> {
+  return isManifest(file) ? {} : (await import(pathToFileURL(file).href) as { default?: unknown }).default;
+}
+
 /** `object` and the files it extends, `undefined` for one that cannot be read. */
 async function source(reader: Reader, object: Fields, path: string, above: string[]): Promise<Source> {
   const name = clean(path);
@@ -887,6 +911,20 @@ function merge(reader: Reader, into: SafeMap<string, Entry>, of: Source, own: (o
   for (let i = 0; i < entries.length; i++) into.set(entries[i]![0], entries[i]![1]);
 }
 
+/** Adds the programs of the package's `bin` to `executables`, but those it has by name or main file. */
+function named(executables: Fields): void {
+  const bin = programs(JSONParse(readFileSync('package.json', 'utf8') as string));
+  const mains = ArrayPrototypeMap(ObjectKeys(executables), (name: string) => {
+    const executable = executables[name];
+    return isFields(executable) && typeof executable.main === 'string' ? clean(executable.main) : '';
+  });
+  const names = ObjectKeys(bin);
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i]!;
+    if (executables[name] === undefined && !ArrayPrototypeIncludes(mains, clean(bin[name]!))) executables[name] = { main: bin[name] };
+  }
+}
+
 /** What `build`, a build file's default export, comes to: `vela build` asks this. */
 export async function plan(build: unknown, asked: Asked): Promise<Plan> {
   const reader = new Reader();
@@ -957,6 +995,7 @@ export async function plan(build: unknown, asked: Asked): Promise<Plan> {
   const makes = native === true || native === 'only' ? native : false;
   if (typeof native !== 'boolean' && native !== 'only') reader.wrong('optimize.native is one of true, false, only');
   const steps = reader.steps(sections.steps, folders);
+  named(sections.executables as Fields);
   const executables = reader.executables(sections.executables, makes, optimize.link === 'whole');
   const generate = reader.generate(sections.generate, options.text !== null, folders);
   reader.compiling(optimize, 'optimize');
@@ -965,7 +1004,7 @@ export async function plan(build: unknown, asked: Asked): Promise<Plan> {
   const all = [...steps, ...natives, ...executables];
   const nothing = all.length === 0 && generate.length === 0;
   if (nothing && !asked.prepare && !asked.dependency && !asked.several && reader.problems.length === 0) {
-    reader.wrong('it names no executables');
+    reader.wrong('it names no executables, and package.json has no bin of TypeScript');
   }
   reader.order(all, asked);
   if (reader.problems.length > 0) return none();
@@ -985,6 +1024,6 @@ export async function plan(build: unknown, asked: Asked): Promise<Plan> {
   };
 }
 
-const exported = { defineBuild, defineWorkspace, isWorkspace, plan };
+const exported = { defineBuild, defineWorkspace, isManifest, isWorkspace, load, plan, programs };
 export { exported as 'module.exports' };
 export default exported;

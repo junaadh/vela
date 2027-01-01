@@ -9,9 +9,23 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use vela::Error;
 
-/// A package that names a build file.
+/// A package with something to build.
 struct Package {
     folder: PathBuf,
+}
+
+/// Whether the package of `manifest` names a build file, or a program by its TypeScript in `bin`.
+fn builds(manifest: &serde_json::Value) -> bool {
+    let source = |main: &serde_json::Value| {
+        let extension = main.as_str().and_then(|main| Path::new(main).extension());
+        extension.is_some_and(|extension| ["ts", "mts", "cts", "tsx"].iter().any(|known| extension == *known))
+    };
+    let programs = match manifest.get("bin") {
+        Some(serde_json::Value::Object(bin)) => bin.values().any(source),
+        Some(bin) => source(bin) && manifest.get("name").is_some(),
+        None => false,
+    };
+    programs || manifest.get("vela").and_then(|vela| vela.get("build")).is_some()
 }
 
 impl Package {
@@ -21,22 +35,22 @@ impl Package {
         let nearest = from.ancestors().find(|at| {
             *at == folder
                 || std::fs::read(at.join("package.json")).ok().and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok()).is_some_and(
-                    |manifest| manifest.get("name").is_some() || manifest.get("vela").and_then(|vela| vela.get("build")).is_some(),
+                    |manifest| manifest.get("name").is_some() || builds(&manifest),
                 )
         });
         nearest == Some(folder)
     }
 
-    /// The nearest around `from` whose `package.json` says `"vela": { "build": "./build.ts" }`.
+    /// The nearest around `from` whose `package.json` says `"vela": { "build": "./build.ts" }`, or has a
+    /// `bin` of TypeScript.
     fn around(from: &Path) -> Result<Option<Self>, Error> {
         for folder in from.ancestors() {
             let manifest = folder.join("package.json");
             let Ok(text) = std::fs::read(&manifest) else { continue };
             let value: serde_json::Value = serde_json::from_slice(&text).map_err(|error| format!("{}: {error}", manifest.display()))?;
-            match value.get("vela").and_then(|vela| vela.get("build")) {
-                None => {}
-                // What it says is checked with the rest.
-                Some(_) => return Ok(Some(Self { folder: folder.to_owned() })),
+            // What it says is checked with the rest.
+            if builds(&value) {
+                return Ok(Some(Self { folder: folder.to_owned() }));
             }
         }
         Ok(None)
@@ -125,7 +139,7 @@ pub fn packages(asked: &Asked) -> Result<i32, Error> {
     if here.is_none() && !all && (asked.packages.is_empty() || workspace.is_none()) {
         let what = match asked.names.first() {
             Some(name) => format!("no file {name}, and no package.json here names a build file"),
-            None => "no package.json here names a build file (`\"vela\": { \"build\": \"./build.ts\" }`)".to_owned(),
+            None => "no package.json here names a build file (`\"vela\": { \"build\": \"./build.ts\" }`), or a program in TypeScript (`\"bin\": \"./src/main.ts\"`)".to_owned(),
         };
         return Err(format!("{what}. `vela build app.ts` makes an executable of a file, and `vela run build` runs a build script").into());
     }

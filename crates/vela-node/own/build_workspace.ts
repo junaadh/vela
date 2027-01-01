@@ -3,7 +3,7 @@
 import { existsSync, globSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, matchesGlob, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { isWorkspace, OPTIMIZE, plan } from 'vela:build';
+import { isWorkspace, load, OPTIMIZE, plan, programs } from 'vela:build';
 import type { Dependency, Workspace } from 'vela:build';
 
 const {
@@ -35,7 +35,7 @@ interface Request {
   readonly answer: string;
   /** The workspace's folder, if the package built is in one. */
   readonly workspace: string | null;
-  /** The package around the working directory that names a build file. */
+  /** The package around the working directory that has something to build. */
   readonly here: string | null;
   /** The names of `-p`. */
   readonly packages: readonly string[];
@@ -52,6 +52,7 @@ interface Request {
 interface Package {
   readonly name: string;
   readonly folder: string;
+  /** The build file, or the `package.json` whose `bin` is all there is to build. */
   readonly build: string;
   /** Asked for, and not only depended on. */
   asked: boolean;
@@ -115,6 +116,10 @@ const nameOf = (folder: string): string => {
   const name = manifest(folder)?.name;
   return typeof name === 'string' ? name : folder;
 };
+
+/** Whether a package has something to build when that is asked for: a build file, or a `bin` of TypeScript. */
+const builds = (folder: string): boolean =>
+  manifest(folder)?.vela?.build !== undefined || ObjectKeys(programs(manifest(folder))).length > 0;
 
 /** The build file of a package, `null` if it names none. */
 function buildOf(folder: string): string | null {
@@ -348,10 +353,10 @@ async function discover(request: Request): Promise<void> {
   const root = request.workspace === null ? here! : realpathSync(request.workspace);
   const inWorkspace = request.workspace !== null;
   const folders = inWorkspace ? members(root) : [];
-  if (inWorkspace && await shared(root)) folders[folders.length] = root;
+  if (inWorkspace && (await shared(root) || builds(root))) folders[folders.length] = root;
   if (!inWorkspace) folders[0] = root;
   else for (let i = 0; i < folders.length; i++) named.add(nameOf(folders[i]!));
-  const withBuild = ArrayPrototypeFilter(folders, (folder: string) => manifest(folder)?.vela?.build !== undefined);
+  const withBuild = ArrayPrototypeFilter(folders, builds);
 
   let asked: string[] = [];
   if (request.packages.length > 0) {
@@ -359,12 +364,12 @@ async function discover(request: Request): Promise<void> {
       const name = request.packages[i]!;
       const found = ArrayPrototypeFilter(folders, (folder: string) => nameOf(folder) === name);
       if (found.length === 0) wrong(`there is no package ${name}: there are ${ArrayPrototypeJoin(ArrayPrototypeMap(folders, nameOf), ', ')}`);
-      else if (manifest(found[0]!)?.vela?.build === undefined) wrong(`${name} names no build file`);
+      else if (!builds(found[0]!)) wrong(`${name} names no build file, and has no bin of TypeScript`);
       else ArrayPrototypePush(asked, found[0]!);
     }
   } else if (request.all) {
     asked = withBuild;
-    if (asked.length === 0) wrong('no package of the workspace names a build file');
+    if (asked.length === 0) wrong('no package of the workspace names a build file, or has a bin of TypeScript');
   } else {
     ArrayPrototypePush(asked, here!);
   }
@@ -376,8 +381,10 @@ async function discover(request: Request): Promise<void> {
   const places = new SafeMap<Node, number>();
   for (let i = 0; i < order.length; i++) {
     const at = order[i]!;
-    if (at.build === null) continue;
     const isAsked = ArrayPrototypeIncludes(asked, at.folder);
+    // The programs of a dependency are not made, and a `bin` is nothing else.
+    const build = at.build ?? (isAsked ? join(at.folder, 'package.json') : null);
+    if (build === null) continue;
     if (!isAsked && !ArrayPrototypeIncludes(folders, at.folder) && !trusted.has(at.folder)) {
       // The name to allow is the one it is installed by, which its folder ends with.
       const parts = StringPrototypeSplit(at.folder, '/node_modules/');
@@ -394,7 +401,7 @@ async function discover(request: Request): Promise<void> {
     for (let j = 0; j < dependencies.length; j++) answer.packages[dependencies[j]!.index]!.depended = true;
     places.set(at, answer.packages.length);
     ArrayPrototypePush(answer.packages, {
-      name: at.name, folder: at.folder, build: at.build, asked: isAsked, depended: false, dependencies,
+      name: at.name, folder: at.folder, build, asked: isAsked, depended: false, dependencies,
     });
   }
   answer.several = ArrayPrototypeFilter(answer.packages, (one: Package) => one.asked).length > 1;
@@ -414,9 +421,8 @@ async function plans(request: Request, root: string): Promise<void> {
       ({ name: dependency.name, steps: steps[dependency.index]!, request: '' }));
     let known: readonly string[] | null = null;
     try {
-      const file = await import(pathToFileURL(at.build).href) as { default?: unknown };
       // What is asked for is for the packages that are asked for, as in `cli/build.rs`.
-      const made = await plan(file.default, {
+      const made = await plan(await load(at.build), {
         file: at.build,
         release: request.release,
         prepare: request.prepare,

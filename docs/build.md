@@ -1,7 +1,28 @@
+# Building packages
+
+Most of it is in `package.json` already. `vela build` makes an executable of each program in `bin` that is
+TypeScript, in `dist/`, and `exports` says what other packages can import, as plain TypeScript too:
+
+```json
+{
+  "name": "@acme/server",
+  "type": "module",
+  "bin": { "acme": "./src/main.ts" },
+  "dependencies": { "@acme/math": "workspace:*" }
+}
+```
+
+A `bin` that is one path has the package's name without its scope. One that names JavaScript is left alone: it is
+made by another tool, or for npm. In a package `vela build` builds that package, and at the root of a workspace
+all that have something to build. Nothing has to be built to run a program from its source
+(`vela src/main.ts`), and `import.meta.main` is true in the file that was started, as in Node.
+
 # Build files
 
-What a package builds, in TypeScript. Added 2027-01-01. The file is named in `package.json`; Vela does not
-guess, as many packages have a `build.ts` of another kind.
+What `package.json` cannot say is in a build file, in TypeScript: options, steps, C libraries, and more of an
+executable than its main file. Added 2027-01-01. The file is named in `package.json`; Vela does not
+guess, as many packages have a `build.ts` of another kind. The programs of `bin` are built with what it names,
+but for those it has in `executables` by the same name or main file.
 
 ```json
 {

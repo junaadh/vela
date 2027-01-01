@@ -155,6 +155,54 @@ fn the_root_of_a_workspace_builds_all_of_it() {
     assert_eq!(ran(&dir), Vec::<String>::new(), "nothing ran");
 }
 
+/// A workspace as npm has it, with no build file: `bin` says the programs, `exports` what a package offers,
+/// and all is TypeScript.
+#[test]
+fn the_bin_of_a_package_is_its_programs() {
+    let dir = folder("bin", &[
+        ("package.json", ROOT),
+        ("apps/server/package.json", r#"{ "name": "@acme/server", "type": "module", "bin": "./src/main.ts", "dependencies": { "@acme/math": "workspace:*" } }"#),
+        ("apps/server/src/main.ts", "import { mean } from '@acme/math';\nenum Unit { Metre = 'm' }\nconsole.log(import.meta.main, mean([2, 3, 7]), Unit.Metre);\n"),
+        ("packages/math/package.json", r#"{ "name": "@acme/math", "type": "module", "exports": { ".": "./src/index.ts" }, "bin": { "mean": "src/cli.ts", "made": "./dist/made.js" } }"#),
+        ("packages/math/src/index.ts", "export function mean(values: number[]): number { return values.reduce((sum, value) => sum + value, 0) / values.length; }\n"),
+        ("packages/math/src/cli.ts", "import { mean } from '@acme/math';\nconsole.log(mean(process.argv.slice(2).map(Number)));\n"),
+    ]);
+    link(&dir, "@acme/server", "apps/server");
+    link(&dir, "@acme/math", "packages/math");
+
+    // A program runs from its source, and a build is of the package around: not of what it depends on.
+    let ran = vela(&dir.join("apps/server"), &["src/main.ts"]);
+    assert_eq!(String::from_utf8(ran.stdout).unwrap(), "true 4 m\n");
+    built(&dir.join("apps/server/src"), &["build"]);
+    let server = dir.join("apps/server/dist/server");
+    assert!(!dir.join("packages/math/dist").exists() && !dir.join("apps/server/.vela").exists());
+
+    // From the root, all of them; what names JavaScript is made already.
+    std::fs::remove_dir_all(dir.join("apps/server/dist")).unwrap();
+    built(&dir, &["build", "--release"]);
+    assert!(!dir.join("packages/math/dist/made").exists());
+    let mean = Command::new(dir.join("packages/math/dist/mean")).args(["4", "8"]).output().unwrap();
+    assert_eq!(String::from_utf8(mean.stdout).unwrap(), "6\n");
+    std::fs::remove_dir_all(dir.join("packages")).unwrap();
+    assert_eq!(says(server), "true 4 m\n");
+}
+
+/// With a build file too: it says more of a program of `bin`, or adds others.
+#[test]
+fn a_build_file_adds_to_the_bin() {
+    let dir = folder("bin-and-file", &[
+        ("package.json", r#"{ "name": "app", "type": "module", "bin": { "app": "./src/app.ts", "tool": "./src/tool.ts", "other": "./src/other.ts" }, "vela": { "build": "./build.ts" } }"#),
+        ("build.ts", &build_file("{ executables: { app: { main: 'src/app.ts', output: 'out/app' }, renamed: { main: './src/tool.ts' } } }")),
+        ("src/app.ts", "console.log('app');"),
+        ("src/tool.ts", "console.log('tool');"),
+        ("src/other.ts", "console.log('other');"),
+    ]);
+    built(&dir, &["build"]);
+    assert_eq!(says(dir.join("out/app")) + &says(dir.join("dist/renamed")) + &says(dir.join("dist/other")), "app\ntool\nother\n");
+    assert!(!dir.join("dist/app").exists() && !dir.join("dist/tool").exists());
+    assert!(refused(&dir, &["build", "gone"]).contains("there is no executable gone: there are app, renamed, other"));
+}
+
 #[test]
 fn what_is_wrong_in_any_package_is_told_before_anything_runs() {
     let dir = three("planned");
