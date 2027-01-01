@@ -811,6 +811,7 @@ impl<'a> Lower<'a> {
     fn make(&mut self, from: i32, dst: u16, what: Make, args: (usize, usize)) {
         let leave = self.planned(from);
         let above = self.put_above(args);
+        let made = what;
         let what = match (what, what.words()) {
             (Make::Closure(at), (kind, _)) => {
                 let func = self.given_value(at);
@@ -820,7 +821,8 @@ impl<'a> Lower<'a> {
             (_, (kind, _)) => self.bits(kind.into()),
         };
         let count = self.bits(args.1 as u64);
-        self.answer(dst, Stub::Make, what, above, count, leave);
+        let stub = if matches!(args, (_, 0)) && matches!(made, Make::Object) { Stub::Empty } else { Stub::Make };
+        self.answer(dst, stub, what, above, count, leave);
         self.collects(from + 1);
     }
 
@@ -832,7 +834,7 @@ impl<'a> Lower<'a> {
         let (proto, class) = (self.value(proto), self.value(callee));
         let above = self.put_above(args);
         let all = self.b.ins().bor_imm_u(above, (args.1 as i64) << 48);
-        let object = self.ask(Stub::Construct, proto, class, all);
+        let object = self.ask(Stub::New, proto, class, all);
         let none = self.is(object, bits::HOLE);
         let next = self.b.create_block();
         self.b.ins().brif(none, leave, &[], next, &[]);

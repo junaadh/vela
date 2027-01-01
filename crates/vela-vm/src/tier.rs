@@ -106,6 +106,7 @@ pub mod layout {
     pub const SPARSE: u16 = crate::heap::SPARSE;
     pub const OBJECT: usize = size_of::<ObjectRec>();
     pub const OBJECT_SHAPE: usize = offset_of!(ObjectRec, shape);
+    pub const OBJECT_MADE_FUNC: usize = offset_of!(ObjectRec, made_func);
     pub const OBJECT_START: usize = offset_of!(ObjectRec, start);
     pub const OBJECT_CAPACITY: usize = offset_of!(ObjectRec, capacity);
     /// A site, and in it what its cache found last: with structure `SHAPE` the property is in
@@ -163,10 +164,21 @@ pub mod layout {
     pub const VIEW_KIND: usize = offset_of!(Elements, kind);
     /// The kind of a view that is a `DataView`.
     pub const DATA_VIEW: u8 = crate::heap::buffers::DATA_VIEW;
+    /// A plan of `new` for code ([Context::stored]), its parts, and how many places there are.
+    pub mod stored {
+        pub use crate::heap::plans::stored::*;
+    }
+    /// What code that takes a ready object changes in the heap ([Context::heap]).
+    pub mod taken {
+        pub use crate::heap::taken::*;
+    }
     /// All of them, for what depends on them to say so.
-    pub const ALL: [usize; 45] = [
+    pub const ALL: [usize; 63] = [
         text_at::BLOCK, text_at::BLOCK_START, text_at::BLOCK_SIZE, text_at::BLOCKS, text_at::BYTES, text_at::UNITS, text_at::PROTO,
         text_at::SHAPE, text_at::SLOTS, text_at::METHODS,
+        OBJECT_MADE_FUNC, stored::VALUES_COUNT, taken::ROOT,
+        stored::SIZE, stored::CLASS, stored::PROTO, stored::SHAPE, stored::FUNC, stored::CHAIN_ID, stored::CHAIN_COUNT, stored::FIELDS,
+        stored::ARGUMENTS, stored::VALUES, stored::COUNT, taken::ALLOCATED, taken::TRIGGER, taken::STRESS, taken::BYTES,
         OBJECT_KINDS, OBJECT_LINK, HOST_ONLY as usize, VIEW_TOP as usize, VIEW, VIEW_BASE, VIEW_LEN, VIEW_KIND,
         ARRAY, ARRAY_START, ARRAY_LEN, ARRAY_CAPACITY, ARRAY_FLAGS, OBJECT, OBJECT_SHAPE, OBJECT_START, OBJECT_CAPACITY, SITE, SITE_SHAPE,
         SITE_SLOT, SITE_NEXT, SITE_HOLDER, SITE_CHAIN, SITE_COUNT, SITE_ATOM, OBJECT_WATCHED, ARRAY_PROPS, SHARED_AT, SHARED_SHIFT, ENTRY,
@@ -1450,6 +1462,12 @@ pub struct Context {
     /// Of code of the second compiler that left inside a function put in it: one more than the
     /// instruction it begins at; else 0.
     pub guesser: u64,
+    /// The ready objects: how many, as a `u32`, and their numbers, the last to be taken
+    /// first. And by object, its state. Both stay where they are.
+    pub ready: *mut u32,
+    pub states: *mut u8,
+    /// By place, what `new` may do with a ready object (see [layout::stored]); it stays there.
+    pub stored: *const u8,
 }
 
 impl Context {

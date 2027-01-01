@@ -15,6 +15,7 @@ use super::only::{Did, Place};
 use super::steps::{collect, refuel};
 use super::*;
 use crate::heap::direct::{Direct, Entry};
+use crate::heap::plans::{Does, Key, NO_SOURCES};
 use crate::heap::targets::Target as Known;
 use crate::load::FuncInfo;
 use std::ops::Range;
@@ -549,7 +550,12 @@ extern "C" fn construct(context: *mut Context, proto: u64, class: u64, args: u64
     // SAFETY: as in `unit_at`.
     let (heap, program) = unsafe { (heap(context), program(context)) };
     let (proto, class) = (Val::from_raw(proto), Val::from_raw(class));
+    // SAFETY: the code's own arguments.
+    let args = unsafe { arguments(args) };
     let mut new = || {
+        if let Some(planned) = heap.new_planned(class, proto, args) {
+            return Some(planned);
+        }
         let ctor = heap.ctor(program.pool(), class).filter(|ctor| ctor.plain && heap.direct(ctor.func).is_none())?;
         let info = program.funcs.get(program.is_local_func(ctor.func)? as usize)?.get();
         if info.rest || info.forwarding || info.entry == FuncInfo::LATER {
@@ -557,10 +563,18 @@ extern "C" fn construct(context: *mut Context, proto: u64, class: u64, args: u64
         }
         let root = heap.instance_root(proto).or_else(|| heap.instance_root(heap.instance_proto(proto)))?;
         let object = heap.try_new_object_with(root, heap.shapes.widest(root), ctor.func)?;
-        // SAFETY: the code's own arguments, and the sites of the running program, which stay
-        // as they are for it.
-        let (args, sites) = unsafe { (arguments(args), std::slice::from_raw_parts((*context).sites.cast::<Site>(), (*context).site_count as usize)) };
+        // SAFETY: the sites of the running program, which stay as they are for it.
+        let sites = unsafe { std::slice::from_raw_parts((*context).sites.cast::<Site>(), (*context).site_count as usize) };
         let done = crate::load::stores(program, heap, sites, info.entry, object, |at| Some(args.get(at).copied().unwrap_or(Val::UNDEFINED)));
+        let does = match done {
+            Some(()) => crate::load::plan_of(program, sites, info.entry, ctor.func, root),
+            // One that only stores fails here until its sites have seen it: asked again.
+            None if !crate::load::only_stores(program, info.entry) => Some((Does::Enter { function: ctor.function, func: ctor.func }, NO_SOURCES)),
+            None => None,
+        };
+        if let Some((does, sources)) = does {
+            heap.plan(Key::New { class, proto }, root, does, &sources);
+        }
         if done.is_none() {
             heap.constructing = Some((object, class));
         }
@@ -606,14 +620,25 @@ extern "C" fn construct_super(context: *mut Context, class: u64, this: u64, args
     let mut call = || {
         // The object that `new` made is `this`: nothing else is to be armed.
         heap.constructing.filter(|&(object, _)| object == this && !heap.construct_call)?;
+        // SAFETY: as in `construct`.
+        let args = unsafe { arguments(args) };
+        if heap.super_planned(class, this, args).is_some() {
+            return Some(Val::UNDEFINED);
+        }
+        let shape = heap.shape_of(this)?;
         let ctor = heap.ctor(program.pool(), class).filter(|ctor| class.as_object().is_some() && ctor.plain && heap.direct(ctor.func).is_none())?;
         let info = program.funcs.get(program.is_local_func(ctor.func)? as usize)?.get();
         if info.rest || info.forwarding || info.entry == FuncInfo::LATER {
             return None;
         }
         // SAFETY: as in `construct`.
-        let (args, sites) = unsafe { (arguments(args), std::slice::from_raw_parts((*context).sites.cast::<Site>(), (*context).site_count as usize)) };
+        let sites = unsafe { std::slice::from_raw_parts((*context).sites.cast::<Site>(), (*context).site_count as usize) };
         let done = crate::load::stores(program, heap, sites, info.entry, this, |at| Some(args.get(at).copied().unwrap_or(Val::UNDEFINED)));
+        if done.is_some()
+            && let Some((does, sources)) = crate::load::plan_of(program, sites, info.entry, ctor.func, shape)
+        {
+            heap.plan(Key::Super { class, shape }, shape, does, &sources);
+        }
         Some(if done.is_some() { Val::UNDEFINED } else { ctor.function })
     };
     let call = call();
@@ -2626,6 +2651,7 @@ impl Vm {
         self.reserve(*top + ABOVE);
         let depth = self.frames.len();
         // As many as there is memory for: more may be made on the way.
+        let (ready, states, stored) = self.heap.ready_for_code();
         let (cells, cell_count) = (self.heap.cells.start_mut().cast(), self.heap.cells.room() as u64);
         let regs: *mut u64 = self.regs.as_mut_ptr().cast();
         // SAFETY: the frame is inside the registers.
@@ -2659,6 +2685,9 @@ impl Vm {
             chains: self.heap.chain_counts().cast(),
             shared: self.heap.shared_tables().0,
             written: self.heap.shared_tables().1,
+            ready,
+            states,
+            stored,
             constructing: self.heap.construct_call.into(),
             stubs: functions.stubs.get(),
             slots: slots as u64,

@@ -32,6 +32,7 @@ mod sequence;
 pub(crate) mod direct;
 pub(crate) mod hosted;
 mod mark;
+pub(crate) mod plans;
 mod promise;
 pub(crate) mod record;
 pub(crate) mod date;
@@ -75,6 +76,33 @@ fn block_budget(blocks: usize) -> usize {
 
 #[cfg(test)]
 #[test]
+fn dead_objects_stay_ready_until_a_cycle_has_no_use_for_them() {
+    let mut heap = Heap::default();
+    heap.reset(0);
+    let limit = 1 << 30;
+    let made: Vec<Val> = (0..1000).map(|_| heap.try_new_object().unwrap()).collect();
+    let pages = heap.slots.live_bytes();
+    let (first, kept) = (made[0], made[500]);
+    heap.collect(&[kept], limit).unwrap();
+    // All but the one kept, and those of the last batch that were not taken.
+    assert_eq!(heap.ready.len(), BATCH * 4 - 1);
+    assert_eq!(heap.slots.live_bytes(), pages);
+    // The lowest next, and nothing marks a ready one.
+    assert_eq!(heap.try_new_object(), Some(first));
+    let stale = made[1];
+    heap.collect(&[kept, first, stale], limit).unwrap();
+    // One was taken since: one is worth keeping, the lowest.
+    assert_eq!(heap.ready.len(), 1);
+    assert_eq!(heap.try_new_object(), Some(stale));
+    heap.collect(&[], limit).unwrap();
+    heap.collect(&[], limit).unwrap();
+    assert_eq!(heap.ready.len(), 0);
+    assert_eq!(heap.slots.live_bytes(), pages - BATCH * 4 * READY_SLOTS * size_of::<Val>());
+    assert_eq!(heap.try_new_object(), Some(first));
+}
+
+#[cfg(test)]
+#[test]
 fn the_next_collection_is_due_by_bytes_or_by_strings() {
     let limit = 1 << 30;
     assert_eq!(allocation_budget(0, limit), MIN_TRIGGER);
@@ -110,6 +138,14 @@ pub struct HeapStatistics {
 const FREE: u8 = 0;
 const LIVE: u8 = 1;
 const MARKED: u8 = 2;
+/// An object's record that has a chunk of [READY_SLOTS] values and is in `Heap::ready`: all
+/// that is missing is its structure, who made it and the values. Nothing marks it.
+const READY: u8 = 3;
+
+/// The values a ready object has room for, which is the least a chunk has.
+pub(crate) const READY_SLOTS: usize = 4;
+/// How many are made ready at once.
+const BATCH: usize = 256;
 
 /// Fixed-size records, with a state per slot, in address space reserved once: growing
 /// copies nothing. Slots are used lowest first, as in Go's heap, so the live ones stay
@@ -192,6 +228,52 @@ impl<T: AnyBitPattern> Slab<T> {
         &mut self.items[..self.len]
     }
 
+    /// Where the states are, which is where they stay.
+    pub(crate) fn states_mut(&mut self) -> *mut u8 {
+        self.state.as_mut_ptr()
+    }
+
+    /// `sweep`, where a dead slot that `keeps` says can be used again as it is becomes
+    /// `READY`; those that are so already stay. Writes them to `kept`, which has room for all,
+    /// the highest first, and gives how many are live and how many it wrote.
+    fn sweep_keeping(&mut self, mut keeps: impl FnMut(&T) -> bool, kept: &mut [u32]) -> (usize, usize) {
+        let mut live = 0;
+        let mut count = 0;
+        let kept = &mut kept[..self.len];
+        let mut end = 0;
+        self.free.clear();
+        let slots = self.state[..self.len].iter_mut().zip(&self.items[..self.len]);
+        for (index, (state, item)) in slots.enumerate().rev() {
+            if *state == MARKED {
+                *state = LIVE;
+                live += 1;
+                end = end.max(index + 1);
+                continue;
+            }
+            if *state == READY || (*state == LIVE && keeps(item)) {
+                *state = READY;
+                end = end.max(index + 1);
+                kept[count] = index as u32;
+                count += 1;
+                continue;
+            }
+            *state = FREE;
+            self.free.push(index as u32);
+        }
+        self.len = end;
+        self.free.retain(|&index| (index as usize) < end);
+        (live, count)
+    }
+
+    /// Frees `READY` slots, the highest first, that are not to be kept after all.
+    fn give_up(&mut self, slots: &[u32]) {
+        for &index in slots {
+            self.state[index as usize] = FREE;
+        }
+        // The lowest are taken last: these are higher than those that stayed ready.
+        self.free.splice(0..0, slots.iter().copied());
+    }
+
     /// How many slots there is memory for.
     #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
     pub(crate) fn room(&self) -> usize {
@@ -245,6 +327,102 @@ impl<T: AnyBitPattern> Slab<T> {
         }
         self.len = end;
         live
+    }
+}
+
+/// Where compiled code, which takes ready objects itself, finds what that changes.
+pub(crate) mod taken {
+    use super::Heap;
+    use std::mem::offset_of;
+    pub const ALLOCATED: usize = offset_of!(Heap, allocated);
+    pub const TRIGGER: usize = offset_of!(Heap, trigger);
+    pub const STRESS: usize = offset_of!(Heap, stress);
+    pub const ROOT: usize = offset_of!(Heap, object_root);
+    pub const NO_MADE_FUNC: u32 = super::NO_MADE_FUNC;
+    pub const STATE: u8 = super::LIVE;
+    /// What an object taken counts.
+    pub const BYTES: usize = size_of::<super::ObjectRec>() + super::READY_SLOTS * size_of::<super::Val>();
+}
+
+/// A stack of the indices of `READY` records, filled here and by sweeps, and taken from here
+/// and by compiled code, which knows it only as a count followed by the indices.
+#[derive(Default)]
+struct Ready {
+    stack: Pages<u32>,
+    /// How many were put there since the last collection, with those it left.
+    filled: u32,
+}
+
+impl Ready {
+    #[inline(always)]
+    fn len(&self) -> usize {
+        self.stack.first().map_or(0, |&count| count as usize)
+    }
+
+    /// Empties it, and gives room for `most` indices, for [Ready::set_len] to count.
+    fn emptied(&mut self, most: usize) -> &mut [u32] {
+        if self.stack.is_empty() {
+            self.reserve();
+        }
+        assert!(most < self.stack.len() || self.stack.grow(most + 1), "more records than there is address space for");
+        self.stack[0] = 0;
+        &mut self.stack[1..most + 1]
+    }
+
+    fn set_len(&mut self, count: usize) {
+        self.stack[0] = count as u32;
+    }
+
+    /// Where the count is, with the indices after it.
+    fn start_mut(&mut self) -> *mut u32 {
+        self.stack.as_mut_ptr()
+    }
+
+    #[cold]
+    fn reserve(&mut self) {
+        self.stack = Pages::reserve((1 << 28) + 1, 1 << 12).expect("address space for the heap");
+    }
+
+    fn clear(&mut self) {
+        if self.stack.is_empty() {
+            self.reserve();
+        }
+        self.stack[0] = 0;
+        self.filled = 0;
+    }
+
+    /// Those taken since the last collection.
+    fn used(&self) -> usize {
+        (self.filled as usize).saturating_sub(self.len())
+    }
+
+    fn push(&mut self, index: u32) {
+        if self.stack.is_empty() {
+            self.reserve();
+        }
+        let count = self.len() + 1;
+        assert!(count < self.stack.len() || self.stack.grow(count + 1), "more records than there is address space for");
+        self.stack[count] = index;
+        self.stack[0] = count as u32;
+    }
+
+    #[inline(always)]
+    fn pop(&mut self) -> Option<u32> {
+        let count = self.len();
+        let index = *self.stack.get(count).filter(|_| count != 0)?;
+        self.stack[0] = count as u32 - 1;
+        Some(index)
+    }
+
+    /// The first `count` that were pushed.
+    fn bottom(&self, count: usize) -> &[u32] {
+        &self.stack[1..1 + count]
+    }
+
+    fn drop_bottom(&mut self, count: usize) {
+        let len = self.len();
+        self.stack.copy_within(1 + count..1 + len, 1);
+        self.stack[0] = (len - count) as u32;
     }
 }
 
@@ -1243,6 +1421,7 @@ pub(crate) struct Heap {
     private_atoms: HashSet<u32>,
     /// Collection records, and the record of each `Map` and `Set` store's array id.
     stores: collections::Stores,
+    plans: plans::Plans,
     /// What the collector holds weakly.
     weak: weak::Weak,
     /// Generators' stacks (see `task`).
@@ -1329,6 +1508,8 @@ pub(crate) struct Heap {
     pub(crate) dyn_fn_meta: Vec<FnMeta>,
     /// The id of the first function loaded at runtime, `dyn_fn_meta`'s first.
     pub(crate) dyn_fn_base: u32,
+    /// The objects that are made but for what tells them apart: see [Ready].
+    ready: Ready,
     /// Bytes allocated since the last collection, and the amount that makes one due.
     allocated: usize,
     /// Bytes the last collection left, and all those allocated before it.
@@ -1569,6 +1750,7 @@ impl Heap {
         self.cached_zone = None;
         self.split_parts.clear();
         self.split_cache.clear();
+        self.plans.clear();
         self.for_in_cache.entries.clear();
         self.replace_matches.clear();
         self.text_buf.clear();
@@ -1622,6 +1804,10 @@ impl Heap {
         self.closures.clear();
         self.captured.clear();
         self.objects.clear();
+        if self.objects.items.is_empty() {
+            self.objects.make_room();
+        }
+        self.ready.clear();
         self.arrays.clear();
         self.slots.clear();
         self.shapes.reset();
@@ -2503,6 +2689,7 @@ impl Heap {
         // The place of a closure that is freed may be another's.
         self.unit_methods = [Val::UNINIT; 2];
         self.stores.forget_memo();
+        self.plans.collected();
         self.lapsed.1.clear();
         self.collections += 1;
         let mut work = roots.to_vec();
@@ -2571,7 +2758,14 @@ impl Heap {
         let buffers = &mut self.buffers;
         let links = &mut self.links;
         let free_proxies = &mut self.free_proxies;
-        let objects = self.objects.sweep(|rec| {
+        let ready = &mut self.ready;
+        // As many as were taken since the last collection are worth keeping.
+        let used = ready.used();
+        let room = ready.emptied(self.objects.len);
+        let keeps = |rec: &ObjectRec| {
+            if rec.is_only_object() && rec.capacity == READY_SLOTS as u32 && rec.watched == 0 && rec.instances == NO_SHAPE && rec.class_call == NO_CLASS_CALL {
+                return true;
+            }
             slots.release(rec.start, rec.capacity);
             if rec.is_generator() {
                 tasks.release(rec.task);
@@ -2583,7 +2777,22 @@ impl Heap {
                 Kind::Proxy => free_proxies.push(number),
                 Kind::Class => {}
             });
-        });
+            false
+        };
+        let (objects, count) = self.objects.sweep_keeping(keeps, room);
+        ready.set_len(count);
+        // Those more than that, the highest, give their chunks back.
+        let spare = ready.len().saturating_sub(used + used / 10);
+        if spare != 0 {
+            let slots = &mut self.slots;
+            let given = ready.bottom(spare);
+            for &index in given {
+                slots.release(self.objects.items[index as usize].start, READY_SLOTS as u32);
+            }
+            self.objects.give_up(given);
+            ready.drop_bottom(spare);
+        }
+        ready.filled = ready.len() as u32;
         live += (self.proxies.len() - self.free_proxies.len()) * size_of::<ProxyRec>();
         live += self.tasks.bytes();
         live += self.promises.bytes();
@@ -2617,6 +2826,8 @@ impl Heap {
         live += self.shapes.count() * SHAPE_BYTES;
         // Storage still held by live objects.
         live += self.units.live_bytes() + self.bytes.live_bytes() + self.captured.live_bytes() + self.slots.live_bytes();
+        // What is ready holds nothing.
+        live -= self.ready.len() * READY_SLOTS * size_of::<Val>();
 
         if live > limit {
             return Err(RunError::HeapLimit);
@@ -2801,6 +3012,11 @@ impl Heap {
 
     /// `{}`, with room for `capacity` properties before it must grow.
     pub(crate) fn new_object(&mut self, capacity: usize) -> Result<Val, RunError> {
+        if capacity <= READY_SLOTS
+            && let Some(object) = self.try_new_object_with(self.object_root, capacity as u32, NO_MADE_FUNC)
+        {
+            return Ok(object);
+        }
         let (start, capacity) = self.slots.alloc(capacity)?;
         let index = self.objects.alloc(ObjectRec::new(self.object_root, start, capacity, NO_MADE_FUNC));
         self.allocated += size_of::<ObjectRec>() + capacity as usize * size_of::<Val>();
@@ -3169,6 +3385,17 @@ impl Heap {
     #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
     #[inline(always)]
     pub(crate) fn try_new_object_with(&mut self, shape: u32, capacity: u32, made_func: u32) -> Option<Val> {
+        if capacity as usize <= READY_SLOTS {
+            if self.ready.len() == 0 {
+                self.refill();
+            }
+            let index = self.ready.pop()?;
+            let rec = self.objects.items.get_mut(index as usize)?;
+            (rec.shape, rec.made_func) = (shape, made_func);
+            *self.objects.state.get_mut(index as usize)? = LIVE;
+            self.allocated += size_of::<ObjectRec>() + READY_SLOTS * size_of::<Val>();
+            return Some(Val::object(index));
+        }
         let slab = &self.objects;
         if slab.full() {
             return None;
@@ -3179,6 +3406,31 @@ impl Heap {
         let index = self.objects.try_alloc(ObjectRec::new(shape, start, capacity, made_func))?;
         self.allocated += size_of::<ObjectRec>() + capacity as usize * size_of::<Val>();
         Some(Val::object(index))
+    }
+
+    /// Makes a batch of objects ready, the lowest of them to be taken first. Fewer, or none,
+    /// when there is no room.
+    #[cold]
+    #[inline(never)]
+    fn refill(&mut self) {
+        let mut made = [0; BATCH];
+        let mut count = 0;
+        while count < BATCH {
+            let Ok((start, capacity)) = self.slots.alloc(READY_SLOTS) else { break };
+            let index = self.objects.alloc(ObjectRec::new(NO_SHAPE, start, capacity, NO_MADE_FUNC));
+            self.objects.state[index as usize] = READY;
+            made[count] = index;
+            count += 1;
+        }
+        for &index in made[..count].iter().rev() {
+            self.ready.push(index);
+        }
+        self.ready.filled += count as u32;
+    }
+
+    /// The ready objects, their states and the plans, for compiled code (see [taken]).
+    pub(crate) fn ready_for_code(&mut self) -> (*mut u32, *mut u8, *const u8) {
+        (self.ready.start_mut(), self.objects.states_mut(), self.plans.stored())
     }
 
     /// The interned name for computed key `key` (ToPropertyKey).
@@ -8001,6 +8253,11 @@ impl Heap {
         let start = rec.start as usize;
         self.slots.data[start..start + slots.len()].copy_from_slice(slots);
         Ok(true)
+    }
+
+    /// The structure of `value`, an object.
+    pub(crate) fn shape_of(&self, value: Val) -> Option<u32> {
+        Some(self.objects.get(value.as_object()?)?.shape)
     }
 
     /// The empty structure of `proto`'s instances, when `new` made one already.

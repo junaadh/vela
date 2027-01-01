@@ -23,6 +23,8 @@ use vela_ir::{
     Block, Case, Function, Instruction, Loc, Module, NumericOp, Op, Reg, Shown, Target, Terminator, Type,
 };
 
+use crate::cache::Chain;
+use crate::heap::plans::{Does, NO_SOURCES, Source, Sources};
 use crate::{Fault, RunError, atoms::AtomTable, heap::FnName, immediate, room, switch, value::{MAX_SHORT, Units}};
 use crate::snapshot::{Reader, Writer, flags, insns, word};
 use crate::value::{ARRAY_STRING, ATOM_NAMES, EMPTY, OBJECT_STRING, Str, TYPE_NAME_IDS, TYPE_NAMES};
@@ -3519,6 +3521,62 @@ pub(crate) fn stores(program: &crate::Program, heap: &mut crate::heap::Heap, sit
         heap.set_cached(object, sites.get(site as usize)?.ic, value)?;
     }
     Some(())
+}
+
+/// Whether the function at `entry` is one [stores] does.
+pub(crate) fn only_stores(program: &crate::Program, entry: u32) -> bool {
+    matches!(program.code.get(entry as usize).map(|insn| insn.get()), Some(Insn::This { stores, .. }) if stores >= 0)
+}
+
+/// What [stores] did to an object that had structure `from`, as one step for the next one, when
+/// every store of it added a field.
+pub(crate) fn plan_of(program: &crate::Program, sites: &[Site], entry: u32, func: u32, from: u32) -> Option<(Does, Sources)> {
+    let entry = entry as usize;
+    let Insn::This { stores, skip, .. } = program.code.get(entry)?.get() else {
+        return None;
+    };
+    let start = entry + 1 + usize::from(skip);
+    let mut body = program.code.get(start..start + usize::try_from(stores).ok()?)?.iter();
+    let (mut shape, mut chain, mut first, mut len) = (from, Chain::ALWAYS, 0, 0);
+    let mut sources = NO_SOURCES;
+    while let Some(insn) = body.next() {
+        let mut insn = insn.get();
+        let made = match insn {
+            Insn::Int { value, .. } => Some(Source::Value(crate::Val::int(value))),
+            Insn::Num { value, .. } => Some(Source::Value(crate::Val::num(*program.nums.get(value as usize)?))),
+            Insn::Str { value, .. } => Some(Source::Value(program.string_constant(value)?)),
+            Insn::ShortStr { units, .. } => Some(Source::Value(crate::Val::short(crate::value::Short::from_padded(units)))),
+            Insn::Bool { value, .. } => Some(Source::Value(crate::Val::bool(value))),
+            Insn::Null { .. } => Some(Source::Value(crate::Val::NULL)),
+            Insn::Undef { .. } => Some(Source::Value(crate::Val::UNDEFINED)),
+            Insn::NewObject { .. } => Some(Source::Object),
+            Insn::NewArray { .. } => Some(Source::Array),
+            _ => None,
+        };
+        if made.is_some() {
+            insn = body.next()?.get();
+        }
+        let (Insn::SetProp { src, site } | Insn::DefineProp { src, site }) = insn else { return None };
+        let ic = sites.get(site as usize)?.ic;
+        let value = made.unwrap_or(Source::Argument(src));
+        if ic.shape != shape {
+            return None;
+        }
+        // A second store of a field it added: only the last value shows.
+        if ic.next == shape {
+            *sources.get_mut(..len)?.get_mut(ic.slot.checked_sub(first)? as usize)? = value;
+            continue;
+        }
+        if len == 0 {
+            (first, chain) = (ic.slot, ic.chain);
+        }
+        if ic.slot != first + len as u32 || ic.chain != chain {
+            return None;
+        }
+        *sources.get_mut(len)? = value;
+        (shape, len) = (ic.next, len + 1);
+    }
+    Some((Does::Store { func, shape, chain, at: first, len: u8::try_from(len).ok()? }, sources))
 }
 
 /// Counts, in `This::stores`, the instructions of a function that is `this.a = p; this.b = 0;

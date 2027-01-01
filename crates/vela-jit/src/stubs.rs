@@ -44,6 +44,11 @@ pub(crate) enum Stub {
     TypedWrite,
     /// One unit of a string, which asks [Helpers::unit_at] for all that is not usual.
     Unit,
+    /// `new` of a class that only stores, with a ready object; all else as [Helpers::construct]
+    /// has it, and of the same things.
+    New,
+    /// `{}`, with a ready object; or as [Helpers::make] has it.
+    Empty,
     // The runtime's, as [Helpers] says:
     LookUp,
     CallOther,
@@ -63,7 +68,6 @@ pub(crate) enum Stub {
     Rest,
     Element,
     SetElement,
-    Construct,
     Constructed,
     SuperProperty,
     DefineProperty,
@@ -86,13 +90,13 @@ pub(crate) enum Stub {
 }
 
 /// Those that are written here, in order.
-pub(crate) const WRITTEN: [Stub; 11] = [Stub::Shim, Stub::Read, Stub::Write, Stub::Define, Stub::Low, Stub::Enter, Stub::EnterOther, Stub::Same, Stub::TypedRead, Stub::TypedWrite, Stub::Unit];
+pub(crate) const WRITTEN: [Stub; 13] = [Stub::Shim, Stub::Read, Stub::Write, Stub::Define, Stub::Low, Stub::Enter, Stub::EnterOther, Stub::Same, Stub::TypedRead, Stub::TypedWrite, Stub::Unit, Stub::New, Stub::Empty];
 
 impl Stub {
     /// Where [Helpers] has it, when it is one of the runtime's.
     pub(crate) fn of_runtime(self) -> Option<usize> {
         Some(match self {
-            Self::Shim | Self::Read | Self::Write | Self::Define | Self::Low | Self::Enter | Self::EnterOther | Self::Same | Self::TypedRead | Self::TypedWrite | Self::Unit => return None,
+            Self::Shim | Self::Read | Self::Write | Self::Define | Self::Low | Self::Enter | Self::EnterOther | Self::Same | Self::TypedRead | Self::TypedWrite | Self::Unit | Self::New | Self::Empty => return None,
             Self::LookUp => offset_of!(Helpers, look_up),
             Self::CallOther => offset_of!(Helpers, call_other),
             Self::Getter => offset_of!(Helpers, getter),
@@ -111,7 +115,6 @@ impl Stub {
             Self::Rest => offset_of!(Helpers, rest),
             Self::Element => offset_of!(Helpers, element),
             Self::SetElement => offset_of!(Helpers, set_element),
-            Self::Construct => offset_of!(Helpers, construct),
             Self::Constructed => offset_of!(Helpers, constructed),
             Self::SuperProperty => offset_of!(Helpers, super_property),
             Self::DefineProperty => offset_of!(Helpers, define_property),
@@ -236,6 +239,8 @@ pub(crate) fn write(stub: Stub, isa: &dyn TargetIsa, func: &mut Function, contex
         Stub::TypedRead => lower.stub_typed_read(&args),
         Stub::TypedWrite => lower.stub_typed_write(&args),
         Stub::Unit => lower.stub_unit(&args),
+        Stub::New => lower.stub_new(&args),
+        Stub::Empty => lower.stub_empty(&args),
         Stub::Low => {
             let none = lower.b.create_block();
             let low = lower.to_int32(Side::Boxed(args[1]), none);
@@ -482,6 +487,148 @@ impl Lower<'_> {
         let then = self.field(ic, layout::IC_COUNT);
         let same = self.b.ins().icmp(IntCC::Equal, now, then);
         self.go_on_if(same, none);
+    }
+
+    /// Of [Stub::New]: the context, the `prototype`, the class, and where the arguments are with
+    /// how many in the high 16 bits. All that may refuse is asked before anything is taken.
+    fn stub_new(&mut self, args: &[Value]) {
+        let &[given, proto, class, all] = args else { return };
+        let none = self.b.create_block();
+        self.b.set_cold_block(none);
+
+        let ready = self.field_of_context(offset_of!(Context, ready));
+        let count = self.field(ready, 0);
+        let some = self.b.ins().icmp_imm_u(IntCC::NotEqual, count, 0);
+        self.go_on_if(some, none);
+        let high = self.b.ins().ushr_imm_u(class, 32);
+        let hash = self.b.ins().bxor(class, high);
+        let place = self.b.ins().band_imm_u(hash, layout::stored::COUNT as i64 - 1);
+        let quick = self.field_of_context(offset_of!(Context, stored));
+        let quick = self.item(quick, place, layout::stored::SIZE);
+        let asked = self.load(quick, layout::stored::CLASS);
+        let same = self.b.ins().icmp(IntCC::Equal, asked, class);
+        self.go_on_if(same, none);
+        let asked = self.load(quick, layout::stored::PROTO);
+        let same = self.b.ins().icmp(IntCC::Equal, asked, proto);
+        self.go_on_if(same, none);
+        let fields = self.field(quick, layout::stored::FIELDS);
+        let planned = self.b.ins().icmp_imm_u(IntCC::NotEqual, fields, 0);
+        self.go_on_if(planned, none);
+        // A constructor that stores nothing asks nothing of the prototypes: its chain holds.
+        let chain = self.field(quick, layout::stored::CHAIN_ID);
+        let chains = self.field_of_context(offset_of!(Context, chains));
+        let chain = self.item(chains, chain, calls::CHAIN);
+        let now = self.field(chain, calls::CHAIN_COUNT);
+        let then = self.field(quick, layout::stored::CHAIN_COUNT);
+        let same = self.b.ins().icmp(IntCC::Equal, now, then);
+        self.go_on_if(same, none);
+
+        let shape = self.field(quick, layout::stored::SHAPE);
+        let func = self.field(quick, layout::stored::FUNC);
+        let (index, record) = self.take_ready(ready, count, shape, func);
+
+        // The values, all of which are written before anything can collect.
+        let start = self.field(record, layout::OBJECT_START);
+        let eight = self.b.ins().ishl_imm_u(start, 3);
+        let values = self.field_of_context(offset_of!(Context, values));
+        let values = self.b.ins().iadd(values, eight);
+        let arguments = self.field(quick, layout::stored::ARGUMENTS);
+        let above = self.b.ins().band_imm_u(all, (1 << 48) - 1);
+        let count = self.b.ins().ushr_imm_u(all, 48);
+        let done = self.b.create_block();
+        for field in 0..layout::stored::VALUES_COUNT {
+            let more = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThan, fields, field as i64 + 1);
+            self.go_on_if(more, done);
+            let known = self.load(quick, layout::stored::VALUES + field * 8);
+            let bit = self.b.ins().band_imm_u(arguments, 1 << field);
+            let (argument, constant, store) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+            let value = self.b.append_block_param(store, I64);
+            self.b.ins().brif(bit, argument, &[], constant, &[]);
+            self.b.switch_to_block(constant);
+            self.b.ins().jump(store, &[BlockArg::Value(known)]);
+            self.b.switch_to_block(argument);
+            let (given_one, missing) = (self.b.create_block(), self.b.create_block());
+            let has = self.b.ins().icmp(IntCC::UnsignedLessThan, known, count);
+            self.b.ins().brif(has, given_one, &[], missing, &[]);
+            self.b.switch_to_block(given_one);
+            let at = self.item(above, known, 8);
+            let passed = self.load(at, 0);
+            self.b.ins().jump(store, &[BlockArg::Value(passed)]);
+            self.b.switch_to_block(missing);
+            let undefined = self.bits(bits::UNDEFINED);
+            self.b.ins().jump(store, &[BlockArg::Value(undefined)]);
+            self.b.switch_to_block(store);
+            self.store(value, values, field * 8);
+        }
+        self.b.ins().jump(done, &[]);
+        self.b.switch_to_block(done);
+
+        let undefined = self.bits(bits::UNDEFINED);
+        self.store(undefined, given, offset_of!(Context, constructor));
+        self.taken(given, index);
+
+        self.b.switch_to_block(none);
+        let made = self.ask_at(offset_of!(Context, helpers), offset_of!(Helpers, construct), proto, class, all);
+        self.gives(made);
+    }
+
+    /// Of [Stub::Empty]: as [Helpers::make] of an object, which has no values.
+    fn stub_empty(&mut self, args: &[Value]) {
+        let &[given, what, from, count] = args else { return };
+        let none = self.b.create_block();
+        self.b.set_cold_block(none);
+        let ready = self.field_of_context(offset_of!(Context, ready));
+        let left = self.field(ready, 0);
+        let some = self.b.ins().icmp_imm_u(IntCC::NotEqual, left, 0);
+        self.go_on_if(some, none);
+        let heap = self.load(given, offset_of!(Context, heap));
+        let shape = self.field(heap, layout::taken::ROOT);
+        let func = self.bits(layout::taken::NO_MADE_FUNC.into());
+        let (index, _) = self.take_ready(ready, left, shape, func);
+        self.taken(given, index);
+        self.b.switch_to_block(none);
+        let made = self.ask_at(offset_of!(Context, helpers), offset_of!(Helpers, make), what, from, count);
+        self.gives(made);
+    }
+
+    /// Takes the next of the `count` ready objects, which is more than none: its number and its
+    /// record. It is live, with `shape` and `func`; [Self::taken] has to follow, with no way out
+    /// in between.
+    fn take_ready(&mut self, ready: Value, count: Value, shape: Value, func: Value) -> (Value, Value) {
+        let trusted = MemFlagsData::trusted();
+        let four = self.b.ins().ishl_imm_u(count, 2);
+        let last = self.b.ins().iadd(ready, four);
+        let index = self.field(last, 0);
+        let rest = self.b.ins().iadd_imm_s(count, -1);
+        self.b.ins().istore32(trusted, rest, ready, 0);
+        let objects = self.field_of_context(offset_of!(Context, objects));
+        let record = self.item(objects, index, layout::OBJECT);
+        self.b.ins().istore32(trusted, shape, record, layout::OBJECT_SHAPE as i32);
+        self.b.ins().istore32(trusted, func, record, layout::OBJECT_MADE_FUNC as i32);
+        let states = self.field_of_context(offset_of!(Context, states));
+        let state = self.b.ins().iadd(states, index);
+        let live = self.bits(layout::taken::STATE.into());
+        self.b.ins().istore8(trusted, live, state, 0);
+        (index, record)
+    }
+
+    /// Counts object `index`, just taken, and answers with it.
+    fn taken(&mut self, given: Value, index: Value) {
+        let trusted = MemFlagsData::trusted();
+        // As [vela_vm::tier::Context::due] has it after the runtime made one.
+        let heap = self.load(given, offset_of!(Context, heap));
+        let allocated = self.load(heap, layout::taken::ALLOCATED);
+        let allocated = self.b.ins().iadd_imm_s(allocated, layout::taken::BYTES as i64);
+        self.store(allocated, heap, layout::taken::ALLOCATED);
+        let trigger = self.load(heap, layout::taken::TRIGGER);
+        let over = self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, allocated, trigger);
+        let over = self.b.ins().uextend(I64, over);
+        let stress = self.b.ins().uload8(I64, trusted, heap, layout::taken::STRESS as i32);
+        let due = self.b.ins().bor(over, stress);
+        self.store(due, given, offset_of!(Context, due));
+        let top = self.bits(bits::OBJECT_TOP << bits::OBJECT_SHIFT);
+        let object = self.b.ins().bor(top, index);
+        self.gives(object);
     }
 
     /// Of [Stub::Read]: the context, the value, and the site.
