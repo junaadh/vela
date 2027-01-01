@@ -557,7 +557,7 @@ You can look at each step:
 ```sh
 vela dump ir app.ts          # the intermediate code
 vela dump bytecode app.ts    # the bytecode
-vela dump native app.ts      # what machine code leaves to the interpreter
+vela dump native app.ts      # what has no machine code yet
 ```
 
 | Crate | Role |

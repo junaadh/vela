@@ -257,7 +257,7 @@ enum Form {
     Ir,
     /// What the interpreter runs.
     Bytecode,
-    /// The functions that machine code cannot run alone, and what in them needs the interpreter.
+    /// The functions that have no machine code for all they do, and what in them has none.
     #[cfg(feature = "jit")]
     Native,
 }
@@ -1325,6 +1325,15 @@ fn run(
     if matches!(action, Action::Run(_)) {
         keep_code(&mut rt, Some(&compile.file));
     }
+    #[cfg(feature = "jit")]
+    if matches!(action, Action::Dump(Form::Native)) {
+        let graph = rt.graph(&std::path::absolute(&compile.file)?, &[])?;
+        for problem in &graph.problems {
+            eprintln!("{}\n", vela::diagnostic::render(&**problem, style));
+        }
+        print!("{}", left_out(&rt.left_out(&graph.modules)?));
+        return Ok(0);
+    }
     let compiled = match action {
         Action::Run(_) => rt.compile_to_run(&compile.file),
         Action::Dump(_) => rt.compile(&compile.file),
@@ -1368,30 +1377,21 @@ fn run(
         }
         Action::Dump(Form::Ir) => print!("{}", vela_ir::text::print(&compiled.into_module())),
         Action::Dump(Form::Bytecode) => print!("{}", vela::Program::new(compiled.into_module())?.disassemble()),
-        // Its functions are not in the program: it is loaded as `require` loads a file.
         #[cfg(feature = "jit")]
-        Action::Dump(Form::Native) if compiled.entry_commonjs => {
-            return Err(format!("vela dump native does not read CommonJS files yet: {}", compile.file.display()).into());
-        }
-        #[cfg(feature = "jit")]
-        Action::Dump(Form::Native) => print!("{}", left_out(&vela::Program::new(compiled.into_module())?.left_out())),
+        Action::Dump(Form::Native) => unreachable!("it is done before"),
     }
     Ok(0)
 }
 
-/// What `vela dump native` prints: each of the program's functions that needs the interpreter, and
+/// What `vela dump native` prints: each of the program's functions with something that has no machine code, and
 /// under it the instructions that do, with the lines they are on. Of Vela's own library, how many.
 #[cfg(feature = "jit")]
-fn left_out(functions: &[vela::LeftOut]) -> String {
+pub(crate) fn left_out((functions, library): &(Vec<vela::LeftOut>, usize)) -> String {
     use std::collections::{BTreeMap, BTreeSet};
     use std::fmt::Write;
-    let (mut text, mut library) = (String::new(), 0);
+    let mut text = String::new();
     for left in functions {
-        let file = left.place.as_ref().and_then(|(file, ..)| file.strip_prefix("file://"));
-        let Some(file) = file else {
-            library += 1;
-            continue;
-        };
+        let file = left.place.as_ref().map(|(file, ..)| file.strip_prefix("file://").unwrap_or(file)).unwrap_or_default();
         // What an instruction was made for, and not written as, has no line.
         let mut lines = BTreeMap::<&str, BTreeSet<u32>>::new();
         for (instruction, place) in &left.instructions {
@@ -1409,10 +1409,10 @@ fn left_out(functions: &[vela::LeftOut]) -> String {
         }
     }
     if text.is_empty() {
-        text.push_str("Machine code can run all functions of the program's modules.\n");
+        text.push_str("There is machine code for all of the program's functions.\n");
     }
-    if library > 0 {
-        let _ = writeln!(text, "And {library} functions of Vela's own library need the interpreter.");
+    if *library > 0 {
+        let _ = writeln!(text, "And {library} functions of Vela's own library have no machine code for all they do.");
     }
     text
 }

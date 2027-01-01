@@ -92,8 +92,11 @@ export type Level = 'none' | 'speed' | 'size';
 export interface Optimize {
   /** `whole` links the runtime, the machine code and the C into one executable. `separate` if not said. */
   readonly link?: 'whole' | 'separate';
-  /** Make machine code when building: in release unless said otherwise. */
-  readonly native?: boolean;
+  /**
+   * Make machine code when building: in release unless said otherwise. With `only`, a program that
+   * is not all machine code is not built. The interpreter is still in the executable.
+   */
+  readonly native?: boolean | 'only';
   /** For C: `speed` in release and `none` otherwise, unless said here. */
   readonly level?: Level;
   /** Optimize a C library as a whole. */
@@ -244,7 +247,7 @@ export interface PlannedExecutable {
   readonly include: readonly string[];
   readonly conditions: readonly string[];
   readonly nodeOptions: string | null;
-  readonly native: boolean;
+  readonly native: boolean | 'only';
   /** `optimize.link` is `whole`. */
   readonly whole: boolean;
 }
@@ -499,7 +502,7 @@ class Reader {
     return steps;
   }
 
-  executables(value: unknown, native: boolean, whole: boolean): Task[] {
+  executables(value: unknown, native: boolean | 'only', whole: boolean): Task[] {
     const executables: Task[] = [];
     const entries = this.entries(value, 'executables');
     for (let i = 0; i < entries.length; i++) {
@@ -950,9 +953,11 @@ export async function plan(build: unknown, asked: Asked): Promise<Plan> {
   const defaults = reader.fields(asked.workspace.defaults, "the workspace's defaults", OPTIMIZE);
   const optimize: Fields = { ...defaults, ...reader.fields(sections.optimize, 'optimize', OPTIMIZE) };
   if (optimize.link !== undefined && optimize.link !== 'whole' && optimize.link !== 'separate') reader.wrong('optimize.link is one of whole, separate');
-  if (optimize.native !== undefined && typeof optimize.native !== 'boolean') reader.wrong('optimize.native is not true or false');
+  const { native = asked.release } = optimize;
+  const makes = native === true || native === 'only' ? native : false;
+  if (typeof native !== 'boolean' && native !== 'only') reader.wrong('optimize.native is one of true, false, only');
   const steps = reader.steps(sections.steps, folders);
-  const executables = reader.executables(sections.executables, optimize.native === undefined ? asked.release : optimize.native === true, optimize.link === 'whole');
+  const executables = reader.executables(sections.executables, makes, optimize.link === 'whole');
   const generate = reader.generate(sections.generate, options.text !== null, folders);
   reader.compiling(optimize, 'optimize');
   const compiling = { level: optimize.level ?? (asked.release ? 'speed' : 'none'), lto: optimize.lto, strip: optimize.strip };

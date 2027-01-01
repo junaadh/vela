@@ -435,7 +435,7 @@ class Run {
     for (let i = 0; i < task.include.length; i++) ArrayPrototypePush(args, `--include=${task.include[i]}`);
     for (let i = 0; i < task.conditions.length; i++) ArrayPrototypePush(args, `--conditions=${task.conditions[i]}`);
     if (task.nodeOptions !== null) ArrayPrototypePush(args, `--node-options=${task.nodeOptions}`);
-    if (task.native) ArrayPrototypePush(args, '--native');
+    if (task.native) ArrayPrototypePush(args, task.native === 'only' ? '--native=only' : '--native');
     if (task.whole) ArrayPrototypePush(args, '--link-whole');
     // A release leaves out what the options make unreachable.
     if (this.plan.given.mode === 'release') ArrayPrototypePush(args, '--constant-options');

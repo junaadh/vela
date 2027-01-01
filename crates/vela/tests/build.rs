@@ -104,6 +104,7 @@ fn what_is_wrong_in_a_build_file_is_told_before_anything_is_built() {
         ("{ executables: { a: { main: 'main.ts', output: 'x' }, b: { main: 'main.ts', output: 'x' } } }", &[], "executables.b and executables.a have the same output, x"),
         ("{ executables: { a: { main: 'main.ts' } } }", &["c"], "there is no executable c: there are a"),
         ("{ extends: 5 }", &[], "extends is not a list of texts"),
+        ("{ executables: { a: { main: 'main.ts' } }, optimize: { native: 'all' } }", &[], "optimize.native is one of true, false, only"),
         ("{}", &[], "it names no executables"),
         ("{ options: { mode: true } }", &[], "options.mode: an option cannot have this name"),
         ("{ options: { a: [] } }", &[], "options.a is not"),
@@ -252,6 +253,17 @@ fn what_is_wrong_in_steps_is_all_told_before_anything_runs() {
         assert!(said.contains(&format!("build.ts: {problem}")), "{problem}: {said}");
     }
     assert!(!dir.join("log").exists() && !dir.join(".vela").exists() && !dir.join("dist").exists());
+}
+
+/// `native: 'only'` refuses a program that is not all machine code, which none is as yet.
+#[cfg(feature = "jit")]
+#[test]
+fn a_build_file_can_ask_for_machine_code_only() {
+    let dir = folder("only", &[("package.json", MANIFEST), ("main.ts", "export function* each() {\n  yield 1;\n}\n")]);
+    defined(&dir, "{ executables: { a: { main: 'main.ts' } }, optimize: { native: 'only' } }");
+    let said = refused(&dir, &["build"]);
+    assert!(said.contains("not all of it has machine code") && said.contains("main.ts:2"), "{said}");
+    assert!(!dir.join("dist/a").exists());
 }
 
 #[test]

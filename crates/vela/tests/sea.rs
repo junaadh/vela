@@ -251,6 +251,17 @@ fn a_program_can_have_the_machine_code_of_its_loops() {
     }
 }
 
+/// With `--native=only` a program that is not all machine code is not built, and what has none is said.
+#[cfg(feature = "jit")]
+#[test]
+fn a_program_that_is_not_all_machine_code_can_be_refused() {
+    let dir = folder("only", &[("main.ts", "import './each.cjs';"), ("each.cjs", "exports.each = function* each() {\n  yield 1;\n};")]);
+    let refused = vela(&dir, &["build", "main.ts", "-o", "tool", "--native=only"]);
+    let said = text(&refused.stderr);
+    assert!(!refused.status.success() && !dir.join("tool").exists(), "{refused:?}");
+    assert!(said.contains("tool is not built") && said.contains("each.cjs:2"), "{said}");
+}
+
 #[test]
 fn a_program_has_its_command_line_and_environment_to_itself() {
     let main = "const { Worker, isMainThread } = require('worker_threads');

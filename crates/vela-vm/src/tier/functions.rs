@@ -1138,7 +1138,7 @@ impl Region {
 }
 
 /// What of a function compiled code leaves to the interpreter ([Program::left_out]).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LeftOut {
     /// Its name, or nothing.
     pub function: String,
@@ -1336,15 +1336,20 @@ impl Program {
     /// lowered yet is not looked at, and an instruction that is compiled can still leave, for
     /// operands it has no way for.
     pub fn left_out(&self) -> Vec<LeftOut> {
+        self.left_out_from(&self.sites, 0, |func| self.fn_meta.get(func))
+    }
+
+    /// [Program::left_out] of the functions from number `first` on.
+    fn left_out_from<'a>(&'a self, sites: &[Site], first: usize, meta: impl Fn(usize) -> Option<&'a crate::heap::FnMeta>) -> Vec<LeftOut> {
         let mut all = Vec::new();
-        for (func, info) in self.funcs.iter().enumerate() {
+        for (func, info) in self.funcs.iter().enumerate().skip(first) {
             let info = info.get();
             let entry = info.entry as usize;
             if info.entry == FuncInfo::LATER || matches!(self.insn(entry), None | Some(Insn::Undecoded {})) {
                 continue;
             }
             let place = |pc: usize| self.frame(pc).map(|frame| (frame.file, frame.line, frame.column));
-            let instructions = match Region::of_function(self, &self.sites, info, |_| None) {
+            let instructions = match Region::of_function(self, sites, info, |_| None) {
                 Some(region) => {
                     let left = region.steps.iter().filter(|step| step.op == Op::Leave);
                     let named = |step: &Step| {
@@ -1358,7 +1363,7 @@ impl Program {
                 None => vec![("function".to_string(), None)],
             };
             if !instructions.is_empty() {
-                let name = self.fn_meta.get(func).map(|meta| String::from_utf16_lossy(meta.name.units(self.pool().units))).unwrap_or_default();
+                let name = meta(func).map(|meta| String::from_utf16_lossy(meta.name.units(self.pool().units))).unwrap_or_default();
                 all.push(LeftOut { function: name, place: place(entry), instructions });
             }
         }
@@ -1401,16 +1406,35 @@ impl Vm {
         late: Option<Box<dyn vela_ir::FunctionSource>>,
         shares: Option<vela_ir::Shares>,
     ) -> Result<Vec<Region>, RunError> {
+        self.look_at_loaded(program, host, (module, prelude_globals, late, shares), |program, _, sites, code, first| program.regions_in(sites, code, first))
+    }
+
+    /// [Program::left_out] of a file that a program loads while it runs, as [Vm::regions_of_loaded].
+    pub fn left_out_of_loaded(&mut self, program: &Program, host: &dyn Host, module: vela_ir::Module, prelude_globals: u32, late: Option<Box<dyn vela_ir::FunctionSource>>, shares: Option<vela_ir::Shares>) -> Result<Vec<LeftOut>, RunError> {
+        self.look_at_loaded(program, host, (module, prelude_globals, late, shares), |program, heap, sites, _, first| {
+            program.left_out_from(sites, first, |func| heap.fn_meta(program.pool(), program.func_base + func as u32))
+        })
+    }
+
+    /// Loads a file with all its functions, and gives what `look` finds in the code and the functions
+    /// that each program got by it.
+    fn look_at_loaded<T>(
+        &mut self,
+        program: &Program,
+        host: &dyn Host,
+        (module, prelude_globals, late, shares): (vela_ir::Module, u32, Option<Box<dyn vela_ir::FunctionSource>>, Option<vela_ir::Shares>),
+        look: impl Fn(&Program, &Heap, &[Site], std::ops::Range<usize>, usize) -> Vec<T>,
+    ) -> Result<Vec<T>, RunError> {
         let sizes = |vm: &Self| -> Vec<(usize, usize)> { [program].into_iter().chain(vm.dynamic_programs.iter().map(|program| &**program)).map(|program| (program.filled.get(), program.funcs.len())).collect() };
         let before = sizes(self);
         self.load_dynamic_module(program, host, module, prelude_globals, late, shares)?;
         self.compile_all_late(program, host);
         let programs = [program].into_iter().chain(self.dynamic_programs.iter().map(|program| &**program));
-        let regions = programs.enumerate().flat_map(|(at, program)| {
+        let found = programs.enumerate().flat_map(|(at, program)| {
             let (code, funcs) = before.get(at).copied().unwrap_or_default();
-            program.regions_in(&self.sites, code..program.filled.get(), funcs)
+            look(program, &self.heap, &self.sites, code..program.filled.get(), funcs)
         });
-        Ok(regions.collect())
+        Ok(found.collect())
     }
 
     /// Functions `which` were added to `program`, or it is about to start.

@@ -806,25 +806,55 @@ impl Rt {
                 regions.extend(program.regions());
             }
         }
-        regions.extend(self.required_regions(roots).unwrap_or_default());
+        let required = self.look_at_required(roots, |vm, program, made| vm.regions_of_loaded(program, &self.host, made.module, made.prelude_globals, made.late, made.shares));
+        // One that does not compile says so when it is loaded.
+        regions.extend(required.into_iter().flatten().flat_map(Result::unwrap_or_default));
         regions
     }
 
-    /// What can be compiled of the CommonJS files `paths`, as a program that runs loads them.
+    /// What compiled code leaves to the interpreter in a program of `modules` (and whether each is a
+    /// CommonJS one), the main one first; and in how many functions of Vela's own library it does.
     #[cfg(feature = "jit")]
-    fn required_regions(&self, paths: &[PathBuf]) -> Result<Vec<vela_vm::tier::Region>, Error> {
+    pub fn left_out(&mut self, modules: &[(PathBuf, bool)]) -> Result<(Vec<LeftOut>, usize), Error> {
+        let Some((main, _)) = modules.first() else { return Ok((Vec::new(), 0)) };
+        // What Vela made of no file has no place.
+        let of_program = |left: &LeftOut| left.place.as_ref().is_some_and(|(file, ..)| !file.starts_with("node:") && !file.starts_with("vela:"));
+        // With all of the library, of which [Rt::load] reads a function when it first runs.
+        let library = Program::new(self.compile(main)?.into_module())?.left_out();
+        let library = library.iter().filter(|left| !of_program(left)).count();
+        let mut found = Vec::new();
+        for root in self.embeddable_code(modules)?.1 {
+            if !modules.iter().any(|(path, is_commonjs)| *path == root && *is_commonjs) {
+                found.extend(self.load(&root)?.left_out());
+            }
+        }
+        let commonjs: Vec<PathBuf> = modules.iter().filter(|(_, is_commonjs)| *is_commonjs).map(|(path, _)| path.clone()).collect();
+        for left in self.look_at_required(&commonjs, |vm, program, made| vm.left_out_of_loaded(program, &self.host, made.module, made.prelude_globals, made.late, made.shares))? {
+            found.extend(left?);
+        }
+        // A module can be in more than one of these programs.
+        let mut seen = std::collections::HashSet::new();
+        found.retain(|left| of_program(left) && seen.insert(left.clone()));
+        Ok((found, library))
+    }
+
+    /// What `look` finds in each of the CommonJS files `paths`, loaded as a program that runs loads
+    /// them, or why it cannot be.
+    #[cfg(feature = "jit")]
+    fn look_at_required<T>(
+        &self,
+        paths: &[PathBuf],
+        look: impl Fn(&mut Vm, &Program, vela_front::lint::repl::Evaluated) -> Result<Vec<T>, RunError>,
+    ) -> Result<Vec<Result<Vec<T>, Error>>, Error> {
         // They are loaded beside a program that is running.
         let program = self.load_source("vela-build.mjs", "")?;
         drop(self.start(&program)?);
         let loader = self.runtime_loader.borrow();
-        let mut regions = Vec::new();
-        for path in paths {
-            // One that is a module, or does not compile, is no such file.
-            let Ok(Some(made)) = vela_front::lint::repl::required(path, &loader) else { continue };
-            let found = self.vm()?.regions_of_loaded(&program, &self.host, made.module, made.prelude_globals, made.late, made.shares);
-            regions.extend(found.into_iter().flatten());
-        }
-        Ok(regions)
+        let found = paths.iter().map(|path| {
+            let made = vela_front::lint::repl::required(path, &loader)?.ok_or_else(|| format!("cannot read {}", path.display()))?;
+            Ok(look(&mut *self.vm()?, &program, made)?)
+        });
+        Ok(found.collect())
     }
 
     /// `vela:eval`, which compiles and evaluates JavaScript source at runtime (`eval`, `Function`,

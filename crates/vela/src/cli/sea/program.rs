@@ -48,16 +48,24 @@ pub struct Program {
     /// Conditions for the `exports` of packages, here and when the program runs.
     #[arg(short = 'C', long, value_name = "CONDITION")]
     conditions: Vec<String>,
-    /// Make machine code now of what has it, and not when it is hot. The interpreter runs the rest.
+    /// Make machine code now of what has it, and not when it is hot. The interpreter runs the rest;
+    /// with `only`, a program with such a rest is not built.
     #[cfg(feature = "jit")]
-    #[arg(long, conflicts_with = "runtime")]
-    native: bool,
+    #[arg(long, value_name = "only", num_args = 0..=1, require_equals = true, default_missing_value = "true", hide_possible_values = true, conflicts_with = "runtime")]
+    native: Option<Native>,
     /// Link Vela's runtime library, the program's machine code and its C into one executable.
     #[arg(long, conflicts_with = "runtime")]
     link_whole: bool,
     /// The `vela` that runs the program, for another system: this one unless given.
     #[arg(long, value_name = "VELA", value_hint = clap::ValueHint::FilePath)]
     runtime: Option<PathBuf>,
+}
+
+#[cfg(feature = "jit")]
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum Native {
+    True,
+    Only,
 }
 
 impl Program {
@@ -80,7 +88,7 @@ impl Program {
 
     fn native(&self) -> bool {
         #[cfg(feature = "jit")]
-        return self.native;
+        return self.native.is_some();
         #[cfg(not(feature = "jit"))]
         false
     }
@@ -181,6 +189,14 @@ pub fn compile(program: &Program, mut options: Vec<String>, style: Style) -> Res
     let graph = rt.graph(&main, &program.include)?;
     for problem in &graph.problems {
         eprintln!("{}\n", render(&**problem, style));
+    }
+
+    #[cfg(feature = "jit")]
+    if program.native == Some(Native::Only) {
+        let left = rt.left_out(&graph.modules)?;
+        if !left.0.is_empty() || left.1 > 0 {
+            return Err(format!("--native=only: {} is not built, as not all of it has machine code\n\n{}", output.display(), crate::cli::left_out(&left)).into());
+        }
     }
 
     let mut places = Places::default();

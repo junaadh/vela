@@ -8,8 +8,9 @@ after the current language work.
 
 - `vela dump ir <file>`: the IR as text; `vela run-ir` runs it back.
 - `vela dump bytecode <file>`: the bytecode.
-- `vela dump native <file>`: the functions that machine code cannot run alone, and which instructions in them
-  need the interpreter. It does not read CommonJS files yet, nor those that a module imports. One that is compiled can still go back to it, for operands it has no way for.
+- `vela dump native <file>`: the functions that have no machine code for all they do, and which instructions in
+  them have none. It looks at all files of the program, CommonJS ones too. A function that is not listed has
+  machine code, and can still go back to the interpreter (see `--native=only` in [sea.md](sea.md)).
 - Errors carry a stack (`file:line:column` per frame), from the VM's map of bytecode
   positions to source locations.
 - `Rt::set_counting` and `Rt::stats`: execution counters, reachable only from Rust.
