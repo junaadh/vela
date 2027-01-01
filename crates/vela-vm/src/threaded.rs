@@ -2652,12 +2652,12 @@ handler! {
         spend!();
         let entered = match cx.vm.heap.direct(func) {
             None => enter_fast(cx, callee, func, captures, args + 1, pc + 1, dst.into()),
-            Some(Entry { leaf: Some(leaf), .. }) => {
+            Some(Entry { direct, leaf: Some(leaf) }) => {
                 cx.call = Call { callee, this: target, args: args + 1, dst, left: false };
                 cx.leaf = leaf;
                 // Not `push`, which has the quicker way above.
                 if cx.vm.current_realm == Val::UNDEFINED && !cx.vm.heap.is_push(callee) {
-                    cx.vm.heap.targets.remember_built_in(callee, leaf);
+                    cx.vm.heap.targets.remember_built_in(callee, direct, leaf);
                 }
                 slow!(op_call_leaf)
             }

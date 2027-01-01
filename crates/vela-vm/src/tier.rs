@@ -374,6 +374,45 @@ impl Make {
     }
 }
 
+/// A built-in that code does itself, where a method of its name turns out to be it
+/// ([Context::likes]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Like {
+    Sqrt,
+    Abs,
+    Floor,
+    Ceil,
+    Trunc,
+    Min,
+    Max,
+    Push,
+}
+
+impl Like {
+    pub const COUNT: usize = Like::Push as usize + 1;
+
+    /// The one that a method named by `atom` may be.
+    fn named(atom: u32) -> Option<Self> {
+        use crate::value::{ABS, CEIL, FLOOR, MAX, MIN, PUSH, SQRT, TRUNC};
+        Some(match atom {
+            SQRT => Self::Sqrt,
+            ABS => Self::Abs,
+            FLOOR => Self::Floor,
+            CEIL => Self::Ceil,
+            TRUNC => Self::Trunc,
+            MIN => Self::Min,
+            MAX => Self::Max,
+            PUSH => Self::Push,
+            _ => return None,
+        })
+    }
+
+    /// How many arguments code does it with.
+    pub fn takes(self) -> u16 {
+        if matches!(self, Self::Min | Self::Max) { 2 } else { 1 }
+    }
+}
+
 /// What a call calls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Callee {
@@ -382,8 +421,9 @@ pub enum Callee {
     Slot(u16),
     /// On `this`, when that is no construction.
     On { callee: u16, this: u16 },
-    /// The property that the cache of `site` finds, on the object that has it.
-    Method { object: u16, site: u32 },
+    /// The property that the cache of `site` finds, on the object that has it. `like`: by its
+    /// name, it may be a built-in that code does itself.
+    Method { object: u16, site: u32, like: Option<Like> },
     /// The getter that finds, on the object; or it is a property like any other.
     Getter { object: u16, site: u32 },
     /// The constructor of `class`, for `super(...)`.
@@ -692,7 +732,7 @@ impl Op {
                     Callee::Known(at) => (28, at.into(), 0),
                     Callee::Slot(slot) => (29, slot.into(), 0),
                     Callee::On { callee, this } => (30, callee.into(), this.into()),
-                    Callee::Method { object, site } => (31, object.into(), site.into()),
+                    Callee::Method { object, site, like } => (31, object.into(), u64::from(site) | like.map_or(0, |like| like as u64 + 1) << 32),
                     Callee::Getter { object, site } => (39, object.into(), site.into()),
                     Callee::Super { class, this } => (40, class.into(), this.into()),
                 };
@@ -1144,6 +1184,8 @@ pub struct Context {
     pub below: u64,
     /// The functions called lately.
     pub targets: *const u8,
+    /// By [Like]: the built-in that it is, once that was called; no value before.
+    pub likes: *const u64,
     /// By instruction.
     pub ways: *const Way,
     /// The cells that closures captured.

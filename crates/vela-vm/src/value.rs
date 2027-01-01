@@ -51,7 +51,15 @@ pub(crate) const TO_JSON: u32 = 18;
 pub(crate) const ADD: u32 = 19;
 pub(crate) const STACK: u32 = 20;
 pub(crate) const NAME: u32 = 21;
-pub(crate) const ATOM_NAMES: [&str; 22] = [
+// Of the built-ins that compiled code does itself ([crate::tier::Like]).
+pub(crate) const SQRT: u32 = 22;
+pub(crate) const ABS: u32 = 23;
+pub(crate) const FLOOR: u32 = 24;
+pub(crate) const CEIL: u32 = 25;
+pub(crate) const TRUNC: u32 = 26;
+pub(crate) const MIN: u32 = 27;
+pub(crate) const MAX: u32 = 28;
+pub(crate) const ATOM_NAMES: [&str; 29] = [
     "length",
     "push",
     "pop",
@@ -74,6 +82,13 @@ pub(crate) const ATOM_NAMES: [&str; 22] = [
     "add",
     "stack",
     "name",
+    "sqrt",
+    "abs",
+    "floor",
+    "ceil",
+    "trunc",
+    "min",
+    "max",
 ];
 
 /// The largest number bits. Arithmetic on canonical NaNs only makes canonical NaNs (on

@@ -41,4 +41,18 @@ out.push('strict ' + held.length + ' wrong ' + wrong + ' ' + [...first].filter(x
 const named = t => [t === 'MemberExpression', t === 'default', t === 'abcdef', t === 'a', t === '', t === '[object Array]', t !== 'object'].map(Number).join('');
 for (let r = 0; r < 200; r++) held.forEach(named);
 out.push(held.map(named).join());
+// Floats in whole functions, and the built-ins that their code does itself.
+const show = n => Array.isArray(n) ? n.map(show).join() : Object.is(n, -0) ? '-0' : String(n);
+const odds = [0, -0, 1, -3, NaN, Infinity, -Infinity, 1.5, -1.5, -0.25, 2147483647, -2147483648, 4294967296.5, 1e300, '3', 'x', null, undefined, true, [2], { valueOf() { return 7; } }];
+const pairs = odds.flatMap(x => odds.map(y => [x, y]));
+const over = (name, f) => { let line; for (let r = 0; r < 30; r++) line = pairs.map(([x, y]) => f(x, y)).join(';'); out.push(name + ' ' + line); };
+over('math', (x, y) => show([Math.min(x, y), Math.max(x, y), Math.floor(x), Math.ceil(x), Math.trunc(x), Math.sqrt(x), Math.abs(x)]));
+over('floats', (x, y) => show([x + y, x - y, x * y, x / y, x / 2, x * 0.5 - y, x < y, x <= y, x > y, x >= y, x / y | 0]));
+run('floatindex', (a, n) => show([a[n / 2], a[Math.floor(n / 3)]]), [[1, 2, 3], 4], [[1, 2, 3], 3], [[1, 2, 3], -0], [{ 1.5: 'k', 2: 'o' }, 3]);
+const own = { sqrt: x => x + 1, floor: Math.sqrt, push(v) { return 'mine' + v; } };
+run('likes', o => show([o.sqrt(16), o.floor(16), o.push(1)]), [own], [{ sqrt: Math.sqrt, floor: Math.floor, push: x => x }], [Math.max === null ? own : { sqrt: Math.abs, floor: Math.ceil, push: Math.trunc }]);
+const pushed = (a, x) => { const n = a.push(x); return n + ':' + a.length + ':' + a[n - 1]; };
+run('push', (x, f) => { const a = [1]; pushed(a, x); if (f) f(a); return pushed(a, x); }, [2], [2.5], [3, Object.freeze], [3, Object.preventExtensions], [4, Object.seal]);
+const root = x => Math.sqrt(x), sqrt = Math.sqrt;
+run('replaced', k => { if (k === 2000) Math.sqrt = () => 'other'; if (k === 3000) Math.sqrt = sqrt; return root(16); }, ...Array.from({ length: 4 }, (_, i) => [i * 1000]));
 console.log(out.join('\n'));

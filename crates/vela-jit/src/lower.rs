@@ -583,6 +583,28 @@ impl Lower<'_> {
         self.number(side, F64, leave, |this, low| this.b.ins().fcvt_from_sint(F64, low), |_, number| number)
     }
 
+    /// [Self::float], where it is mostly a float: that way comes first.
+    pub(crate) fn real(&mut self, side: Side, other: Block) -> Value {
+        let value = match side {
+            Side::Int(low) => return self.b.ins().fcvt_from_sint(F64, low),
+            Side::Float(number) => return number,
+            side => self.boxed(side),
+        };
+        let (ints, done) = (self.b.create_block(), self.b.create_block());
+        let result = self.b.append_block_param(done, F64);
+        let number = self.b.ins().bitcast(F64, MemFlagsData::new(), value);
+        let is_float = self.is_float(value);
+        self.b.ins().brif(is_float, done, &[BlockArg::Value(number)], ints, &[]);
+        self.b.switch_to_block(ints);
+        let is_int = self.is_int(value);
+        self.go_on_if(is_int, other);
+        let low = self.b.ins().ireduce(I32, value);
+        let number = self.b.ins().fcvt_from_sint(F64, low);
+        self.b.ins().jump(done, &[BlockArg::Value(number)]);
+        self.b.switch_to_block(done);
+        result
+    }
+
     /// ToInt32 of the operand; leaves when it is no number, or one too large to be just cut.
     pub(crate) fn to_int32(&mut self, side: Side, leave: Block) -> Value {
         if let Side::Wide(whole) = side {

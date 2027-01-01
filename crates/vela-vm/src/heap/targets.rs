@@ -5,9 +5,25 @@
 use std::cell::Cell;
 
 use super::ClosureRec;
-use super::direct::Leaf;
+use super::direct::{Direct, Leaf};
+use crate::tier::Like;
 use crate::load::{FuncInfo, Insn};
 use crate::value::Val;
+
+/// The [Like] that a built-in done by `direct` is.
+fn like_of(direct: Direct) -> Option<Like> {
+    use crate::native::id;
+    Some(match direct {
+        Direct::Math(id::SQRT) => Like::Sqrt,
+        Direct::Math(id::ABS) => Like::Abs,
+        Direct::Math(id::FLOOR) => Like::Floor,
+        Direct::Math(id::CEIL) => Like::Ceil,
+        Direct::Math(id::TRUNC) => Like::Trunc,
+        Direct::MathOfNumbers(id::MIN) => Like::Min,
+        Direct::MathOfNumbers(id::MAX) => Like::Max,
+        _ => return None,
+    })
+}
 
 /// How to enter a function. 32 bytes, half a cache line.
 #[derive(Clone, Copy)]
@@ -98,13 +114,15 @@ pub(crate) struct Targets {
     slots: Box<[Target; SLOTS]>,
     /// The built-ins called lately that the VM does itself, and what does each.
     built_ins: Box<[(Val, Option<Leaf>); BUILT_INS]>,
+    /// The built-ins that compiled code does itself, by [Like], of those called.
+    likes: Box<[Val; Like::COUNT]>,
     /// The address of the program they are of; 0 before any.
     program: usize,
 }
 
 impl Default for Targets {
     fn default() -> Self {
-        Self { slots: Box::new([Target::NONE; SLOTS]), built_ins: Box::new([(Val::UNINIT, None); BUILT_INS]), program: 0 }
+        Self { slots: Box::new([Target::NONE; SLOTS]), built_ins: Box::new([(Val::UNINIT, None); BUILT_INS]), likes: Box::new([Val::UNINIT; Like::COUNT]), program: 0 }
     }
 }
 
@@ -139,11 +157,25 @@ impl Targets {
     }
 
     #[inline(always)]
-    pub(crate) fn remember_built_in(&mut self, callee: Val, leaf: Leaf) {
+    pub(crate) fn remember_built_in(&mut self, callee: Val, direct: Direct, leaf: Leaf) {
+        if let Some(like) = like_of(direct) {
+            self.is_like(like, callee);
+        }
         self.built_ins[callee.low() as usize % BUILT_INS] = (callee, Some(leaf));
     }
 
+    /// Where they are, for [crate::tier::Context::likes].
+    pub(crate) fn likes(&self) -> *const Val {
+        self.likes.as_ptr()
+    }
+
+    /// `callee` is the built-in `like`.
+    pub(crate) fn is_like(&mut self, like: Like, callee: Val) {
+        self.likes[like as usize] = callee;
+    }
+
     pub(crate) fn clear(&mut self) {
+        self.likes.fill(Val::UNINIT);
         self.slots.fill(Target::NONE);
         self.built_ins.fill((Val::UNINIT, None));
     }

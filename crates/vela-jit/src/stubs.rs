@@ -3,7 +3,7 @@
 
 use crate::functions::Whole;
 use crate::kinds::Kinds;
-use crate::lower::{Lower, Side, conditions};
+use crate::lower::{Lower, Side};
 use crate::webs::Webs;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::types::{F64, I32, I64};
@@ -13,8 +13,7 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use std::collections::HashMap;
 use std::mem::offset_of;
 use vela_vm::tier::layout_of_calls as calls;
-use vela_vm::tier::orders::{EQUAL, GREATER, LESS};
-use vela_vm::tier::{Arith, Context, Frame, Helpers, Region, Way, bits, helpers, layout};
+use vela_vm::tier::{Context, Frame, Helpers, Region, Way, bits, helpers, layout};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -29,9 +28,6 @@ pub(crate) enum Stub {
     /// one, of which only the site's tells.
     Write,
     Define,
-    /// Arithmetic, and the order, of numbers.
-    Arith,
-    Order,
     /// ToInt32 of a number.
     Low,
     /// Everything of a call but going there (see [enters]).
@@ -75,16 +71,17 @@ pub(crate) enum Stub {
     Native,
     Host,
     CopyProperties,
+    Push,
 }
 
 /// Those that are written here, in order.
-pub(crate) const WRITTEN: [Stub; 10] = [Stub::Shim, Stub::Read, Stub::Write, Stub::Define, Stub::Arith, Stub::Order, Stub::Low, Stub::Enter, Stub::EnterOther, Stub::Same];
+pub(crate) const WRITTEN: [Stub; 8] = [Stub::Shim, Stub::Read, Stub::Write, Stub::Define, Stub::Low, Stub::Enter, Stub::EnterOther, Stub::Same];
 
 impl Stub {
     /// Where [Helpers] has it, when it is one of the runtime's.
     pub(crate) fn of_runtime(self) -> Option<usize> {
         Some(match self {
-            Self::Shim | Self::Read | Self::Write | Self::Define | Self::Arith | Self::Order | Self::Low | Self::Enter | Self::EnterOther | Self::Same => return None,
+            Self::Shim | Self::Read | Self::Write | Self::Define | Self::Low | Self::Enter | Self::EnterOther | Self::Same => return None,
             Self::LookUp => offset_of!(Helpers, look_up),
             Self::CallOther => offset_of!(Helpers, call_other),
             Self::Getter => offset_of!(Helpers, getter),
@@ -119,6 +116,7 @@ impl Stub {
             Self::Native => offset_of!(Helpers, native),
             Self::Host => offset_of!(Helpers, host),
             Self::CopyProperties => offset_of!(Helpers, copy_properties),
+            Self::Push => offset_of!(Helpers, push),
         })
     }
 }
@@ -220,8 +218,6 @@ pub(crate) fn write(stub: Stub, isa: &dyn TargetIsa, func: &mut Function, contex
         Stub::Read => lower.stub_read(&args),
         Stub::Write => lower.stub_write(&args, false),
         Stub::Define => lower.stub_write(&args, true),
-        Stub::Arith => lower.stub_arith(&args),
-        Stub::Order => lower.stub_order(&args),
         Stub::Same => lower.stub_same(&args),
         Stub::Low => {
             let none = lower.b.create_block();
@@ -571,18 +567,6 @@ impl Lower<'_> {
         self.gives(wrote);
     }
 
-    /// Goes to a block of its own for each of `all` that `which` is, one after another.
-    fn each<T: Copy>(&mut self, which: Value, all: &[(T, i64)], none: Block, mut write: impl FnMut(&mut Self, T)) {
-        for &(item, number) in all {
-            let (is, next) = (self.b.create_block(), self.b.create_block());
-            let holds = self.b.ins().icmp_imm_u(IntCC::Equal, which, number);
-            self.b.ins().brif(holds, is, &[], next, &[]);
-            self.b.switch_to_block(is);
-            write(self, item);
-            self.b.switch_to_block(next);
-        }
-        self.b.ins().jump(none, &[]);
-    }
 
     fn stub_same(&mut self, args: &[Value]) {
         let &[_, a, c, _] = args else { return };
@@ -675,32 +659,5 @@ impl Lower<'_> {
         self.b.ins().jump(done, &[BlockArg::Value(units)]);
         self.b.switch_to_block(done);
         len
-    }
-
-    fn stub_arith(&mut self, args: &[Value]) {
-        let &[_, a, c, op] = args else { return };
-        let none = self.b.create_block();
-        let (x, y) = (self.float(Side::Boxed(a), none), self.float(Side::Boxed(c), none));
-        let all = [Arith::Add, Arith::Step, Arith::Sub, Arith::Mul, Arith::Div].map(|op| (op, op as i64));
-        self.each(op, &all, none, |lower, op| {
-            let number = lower.float_arith(op, Side::Float(x), Side::Float(y), none);
-            // Whole numbers are quicker in the other form, for whoever reads it.
-            let value = lower.compact(number);
-            lower.gives(value);
-        });
-        self.nothing(none);
-    }
-
-    fn stub_order(&mut self, args: &[Value]) {
-        let &[_, a, c, orders] = args else { return };
-        let none = self.b.create_block();
-        let (x, y) = (self.float(Side::Boxed(a), none), self.float(Side::Boxed(c), none));
-        let all = [LESS, LESS | EQUAL, GREATER, GREATER | EQUAL, EQUAL, LESS | GREATER].map(|orders| (orders, i64::from(orders)));
-        self.each(orders, &all, none, |lower, orders| {
-            let holds = lower.b.ins().fcmp(conditions(orders).1, x, y);
-            let holds = lower.b.ins().uextend(I64, holds);
-            lower.gives(holds);
-        });
-        self.nothing(none);
     }
 }

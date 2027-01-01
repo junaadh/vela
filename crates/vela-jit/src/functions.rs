@@ -19,7 +19,7 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch, Variab
 use std::collections::{BTreeMap, HashMap};
 use std::mem::offset_of;
 use vela_vm::tier::orders::{EQUAL, LOOSE, STRICT};
-use vela_vm::tier::{Arith, Ask, Bitwise, Callee, Cases, Context, Frame, Helpers, Kind, Make, Op, Operand, Region, Runtime, bits, helpers, layout, leaves, left, ways};
+use vela_vm::tier::{Arith, Ask, Bitwise, Callee, Cases, Context, Frame, Helpers, Kind, Like, Make, Op, Operand, Region, Runtime, bits, helpers, layout, leaves, left, ways};
 
 /// How many arguments a call has: known, or found when it runs, as with a spread.
 #[derive(Clone, Copy)]
@@ -46,12 +46,16 @@ pub(crate) struct Whole<'a> {
     pub(crate) codes: SigRef,
     pub(crate) enters: SigRef,
     pub(crate) stubs: SigRef,
+    /// Whether the processor rounds floats to whole ones by an instruction: code calls nothing.
+    rounds: bool,
 }
 
 impl<'a> Whole<'a> {
     pub(crate) fn new(region: &'a Region, function: Frame, constants: Value, isa: &dyn TargetIsa, b: &mut FunctionBuilder) -> Self {
         let (codes, enters, stubs) = (b.import_signature(code()), b.import_signature(enters()), b.import_signature(asked(isa)));
-        Self { region, function, known: BTreeMap::new(), start: b.declare_var(I64), constants, planned: BTreeMap::new(), returns: None, not_entered: None, codes, enters, stubs }
+        // Code is made for the kind of processor that this one is.
+        let rounds = !cfg!(target_arch = "x86_64") || isa.isa_flags().iter().any(|flag| flag.name == "has_sse41" && flag.as_bool() == Some(true));
+        Self { region, function, known: BTreeMap::new(), start: b.declare_var(I64), constants, planned: BTreeMap::new(), returns: None, not_entered: None, codes, enters, stubs, rounds }
     }
 }
 
@@ -539,9 +543,8 @@ impl<'a> Lower<'a> {
     /// Goes to `yes` when `a` and `c` are in one of `orders`; `equal`: [STRICT] or [LOOSE], for all
     /// values, or 0.
     pub(crate) fn order_of_values(&mut self, orders: u8, equal: u8, a: Side, c: Side, leave: Block, yes: Block, no: Block) {
-        let (ints, _) = conditions(orders);
+        let (ints, reals) = conditions(orders);
         let others = self.b.create_block();
-        self.cold(others);
         if !matches!((a, c), (Side::Float(_), _) | (_, Side::Float(_))) {
             let (x, y) = (self.int(a, others), self.int(c, others));
             let holds = self.b.ins().icmp(ints, x, y);
@@ -553,14 +556,19 @@ impl<'a> Lower<'a> {
         if equal == STRICT && orders == EQUAL {
             return self.same(a, c, yes, no);
         }
-        let (x, y) = (self.boxed(a), self.boxed(c));
-        let stub = if equal == LOOSE && orders == EQUAL { Stub::Alike } else { Stub::Order };
-        let orders = self.b.ins().iconst(I64, i64::from(orders));
-        let holds = self.ask(stub, x, y, orders);
-        let none = self.is(holds, bits::HOLE);
-        let next = self.b.create_block();
-        self.b.ins().brif(none, leave, &[], next, &[]);
-        self.b.switch_to_block(next);
+        if equal == LOOSE && orders == EQUAL {
+            let (x, y) = (self.boxed(a), self.boxed(c));
+            let orders = self.b.ins().iconst(I64, i64::from(orders));
+            let holds = self.ask(Stub::Alike, x, y, orders);
+            let none = self.is(holds, bits::HOLE);
+            let next = self.b.create_block();
+            self.b.ins().brif(none, leave, &[], next, &[]);
+            self.b.switch_to_block(next);
+            self.b.ins().brif(holds, yes, &[], no, &[]);
+            return;
+        }
+        let (x, y) = (self.real(a, leave), self.real(c, leave));
+        let holds = self.b.ins().fcmp(reals, x, y);
         self.b.ins().brif(holds, yes, &[], no, &[]);
     }
 
@@ -582,35 +590,44 @@ impl<'a> Lower<'a> {
         self.b.ins().brif(holds, yes, &[], no, &[]);
     }
 
-    /// Arithmetic: of `i32`s here, and of all else by the stubs.
+    /// Arithmetic: of `i32`s, and else of floats. Both are here: most of what is not whole numbers
+    /// is floats, and a call to find out costs more than the sum.
     pub(crate) fn arith_of_values(&mut self, from: i32, dst: u16, op: Arith, a: Operand, c: Operand, leave: Block) {
         let (a, c) = (self.numeric(a), self.numeric(c));
-        let (others, done) = (self.b.create_block(), self.b.create_block());
-        self.cold(others);
-        let result = self.b.append_block_param(done, I64);
-        if op == Arith::Div || matches!((a, c), (Side::Float(_), _) | (_, Side::Float(_))) {
-            self.b.ins().jump(others, &[]);
-        } else {
+        if op == Arith::Rem {
+            return self.rest_of_values(dst, a, c, leave);
+        }
+        let floats = op == Arith::Div || matches!((a, c), (Side::Float(_), _) | (_, Side::Float(_)));
+        // A counter that has become a float goes back to the other form, which is quicker for
+        // whoever reads it.
+        let counts = op != Arith::Div && matches!((a, c), (Side::Int(_), _) | (_, Side::Int(_)));
+        // What `+` gives may be text, unless both are known to be numbers.
+        let numbers = self.is_number(a) && self.is_number(c);
+        // What is a float for sure is kept as one, for the step that reads it.
+        let open = floats && !counts && (op != Arith::Add || numbers);
+        let done = self.b.create_block();
+        let result = self.b.append_block_param(done, if open { F64 } else { I64 });
+        if !floats {
+            let others = self.b.create_block();
             let (x, y) = (self.int(a, others), self.int(c, others));
-            let int = match op {
-                Arith::Rem => self.rest(x, y, others),
-                _ => self.int_arith(op, x, y, others),
-            };
+            let int = self.int_arith(op, x, y, others);
             let value = self.boxed(Side::Int(int));
             self.b.ins().jump(done, &[BlockArg::Value(value)]);
+            self.b.switch_to_block(others);
         }
-        self.b.switch_to_block(others);
-        let (x, y) = (self.boxed(a), self.boxed(c));
-        let op_number = self.b.ins().iconst(I64, op as i64);
-        let value = self.ask(if op == Arith::Rem { Stub::Rest } else { Stub::Arith }, x, y, op_number);
-        let none = self.is(value, bits::HOLE);
-        if op != Arith::Add {
-            self.b.ins().brif(none, leave, &[], done, &[BlockArg::Value(value)]);
-        } else {
-            let texts = self.b.create_block();
+        let texts = (op == Arith::Add && !numbers).then(|| self.b.create_block());
+        let (x, y) = (self.real(a, texts.unwrap_or(leave)), self.real(c, texts.unwrap_or(leave)));
+        let number = self.float_arith(op, Side::Float(x), Side::Float(y), leave);
+        let value = match (open, counts) {
+            (true, _) => number,
+            (false, true) => self.compact(number),
+            (false, false) => self.boxed(Side::Float(number)),
+        };
+        self.b.ins().jump(done, &[BlockArg::Value(value)]);
+        if let Some(texts) = texts {
             self.cold(texts);
-            self.b.ins().brif(none, texts, &[], done, &[BlockArg::Value(value)]);
             self.b.switch_to_block(texts);
+            let (x, y) = (self.boxed(a), self.boxed(c));
             let value = self.ask(Stub::Add, x, y, y);
             let none = self.is(value, bits::HOLE);
             let next = self.b.create_block();
@@ -621,13 +638,37 @@ impl<'a> Lower<'a> {
             self.b.ins().jump(done, &[BlockArg::Value(value)]);
         }
         self.b.switch_to_block(done);
+        self.set(dst, if open { Side::Float(result) } else { Side::Boxed(result) });
+    }
+
+    /// `a % c`: of `i32`s here, and of all else by the runtime.
+    fn rest_of_values(&mut self, dst: u16, a: Side, c: Side, leave: Block) {
+        let (others, done) = (self.b.create_block(), self.b.create_block());
+        self.cold(others);
+        let result = self.b.append_block_param(done, I64);
+        if matches!((a, c), (Side::Float(_), _) | (_, Side::Float(_))) {
+            self.b.ins().jump(others, &[]);
+        } else {
+            let (x, y) = (self.int(a, others), self.int(c, others));
+            let int = self.rest(x, y, others);
+            let value = self.boxed(Side::Int(int));
+            self.b.ins().jump(done, &[BlockArg::Value(value)]);
+        }
+        self.b.switch_to_block(others);
+        let (x, y) = (self.boxed(a), self.boxed(c));
+        let value = self.ask(Stub::Rest, x, y, y);
+        let none = self.is(value, bits::HOLE);
+        self.b.ins().brif(none, leave, &[], done, &[BlockArg::Value(value)]);
+        self.b.switch_to_block(done);
         self.set(dst, Side::Boxed(result));
     }
 
     /// ToInt32 of `side`; leaves when it is no number.
     fn low(&mut self, side: Side, leave: Block) -> Value {
-        if let Side::Int(int) = side {
-            return int;
+        match side {
+            Side::Int(int) => return int,
+            Side::Float(_) => return self.to_int32(side, leave),
+            _ => {}
         }
         let value = self.boxed(side);
         let (others, done) = (self.b.create_block(), self.b.create_block());
@@ -658,7 +699,11 @@ impl<'a> Lower<'a> {
         let result = self.b.append_block_param(done, I64);
         let (value, at) = (self.value(target), self.value(key));
         let record = self.record_of(value, false, slow);
-        let index = self.int(Side::Boxed(at), slow);
+        // A quotient is a float even when it is whole, as `a[n / 2]` is.
+        let index = match self.known(key) {
+            side @ Side::Float(_) => self.whole(side, slow),
+            _ => self.int(Side::Boxed(at), slow),
+        };
         let index = self.b.ins().uextend(I64, index);
         let len = self.field(record, layout::ARRAY_LEN);
         let has = self.b.ins().icmp(IntCC::UnsignedLessThan, index, len);
@@ -857,6 +902,67 @@ impl<'a> Lower<'a> {
         self.b.ins().jump(next, &[]);
     }
 
+    /// Does a call of `callee` here, and goes on at `to`, when it is the built-in `like` and its
+    /// arguments are what that takes. Code goes on after for all else, which the call does.
+    fn built_in(&mut self, to: i32, dst: u16, like: Like, callee: Value, this: Value, args: usize) {
+        if matches!(like, Like::Floor | Like::Ceil | Like::Trunc) && !self.own().rounds {
+            return;
+        }
+        let (other, known) = (self.b.create_block(), self.own().known.clone());
+        let likes = self.field_of_context(offset_of!(Context, likes));
+        let it = self.load(likes, like as usize * 8);
+        let is_it = self.b.ins().icmp(IntCC::Equal, callee, it);
+        self.go_on_if(is_it, other);
+        // The call spends a step, as any does.
+        let steps = self.load(self.given, offset_of!(Context, steps));
+        self.go_on_if(steps, other);
+        let region = self.own().region;
+        let first = self.numeric(Operand::Slot(region.lists[args]));
+        let side = match (like, first) {
+            (Like::Push, _) => {
+                let value = self.boxed(first);
+                let length = self.ask(Stub::Push, this, value, value);
+                let none = self.is(length, bits::HOLE);
+                let next = self.b.create_block();
+                self.b.ins().brif(none, other, &[], next, &[]);
+                self.b.switch_to_block(next);
+                Side::Boxed(length)
+            }
+            (Like::Floor | Like::Ceil | Like::Trunc, Side::Int(int)) => Side::Int(int),
+            (Like::Sqrt, _) => {
+                let number = self.real(first, other);
+                Side::Float(self.b.ins().sqrt(number))
+            }
+            (Like::Abs | Like::Floor | Like::Ceil | Like::Trunc, _) => {
+                let number = self.real(first, other);
+                let number = match like {
+                    Like::Abs => self.b.ins().fabs(number),
+                    Like::Floor => self.b.ins().floor(number),
+                    Like::Ceil => self.b.ins().ceil(number),
+                    _ => self.b.ins().trunc(number),
+                };
+                // Mostly an index, or a count.
+                Side::Boxed(self.compact(number))
+            }
+            (Like::Min | Like::Max, _) => {
+                let second = self.numeric(Operand::Slot(region.lists[args + 1]));
+                let (x, y) = (self.real(first, other), self.real(second, other));
+                // As `Math`'s: NaN with one, and `-0` is less than `0`.
+                let number = if like == Like::Min { self.b.ins().fmin(x, y) } else { self.b.ins().fmax(x, y) };
+                Side::Boxed(self.compact(number))
+            }
+        };
+        // Taken here and not before: the step is the call's only when this did it.
+        let steps = self.load(self.given, offset_of!(Context, steps));
+        let steps = self.b.ins().iadd_imm_s(steps, -1);
+        self.store(steps, self.given, offset_of!(Context, steps));
+        self.set(dst, side);
+        let next = self.blocks[&to];
+        self.b.ins().jump(next, &[]);
+        self.b.switch_to_block(other);
+        self.own().known = known;
+    }
+
     /// What only functions have.
     pub(crate) fn step_of_function(&mut self, from: i32, op: Op) {
         match op {
@@ -988,10 +1094,14 @@ impl<'a> Lower<'a> {
                         let (class, this) = (self.value(class), self.value(this));
                         (self.construct_super(from, dst, class, this, (args as usize, count.into())), this)
                     }
-                    Callee::Method { object, site } => {
+                    Callee::Method { object, site, like } => {
                         let leave = self.planned(from);
                         let object = self.value(object);
-                        (self.find(object, site, Stub::Method, leave), object)
+                        let callee = self.find(object, site, Stub::Method, leave);
+                        if let Some(like) = like.filter(|like| like.takes() == count && !spread) {
+                            self.built_in(from + takes, dst, like, callee, object, args as usize);
+                        }
+                        (callee, object)
                     }
                 };
                 let above = self.put_above((args as usize, count.into()));

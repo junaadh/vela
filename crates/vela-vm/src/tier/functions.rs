@@ -12,7 +12,7 @@
 //! interpreter finds an `Insn::Loop` again.
 
 use super::*;
-use crate::heap::direct::Direct;
+use crate::heap::direct::{Direct, Entry};
 use crate::heap::targets::Target as Known;
 use crate::load::FuncInfo;
 use std::ops::Range;
@@ -188,6 +188,8 @@ pub struct Helpers {
     /// slot for what it is sent.
     pub step_over: Helper,
     pub step_back: Helper,
+    /// `array.push(value)` where there is room: the length, or no value.
+    pub push: Helper,
     /// It left otherwise: the instruction that called it, the frame and its slots.
     pub step_left: Helper,
     /// For [Op::Runtime]: the place of the operands, the instruction with the slot for the result in
@@ -213,7 +215,7 @@ pub mod helpers {
     pub const STEPS: u64 = 3;
 }
 
-static HELPERS: Helpers = Helpers { unit_at, length, same, alike, free, truthy, is, property, method, set_property, look_up, call_other, getter, construct_super, make, add, rest, element, set_element, construct, constructed, super_property, asks: ASKS, define_property, find_case, try_enter, try_exit, plain_array, spread, step_into, step_over, step_back, step_left, native, host, copy_properties };
+static HELPERS: Helpers = Helpers { unit_at, length, same, alike, free, truthy, is, property, method, set_property, look_up, call_other, push, getter, construct_super, make, add, rest, element, set_element, construct, constructed, super_property, asks: ASKS, define_property, find_case, try_enter, try_exit, plain_array, spread, step_into, step_over, step_back, step_left, native, host, copy_properties };
 
 /// In the order of [Ask].
 const ASKS: [Helper; Ask::COUNT] =
@@ -1165,6 +1167,15 @@ unsafe fn made(context: *mut Context, heap: &mut Heap) {
     context.due = heap.due().into();
 }
 
+extern "C" fn push(context: *mut Context, array: u64, value: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let heap = unsafe { heap(context) };
+    let Some(len) = heap.push_fast(Val::from_raw(array), Val::from_raw(value)) else { return bits::HOLE };
+    // SAFETY: as in `property`.
+    unsafe { made(context, heap) };
+    Val::num_compact(len.into()).raw_bits()
+}
+
 extern "C" fn call_other(context: *mut Context, callee: u64, this: u64, args: u64) -> u64 {
     // SAFETY: as in `unit_at`.
     let heap = unsafe { heap(context) };
@@ -1172,6 +1183,14 @@ extern "C" fn call_other(context: *mut Context, callee: u64, this: u64, args: u6
         // SAFETY: the code's own.
         return call_leaf(context, leaf, Val::from_raw(this), unsafe { arguments(args) });
     }
+    call_new(context, callee, this, args)
+}
+
+/// [call_other], for what was not called lately. Apart, so that the other saves few registers.
+#[inline(never)]
+fn call_new(context: *mut Context, callee: u64, this: u64, args: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let heap = unsafe { heap(context) };
     if heap.is_generator_next(Val::from_raw(callee)) {
         // SAFETY: the code's own.
         let sent = unsafe { arguments(args) }.first().copied().unwrap_or(Val::UNDEFINED);
@@ -1210,6 +1229,7 @@ extern "C" fn call_other(context: *mut Context, callee: u64, this: u64, args: u6
         && heap.is_push(callee)
         && let Some(len) = heap.push_fast(this, *item)
     {
+        heap.targets.is_like(Like::Push, callee);
         // SAFETY: as above.
         unsafe {
             made(context, heap);
@@ -1217,10 +1237,10 @@ extern "C" fn call_other(context: *mut Context, callee: u64, this: u64, args: u6
         }
         return Val::num(f64::from(len)).raw_bits();
     }
-    let Some(leaf) = direct.and_then(|entry| entry.leaf) else { return bits::UNINIT };
+    let Some(Entry { direct, leaf: Some(leaf) }) = direct else { return bits::UNINIT };
     // Not `push`, which has the quicker way above.
     if !heap.is_push(callee) {
-        heap.targets.remember_built_in(callee, leaf);
+        heap.targets.remember_built_in(callee, direct, leaf);
     }
     call_leaf(context, leaf, this, args)
 }
@@ -1451,8 +1471,8 @@ pub(super) fn op(program: &Program, insn: Insn, pc: usize, start: usize, names: 
         }
         Insn::CallMethod { dst, args } => {
             let (first, count) = list(args + 1)?;
-            let (object, _, site) = names.site(operand(args)?)?;
-            Op::Call { dst, callee: Callee::Method { object, site }, args: first, count, spread: false }
+            let (object, atom, site) = names.site(operand(args)?)?;
+            Op::Call { dst, callee: Callee::Method { object, site, like: Like::named(atom) }, args: first, count, spread: false }
         }
         Insn::CallSpread { dst, args } => {
             let callee = Callee::On { callee: slot(args)?, this: slot(args + 1)? };
@@ -1463,7 +1483,7 @@ pub(super) fn op(program: &Program, insn: Insn, pc: usize, start: usize, names: 
         Insn::CallMethodSpread { dst, args } => {
             let (object, _, site) = names.site(operand(args)?)?;
             let (args, count) = spread_list(names, &[], operand(args + 1)?)?;
-            Op::Call { dst, callee: Callee::Method { object, site }, args, count, spread: true }
+            Op::Call { dst, callee: Callee::Method { object, site, like: None }, args, count, spread: true }
         }
         Insn::ArrayExtend { dst, array, src } => Op::Ask { what: Ask::ArrayExtend, dst, a: array, b: src, c: src },
         Insn::TypeOf { dst, src } => Op::Ask { what: Ask::TypeOf, dst, a: src, b: src, c: src },
@@ -2381,6 +2401,7 @@ impl Vm {
             most: limits.call_depth as u64,
             below: self.outer_depth as u64,
             targets: self.heap.targets.start().cast(),
+            likes: self.heap.targets.likes().cast(),
             ways: functions.ways.get()?.as_ref()?.as_ptr().cast(),
             captured: self.heap.captured.data.as_ptr(),
             chains: self.heap.chain_counts().cast(),

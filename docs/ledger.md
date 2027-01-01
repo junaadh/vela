@@ -456,7 +456,25 @@ React `renderToString` of 150 rows went from 2.79 to 2.75 ms. A LOS login went f
    | `Buffer.from(s).toString('hex')`, 20,000 | 9.5 | 11.1 | 11.4 | 1.4 |
    | `map` of 1,000 elements, 200 times, `x => x * 2` | 1.6 | 1.6 | 1.7 | 0.9 |
 
-   - *What it does not have:* No function is put into another, which is most of what Node still has over this. Of the time of real programs, objects made by `new` take a large part (half of the ray tracer's), and comparing strings another (a fifth of Prettier's).
+   - *Many small things, by what the profile of real programs showed (2027-01-01):* floats are added and compared where they stand, not in a shared stub; `Math.sqrt`, `floor`, `max` and a few more, and `push`, are done in code; `===` of strings, a property at a place that sees several structures, and adding one are in shared stubs, without the runtime. Blocks that are seldom gone to stay where they are, a function returns in one place, and calls share the way out when nothing was entered: a fifth less code.
+
+   ms, the best of two runs, one sitting (2027-01-01, Node 26.15.1). *Before* is the code of the step before:
+
+   | | Before | With code | Node |
+   |---|---|---|---|
+   | TypeScript parses | 386 | 368 | 83 |
+   | acorn | 258 | 244 | 37 |
+   | Babel's parser | 264 | 257 | 31 |
+   | Prettier | 190 | 172 | 42 |
+   | PostCSS | 124 | 111 | 23 |
+   | React, to a string | 120 | 109 | 13 |
+   | Ajv | 101 | 93 | 14 |
+   | Papa Parse | 77 | 73 | 22 |
+   | a ray tracer | 183 | 162 | 8 |
+   | Richards | 86 | 90 | 6 |
+
+   - *Learned:* what a profile gives to a helper is not what taking it away gains. Comparing strings went from a fifth of Prettier's samples to nearly none, for 2% of its time. Of calls, 89 to 100% are at places that see one function; putting small ones into their callers would gain 24% of Richards, 19% of TypeScript and less of the others, by an estimate. What Node has over this is all of it together: values stay in registers, a type is checked once, calls are gone, and some objects are never made.
+   - *What it does not have:* that. Code keeps every value in the frame at all times, and no function is put into another.
 5. **All of a program ahead of time. Begun 2027-01-01:**
    - Functions of the archive are in place from the first run of each, also those of files that `require` loads. What differs each time a program is loaded (strings, numbers of functions, tables) is not in the code: it gets them when it runs.
    - An archive finds a function by 16 bytes of hash. TypeScript is 14,459 functions and loops in 72 MB, 5 KB each. It starts no sooner than one without, by more than the noise; its first parse is 6 to 28% shorter, later ones are about the same.
