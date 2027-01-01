@@ -181,40 +181,64 @@ fn has(program: &str, args: &[&str]) -> bool {
     Command::new(program).args(args).output().is_ok_and(|output| output.status.success())
 }
 
-/// The kernel of examples/kernel, where there is a compiler for its machine, and QEMU to be that.
+/// The kernel of examples/kernel on its two machines, where there is a compiler for them, and QEMU to be them.
 #[test]
 fn a_kernel_boots_into_typescript() {
     let dir = folder("kernel");
     let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/kernel");
-    for path in ["package.json", "build.ts", "boot/boot.S", "boot/kernel.ld", "src/clock.ts", "src/kernel.ts", "src/pages.ts", "src/uart.ts"] {
-        std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+    for path in ["package.json", "build.ts"] {
         std::fs::copy(example.join(path), dir.join(path)).unwrap();
     }
+    for folder in ["boot", "src"] {
+        std::fs::create_dir_all(dir.join(folder)).unwrap();
+        for file in std::fs::read_dir(example.join(folder)).unwrap() {
+            let file = file.unwrap();
+            std::fs::copy(file.path(), dir.join(folder).join(file.file_name())).unwrap();
+        }
+    }
     std::fs::write(dir.join("empty.c"), "").unwrap();
-    if !has("cc", &["--target=aarch64-none-elf", "-c", "-o", "/dev/null", dir.join("empty.c").to_str().unwrap()]) {
-        eprintln!("left out: this C compiler makes no code for aarch64-none-elf");
-        return;
+    // Each has its own memory, of which the pages are: conditions say which file is the machine's.
+    let machines = [
+        ("arm", "aarch64-none-elf", &["qemu-system-aarch64", "-M", "virt", "-cpu", "cortex-a57"][..], 0x4100_0000),
+        ("x86", "x86_64-none-elf", &["qemu-system-x86_64", "-no-reboot"][..], 0x100_0000),
+    ];
+    for (machine, target, qemu, memory) in machines {
+        if !has("cc", &[&format!("--target={target}"), "-c", "-o", "/dev/null", dir.join("empty.c").to_str().unwrap()]) {
+            eprintln!("left out: this C compiler makes no code for {target}");
+            continue;
+        }
+        let made = vela(&dir, &["build", machine]);
+        if text(&made.stderr).contains("there is no linker for") {
+            eprintln!("left out: {}", text(&made.stderr));
+            continue;
+        }
+        assert!(made.status.success(), "{}", text(&made.stderr));
+        // It is built without fractions: what has one is told, and not in the words of the C compiler.
+        let pages = std::fs::read_to_string(dir.join("src/pages.ts")).unwrap();
+        std::fs::write(dir.join("src/pages.ts"), pages.replace("counted[0] = counted[0]! + 1", "counted[0] = counted[i]! + 1")).unwrap();
+        let error = text(&vela(&dir, &["build", machine]).stderr);
+        assert!(error.contains("an element here may not be there") && error.contains("src/pages.ts:27:") && !error.contains("program.c"), "{error}");
+        std::fs::write(dir.join("src/pages.ts"), pages).unwrap();
+        assert!(vela(&dir, &["build", machine]).status.success());
+        if !has(qemu[0], &["--version"]) {
+            eprintln!("built, and not started: there is no QEMU");
+            continue;
+        }
+        // One that does not come to its end is stopped.
+        let kernel = format!("dist/{machine}.elf");
+        let ran = Command::new("perl")
+            .args(["-e", "alarm 60; exec @ARGV"])
+            .args(qemu)
+            .args(["-nographic", "-kernel", &kernel])
+            .current_dir(&dir)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+        // A PC's firmware writes before it.
+        let said = text(&ran.stdout).replace('\r', "");
+        let said = &said[said.find("hello").unwrap_or(0)..];
+        let (last, second) = (memory + 99 * 4096, memory + 4096);
+        assert_eq!(said, format!("hello from TypeScript, with no runtime\npages in use: 100\nthe last is at: {last}\ngiven back by 1: 33\npages in use: 67\nthe last is at: {second}\ntenths of a second: 2\ntenths of a second: 4\ntenths of a second: 6\n"));
     }
-    let made = vela(&dir, &["build", "kernel"]);
-    if text(&made.stderr).contains("there is no linker for") {
-        eprintln!("left out: {}", text(&made.stderr));
-        return;
-    }
-    assert!(made.status.success(), "{}", text(&made.stderr));
-    // It is built without fractions: what has one is told, and not in the words of the C compiler.
-    let pages = std::fs::read_to_string(dir.join("src/pages.ts")).unwrap();
-    std::fs::write(dir.join("src/pages.ts"), pages.replace("counted[0] = counted[0]! + 1", "counted[0] = counted[i]! + 1")).unwrap();
-    let error = text(&vela(&dir, &["build", "kernel"]).stderr);
-    assert!(error.contains("an element here may not be there") && error.contains("src/pages.ts:27:") && !error.contains("program.c"), "{error}");
-    std::fs::write(dir.join("src/pages.ts"), pages).unwrap();
-    assert!(vela(&dir, &["build", "kernel"]).status.success());
-    if !has("qemu-system-aarch64", &["--version"]) {
-        eprintln!("built, and not started: there is no QEMU");
-        return;
-    }
-    // One that does not come to its end is stopped.
-    let qemu = ["-e", "alarm 60; exec @ARGV", "qemu-system-aarch64", "-M", "virt", "-cpu", "cortex-a57", "-nographic", "-kernel", "dist/kernel.elf"];
-    let ran = Command::new("perl").args(qemu).current_dir(&dir).stdin(std::process::Stdio::null()).output().unwrap();
-    assert!(ran.status.success(), "{ran:?}");
-    assert_eq!(text(&ran.stdout).replace('\r', ""), "hello from TypeScript, with no runtime\npages in use: 100\nthe last is at: 1090924544\ngiven back by 1: 33\npages in use: 67\nthe last is at: 1090523136\ntenths of a second: 2\ntenths of a second: 4\ntenths of a second: 6\n");
 }

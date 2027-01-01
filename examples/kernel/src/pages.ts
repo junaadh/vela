@@ -1,9 +1,9 @@
 // The pages of memory, and who has them: a table of objects, as a kernel keeps one.
 import { objects } from 'vela:ffi';
 import type { u16, u32 } from 'vela:ffi';
+import { MEMORY } from '#machine';
 
 export const PAGE_SIZE = 4096;
-const FIRST = 0x41000000;
 
 /** What is known of a page. In memory it is a structure of C. */
 export class Page {
@@ -23,7 +23,7 @@ export function allocate(owner: u16): u32 {
     if (page.used) continue;
     page.used = true;
     page.owner = owner;
-    page.address = (FIRST + i * PAGE_SIZE) >>> 0;
+    page.address = (MEMORY + i * PAGE_SIZE) >>> 0;
     counted[0] = counted[0]! + 1;
     return page.address;
   }

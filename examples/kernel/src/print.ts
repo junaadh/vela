@@ -1,15 +1,6 @@
-// The serial port of QEMU's `virt` machine, a PL011.
-import { register } from 'vela:ffi';
-import type { i32, u32, u8 } from 'vela:ffi';
-
-const DATA = register<u32>(0x09000000);
-const FLAGS = register<u32>(0x09000018);
-const FULL = 1 << 5;
-
-export function put(byte: u8): void {
-  while ((FLAGS.value & FULL) !== 0) {}
-  DATA.value = byte;
-}
+// Text and numbers, to whatever the machine writes with.
+import type { i32, u32 } from 'vela:ffi';
+import { put } from '#machine';
 
 export function print(text: Uint8Array): void {
   for (let i = 0; i < text.length; i++) put(text[i]!);

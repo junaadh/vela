@@ -2,5 +2,11 @@
   "name": "kernel",
   "private": true,
   "type": "module",
+  "imports": {
+    "#machine": {
+      "x86": "./src/x86.ts",
+      "default": "./src/arm.ts"
+    }
+  },
   "vela": { "build": "./build.ts" }
 }

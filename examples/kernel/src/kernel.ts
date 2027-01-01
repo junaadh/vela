@@ -1,13 +1,14 @@
 import { bytes } from 'vela:ffi';
 import type { u32 } from 'vela:ffi';
-import { sleep, startClock, time } from './clock.ts';
+import { startClock } from '#machine';
+import { sleep, time } from './clock.ts';
 import { allocate, release, used } from './pages.ts';
-import { print, printNumber } from './uart.ts';
+import { print, printNumber } from './print.ts';
 
 // What the assembly calls has to be exported from here.
-export { interrupt } from './clock.ts';
+export { interrupt } from '#machine';
 
-/** What boot.S jumps to. */
+/** What boot/arm.S and boot/x86.S jump to. */
 export function kmain(): void {
   const hello = bytes('hello from TypeScript, with no runtime\n');
   print(hello);

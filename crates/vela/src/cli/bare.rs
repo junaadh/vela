@@ -180,6 +180,7 @@ pub fn module(asked: &str, style: Style) -> Result<i32, Error> {
 struct Program {
     main: PathBuf,
     output: PathBuf,
+    conditions: Vec<String>,
     sources: Vec<String>,
     entry: Option<String>,
     target: Option<String>,
@@ -190,8 +191,15 @@ struct Program {
 
 /// Makes the executable that `asked`, JSON, says: the functions of its main file, with its C and assembly.
 pub fn executable(asked: &str, style: Style) -> Result<i32, Error> {
-    let Program { main, output, sources, entry, target, flags, script, args } = serde_json::from_str(asked).map_err(|error| format!("executable: {error}"))?;
-    let made = compiled(&std::path::absolute(main)?, &[], style)?;
+    let Program { main, output, conditions, sources, entry, target, flags, script, args } = serde_json::from_str(asked).map_err(|error| format!("executable: {error}"))?;
+    let made = compiled(&std::path::absolute(main)?, &conditions, style)?;
+    // Not left to the C compiler: for x86 it calls functions for fractions, which are not there.
+    if !made.fractions.is_empty() && flags.iter().any(|flag| WITHOUT_FRACTIONS.contains(&flag.as_str())) {
+        for place in &made.fractions {
+            eprintln!("{}\n", render(place, style));
+        }
+        return Err("the program is built without fractions, and has some: where these are".into());
+    }
     let root = std::env::current_dir()?;
     let folder = tempfile::Builder::new().prefix("vela-bare-").tempdir()?;
     let program = folder.path().join("program.c");
@@ -216,16 +224,7 @@ pub fn executable(asked: &str, style: Style) -> Result<i32, Error> {
         let object = folder.path().join(format!("{at}.o"));
         let mut arguments = common.clone();
         arguments.extend(["-c".into(), "-o".into(), object.clone().into(), file.into()]);
-        if let Err(error) = compiler.run(&arguments) {
-            // What the compiler says of the C is no help to who wrote the TypeScript.
-            if at == 0 && !made.fractions.is_empty() && flags.iter().any(|flag| WITHOUT_FRACTIONS.contains(&flag.as_str())) {
-                for place in &made.fractions {
-                    eprintln!("{}\n", render(place, style));
-                }
-                return Err("the program is built without fractions, and has some: where these are".into());
-            }
-            return Err(error);
-        }
+        compiler.run(&arguments)?;
         objects.push(object);
     }
 

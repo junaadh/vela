@@ -124,7 +124,7 @@ With a `target` there is no operating system under it, and nothing is taken from
 C. The compiler has to be one for other machines (clang), and the linker is `$LD`, `ld.lld`, or the one that Rust
 brings along. A program that has only whole numbers has no instruction for fractions in it, which
 `-mgeneral-regs-only` makes sure of: an `i32` is one, and a `let` that is given other values is a `number`, so a
-fraction, unless its type says more. The build shows where fractions come from, when such a flag refuses them.
+fraction, unless its type says more. With such a flag, the build refuses a program that has fractions, and shows where they come from.
 
 ```ts
 import { bytes, register } from 'vela:ffi';
@@ -152,8 +152,17 @@ export function sleep(until: u32): void { while (ticks.value < until) wait(); }
 An array or an object is not so: code that loops until an interrupt changes one may loop for ever. Assembly keeps the
 registers around a call for an interrupt.
 
-[examples/kernel](../examples/kernel) has all of this: it boots, writes to the serial port, keeps a table of pages, is
-woken by the clock, and switches the machine off.
+One program for several machines is an executable for each, with `conditions`, and `imports` in `package.json` for
+what differs:
+
+```json
+"imports": { "#machine": { "x86": "./src/x86.ts", "default": "./src/arm.ts" } }
+```
+
+With `conditions: ['x86']`, `import { put } from '#machine'` is of `src/x86.ts`, and the other file is not in it.
+
+[examples/kernel](../examples/kernel) has all of this, for 64-bit ARM and for a PC: it boots, writes to the serial port,
+keeps a table of pages, is woken by the clock, and switches the machine off.
 
 ## What there is
 

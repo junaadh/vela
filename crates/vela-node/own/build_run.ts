@@ -440,8 +440,8 @@ class Run {
   executable(task: Task & { kind: 'executable' }): void {
     mkdirSync(dirname(task.output), { recursive: true });
     if (task.bare !== null) {
-      const { main, output, bare } = task;
-      const ran = spawnSync(process.execPath, ['bare-executable', JSONStringify({ main, output, ...bare })], { stdio: 'inherit' });
+      const { main, output, conditions, bare } = task;
+      const ran = spawnSync(process.execPath, ['bare-executable', JSONStringify({ main, output, conditions, ...bare })], { stdio: 'inherit' });
       if (ran.status !== 0) throw new Failed('', ran.status ?? 1);
       this.stamps.set(task, hashed(task.output));
       return;
