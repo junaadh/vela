@@ -49,6 +49,7 @@ Parts that depend on nothing can be beside `options`; `build` gives those that d
 | `generate` | by module name, a function (below) |
 | `executables` | by name: `main`, `output` (`dist/` and the name), `include`, `conditions`, `nodeOptions`, as the options of `vela build` for a file, and `needs` |
 | `optimize.native` | machine code when it is built, as `--native`; in release unless said otherwise |
+| `optimize.link` | `separate` (the default), or `whole`: one link of the runtime, the machine code and the C ([aot.md](aot.md)) |
 
 Paths are from the package's folder. The program has the options' values from `#options`, a module that is
 written to `.vela/gen/options.ts`; `package.json` maps the name to it. `.vela` ignores itself in git.
@@ -113,5 +114,6 @@ cc -o my-vela my.o libvela_runtime.a -liconv -Wl,-export_dynamic -Wl,-dead_strip
 vela build app.ts -o app --runtime ./my-vela
 ```
 
-This is what linking whole programs will use. It has been run on macOS on Apple silicon, not on Linux. The
+`optimize.link: 'whole'` and `vela build --link-whole` make this link ([aot.md](aot.md)). The line has been run on
+macOS on Apple silicon, not on Linux. The
 library is 211 MB and the executable 131 MB, 118 MB after `strip -x` (2027-01-01).

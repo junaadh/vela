@@ -10,16 +10,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 use vela::{Jit, Limits, Rt, Value};
 use vela_host::Registry;
-use vela_jit::{Archive, Codegen, Processor};
-use vela_object::{Target, Writer, stamp_of};
+use vela_jit::{Archive, Codegen, Processor, name_of};
+use vela_object::{Target, Writer};
 use vela_sys::native_table::Table;
 use vela_vm::Vm;
 use vela_vm::tier::{Asked, Compiler, Entry, Native, Region, Seen, When};
 
 struct Made {
     object: Vec<u8>,
-    /// Each region's key and code, as `Codegen` gave them.
-    code: Vec<(Vec<u8>, Vec<u8>)>,
+    /// What each region is found by and its code, as `Codegen` gave them.
+    code: Vec<([u8; 16], Vec<u8>)>,
     stamp: Vec<u8>,
     stubs: Vec<u8>,
 }
@@ -27,16 +27,15 @@ struct Made {
 fn write(regions: &[Region]) -> Made {
     let mut codegen = Codegen::new(Processor::Any).unwrap();
     let stubs = codegen.stubs().unwrap();
-    let (empty, _) = Archive::build([]).unwrap();
-    let stamp = stamp_of(&empty).unwrap().to_vec();
+    let stamp = vela_jit::stamp().into_bytes();
     let mut writer = Writer::new(Target::host().unwrap(), &stamp, &stubs);
     let mut code = Vec::new();
     for (at, region) in regions.iter().enumerate() {
-        let key = region.key();
+        let key = name_of(region);
         let Some(bytes) = codegen.compile(region, None) else { continue };
         // Regions have no names to give.
         let name = format!("{}{at}", if region.function.is_some() { "function" } else { "loop" });
-        if writer.add(&name, &key, &bytes) {
+        if writer.add(&name, key, &bytes) {
             code.push((key, bytes));
         }
     }
@@ -72,7 +71,7 @@ fn load(library: &Path) -> Table {
 
 /// Takes code from the table of a linked library and from nowhere else.
 struct Linked {
-    code: HashMap<&'static [u8], &'static [u8]>,
+    code: HashMap<[u8; 16], &'static [u8]>,
     stubs: &'static [*const u8],
     used: Arc<AtomicUsize>,
     done: Vec<(Asked, Region, Option<Native>)>,
@@ -90,7 +89,7 @@ impl Linked {
 
 impl Compiler for Linked {
     fn compile(&mut self, region: &Region, _: &Seen) -> Option<Native> {
-        let code = self.code.get(&*region.key())?;
+        let code = self.code.get(&name_of(region))?;
         self.used.fetch_add(1, Ordering::Relaxed);
         // SAFETY: `Codegen` made a loop of this region, which is what has this type.
         let entry = unsafe { std::mem::transmute::<*const u8, Entry>(code.as_ptr()) };
@@ -98,8 +97,19 @@ impl Compiler for Linked {
         Some(unsafe { Native::new(entry, Box::new(())) })
     }
 
+    fn has_ahead(&self) -> bool {
+        true
+    }
+
+    fn ahead(&mut self, region: &Region) -> Option<Native> {
+        let code = self.code.get(&name_of(region))?;
+        self.used.fetch_add(1, Ordering::Relaxed);
+        // SAFETY: `Codegen` made the function and the stubs, and the library stays.
+        Some(unsafe { Native::of_function(self.stubs.as_ptr(), code.as_ptr(), Box::new(())) })
+    }
+
     fn ask(&mut self, asked: Asked, region: Region, _: bool) {
-        let native = self.code.get(&*region.key()).map(|code| {
+        let native = self.code.get(&name_of(&region)).map(|code| {
             self.used.fetch_add(1, Ordering::Relaxed);
             // SAFETY: `Codegen` made the function and the stubs, and the library stays.
             unsafe { Native::of_function(self.stubs.as_ptr(), code.as_ptr(), Box::new(())) }
@@ -136,7 +146,7 @@ fn functions_run_from_a_linked_object() {
     assert_eq!(table.len(), made.code.len());
     assert!(!table.is_empty());
     for ((key, code), (given_key, given)) in table.iter().zip(&made.code) {
-        assert_eq!((key, code), (&given_key[..], &given[..]));
+        assert_eq!((key, code), (*given_key, &given[..]));
         assert_eq!(code.as_ptr().addr() % 16, 0);
     }
     assert_eq!(table.stubs().as_ptr().addr() % 16, 0);
@@ -179,7 +189,7 @@ fn measure() {
     let start = Instant::now();
     let mut writer = Writer::new(Target::host().unwrap(), &made.stamp, &made.stubs);
     for (at, (key, code)) in made.code.iter().enumerate() {
-        writer.add(&format!("f{at}"), key, code);
+        writer.add(&format!("f{at}"), *key, code);
     }
     let again = writer.finish().unwrap();
     let write_time = start.elapsed();
@@ -189,11 +199,10 @@ fn measure() {
     let library = link(&folder, &made.object);
     let link_time = start.elapsed();
     let table = load(&library);
-    let keys: usize = made.code.iter().map(|(key, _)| key.len()).sum();
     let code: usize = made.code.iter().map(|(_, code)| code.len()).sum();
-    let table_size = vela_sys::native_table::HEADER + made.stamp.len().next_multiple_of(8) + table.len() * vela_sys::native_table::ENTRY + keys;
+    let table_size = vela_sys::native_table::HEADER + made.stamp.len().next_multiple_of(8) + table.len() * vela_sys::native_table::ENTRY;
     println!("functions and loops: {} (archive {archived})", table.len());
-    println!("object {} ({} under its own names), table {table_size}, of which keys {keys}; code {code}, stubs {}", made.object.len(), again.len(), made.stubs.len());
+    println!("object {} ({} under its own names), table {table_size}; code {code}, stubs {}", made.object.len(), again.len(), made.stubs.len());
     println!("linked library {}, archive {}", std::fs::metadata(&library).unwrap().len(), archive.len());
     println!("archive (compiles) {archive_time:?}; compile and write {all_time:?}; write alone {write_time:?}; link {link_time:?}");
 }

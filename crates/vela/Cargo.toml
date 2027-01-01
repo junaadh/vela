@@ -24,11 +24,11 @@ default = ["threaded", "cli", "napi", "node", "jit", "ffi"]
 threaded = ["vela-vm/threaded"]
 # Machine code for hot loops, while a program runs or ahead of time. The interpreter runs
 # everything else, and all of it without this.
-jit = ["dep:vela-jit", "threaded"]
+jit = ["dep:vela-jit", "dep:vela-object", "dep:vela-sys", "threaded"]
 # Prints the commonest instruction pairs when the command line exits.
 pairs = ["vela-vm/pairs"]
 # The `vela` command line.
-cli = ["dep:serde", "dep:serde_json", "dep:tempfile", "dep:clap", "dep:clap_complete", "vela-front/clap"]
+cli = ["dep:vela-sys", "dep:serde", "dep:serde_json", "dep:tempfile", "dep:clap", "dep:clap_complete", "vela-front/clap"]
 # Native addons (`.node` files) through Node-API.
 napi = ["dep:vela-napi"]
 # C functions called without an addon, as a package's build file declares them.
@@ -51,6 +51,7 @@ vela-host = { path = "../vela-host" }
 vela-jit = { path = "../vela-jit", optional = true }
 vela-macros = { path = "../vela-macros" }
 vela-napi = { path = "../vela-napi", optional = true }
+vela-object = { path = "../vela-object", optional = true }
 vela-node = { path = "../vela-node", optional = true }
 annotate-snippets = "0.12"
 clap = { version = "4", features = ["derive", "wrap_help"], optional = true }

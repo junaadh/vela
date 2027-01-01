@@ -550,3 +550,196 @@ fn a_c_library_that_is_wrong_stops_the_build() {
         assert!(said.contains(problem), "{problem}\n{said}");
     }
 }
+
+/// A link of the whole program takes the runtime as a library, which tests do not build.
+#[cfg(feature = "ffi")]
+fn can_link_whole() -> bool {
+    let library = Path::new(env!("CARGO_BIN_EXE_vela")).with_file_name("libvela_runtime.a");
+    if !library.is_file() {
+        eprintln!("skipped: no {}; make it with `cargo build --release -p vela-runtime`", library.display());
+    }
+    library.is_file()
+}
+
+/// A package with C in a source, in a static library and, on macOS, in a framework, and a function
+/// that runs long enough to have machine code.
+#[cfg(feature = "ffi")]
+fn whole(name: &str, link: &str) -> PathBuf {
+    let dir = folder(name, &[
+        ("package.json", r##"{
+  "name": "app", "type": "module",
+  "imports": { "#counter": { "types": "./native/counter.d.ts", "default": "./.vela/gen/counter.js" } },
+  "vela": { "build": "./build.ts" }
+}"##),
+        ("native/counter.d.ts", "import type { i32 } from 'vela:ffi';
+export function twice(value: i32): i32;
+export function kept(value: i32): i32;
+export function framework_length(): i32;
+"),
+        ("native/counter.h", "#include <stdint.h>
+int32_t twice(int32_t value);
+int32_t kept(int32_t value);
+int32_t framework_length(void);
+"),
+        ("native/counter.c", "#include \"counter.h\"
+int32_t twice(int32_t value) { return value * 2; }
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+int32_t framework_length(void) { return (int32_t)CFStringGetLength(CFSTR(\"four\")); }
+#else
+int32_t framework_length(void) { return 4; }
+#endif
+"),
+        ("archive/kept.c", "#include <stdint.h>
+int32_t kept(int32_t value) { return value + 1; }
+"),
+        ("src/main.ts", "import { twice, kept, framework_length } from '#counter';
+function mix(a: number, b: number) { return (a * 31 + b) % 1000003; }
+function run(n: number) { let h = 0; for (let i = 0; i < n; i++) h = mix(h, i); return h; }
+let all = 0;
+for (let k = 0; k < 40; k++) all = mix(all, run(20000));
+console.log(twice(21), kept(41), framework_length(), all);
+"),
+    ]);
+    for command in [["cc", "-c", "kept.c", "-o", "kept.o"].as_slice(), &["ar", "rcs", "libkept.a", "kept.o"]] {
+        assert!(Command::new(command[0]).args(&command[1..]).current_dir(dir.join("archive")).status().unwrap().success());
+    }
+    put(&dir, "build.ts", &format!("import {{ defineBuild }} from 'vela:build';
+export default defineBuild({{
+  native: {{ '#counter': {{
+    header: 'native/counter.h', sources: ['native/*.c'], link: {{ objects: ['archive/libkept.a'] }},
+    macos: {{ link: {{ frameworks: ['CoreFoundation'] }} }},
+  }} }},
+  executables: {{ app: {{ main: 'src/main.ts' }} }},
+  optimize: {{ native: true, link: '{link}' }},
+}});"));
+    dir
+}
+
+/// What the program prints, with no machine code made while it runs, and how much it had.
+#[cfg(feature = "ffi")]
+fn ran_ahead(program: &Path) -> (String, usize) {
+    let output = Command::new(program).current_dir("/").env("VELA_JIT", "ahead").env("VELA_JIT_COUNT", "1").output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let said = String::from_utf8(output.stderr).unwrap();
+    let count = said.split_whitespace().find_map(|word| word.parse().ok()).expect("a count");
+    (String::from_utf8(output.stdout).unwrap(), count)
+}
+
+#[cfg(feature = "ffi")]
+fn has_table(program: &Path) -> bool {
+    let flags: &[&str] = if cfg!(target_os = "macos") { &["-g", "-U"] } else { &["-D", "--defined-only"] };
+    let output = Command::new("nm").args(flags).arg(program).output().unwrap();
+    String::from_utf8_lossy(&output.stdout).contains("vela_native_table")
+}
+
+#[cfg(feature = "ffi")]
+#[test]
+fn a_whole_program_is_linked_with_its_machine_code_and_c() {
+    if !can_link_whole() {
+        return;
+    }
+    // Node 26 gives the last of these for the same functions.
+    let expected = "42 42 4 901202\n";
+    for (link, linked) in [("whole", true), ("separate", false)] {
+        let dir = whole(&format!("link_{link}"), link);
+        built(&dir, &["build"]);
+        let program = dir.with_file_name(format!("link_{link}-app"));
+        std::fs::rename(dir.join("dist/app"), &program).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        // The table is in the executable only when it is linked there, and then the program's
+        // own archive is empty: code that runs ahead comes from it.
+        assert_eq!(has_table(&program), linked, "{link}");
+        let (said, count) = ran_ahead(&program);
+        assert_eq!(said, expected, "{link}");
+        assert!(count > 0, "{link}: no machine code was run");
+    }
+}
+
+#[cfg(feature = "ffi")]
+#[test]
+fn one_symbol_in_two_c_libraries_stops_a_whole_link() {
+    if !can_link_whole() {
+        return;
+    }
+    let dir = folder("link_twice", &[
+        ("package.json", r##"{
+  "name": "app", "type": "module",
+  "imports": {
+    "#a": { "types": "./a.d.ts", "default": "./.vela/gen/a.js" },
+    "#b": { "types": "./b.d.ts", "default": "./.vela/gen/b.js" }
+  },
+  "vela": { "build": "./build.ts" }
+}"##),
+        ("a.d.ts", "export function a(): number;"),
+        ("b.d.ts", "export function b(): number;"),
+        ("a.h", "double a(void);"),
+        ("b.h", "double b(void);"),
+        ("a.c", "double helper(void) { return 1; }\ndouble a(void) { return helper(); }\n"),
+        ("b.c", "double helper(void) { return 2; }\ndouble b(void) { return helper(); }\n"),
+        ("main.ts", "import { a } from '#a';\nimport { b } from '#b';\nconsole.log(a(), b());\n"),
+    ]);
+    let build = |link: &str| {
+        put(&dir, "build.ts", &format!("import {{ defineBuild }} from 'vela:build';
+export default defineBuild({{
+  native: {{ '#a': {{ header: 'a.h', sources: ['a.c'] }}, '#b': {{ header: 'b.h', sources: ['b.c'] }} }},
+  executables: {{ app: {{ main: 'main.ts' }} }},
+  optimize: {{ link: '{link}' }},
+}});"));
+    };
+    // Apart, each library has its own.
+    build("separate");
+    built(&dir, &["build"]);
+    assert_eq!(says(dir.join("dist/app")), "1 2\n");
+    build("whole");
+    let said = refused(&dir, &["build"]);
+    assert!(said.contains("`helper` is defined by both app#a and app#b"), "{said}");
+
+    build("both");
+    let said = refused(&dir, &["build"]);
+    assert!(said.contains("optimize.link is one of whole, separate"), "{said}");
+}
+
+#[cfg(feature = "ffi")]
+#[test]
+fn a_whole_link_says_how_to_make_a_missing_library() {
+    let dir = folder("link_missing", &[("main.ts", "console.log(1);")]);
+    let output = Command::new(env!("CARGO_BIN_EXE_vela"))
+        .args(["build", "--link-whole", "main.ts"])
+        .current_dir(&dir)
+        .env("VELA_RUNTIME_LIBRARY", dir.join("none.a"))
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("none.a, which VELA_RUNTIME_LIBRARY names"), "{said}");
+    assert!(!dir.join("main").exists());
+}
+
+/// The system's check of a library that it has not seen takes long, so the one in an executable is kept
+/// between runs; what is kept is not believed.
+#[cfg(feature = "ffi")]
+#[test]
+fn the_c_library_of_an_executable_is_kept_between_runs() {
+    let dir = with_c("c_cached");
+    built(&dir, &["build", "app"]);
+    let cache = dir.join("cache");
+    let run = || {
+        let output = Command::new(dir.join("dist/app")).env("VELA_CODE_CACHE", &cache).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "42 3.5 hello from C\n", "{output:?}");
+        let mut files: Vec<_> = std::fs::read_dir(cache.join("libraries")).unwrap().map(|entry| entry.unwrap().path()).collect();
+        assert_eq!(files.len(), 1, "{files:?}");
+        files.remove(0)
+    };
+    let file = run();
+    let (made, content) = (std::fs::metadata(&file).unwrap().modified().unwrap(), std::fs::read(&file).unwrap());
+    assert_eq!(run(), file);
+    assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), made);
+    std::fs::write(&file, "not a library").unwrap();
+    assert_eq!(run(), file);
+    assert_eq!(std::fs::read(&file).unwrap(), content);
+
+    // Nowhere to keep it.
+    let output = Command::new(dir.join("dist/app")).env("VELA_CODE_CACHE", "0").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "42 3.5 hello from C\n", "{output:?}");
+}

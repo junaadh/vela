@@ -105,8 +105,22 @@ fn joined(option: &str, path: &Path) -> OsString {
     argument
 }
 
+/// What a link of the whole program takes of a C library, written beside it.
+#[derive(Deserialize, serde::Serialize)]
+pub(super) struct Parts {
+    /// The library's file, which the program then has no need of.
+    pub library: String,
+    pub objects: Vec<PathBuf>,
+    /// For the linker: the libraries, frameworks and scripts.
+    pub arguments: Vec<String>,
+    /// The functions that JavaScript calls.
+    pub functions: Vec<String>,
+}
+
+pub(super) const PARTS: &str = "link.json";
+
 /// The C compiler, `$CC` or `cc`.
-struct Compiler {
+pub(super) struct Compiler {
     program: String,
     /// What `$CC` says after the program.
     first: Vec<String>,
@@ -116,7 +130,7 @@ struct Compiler {
 }
 
 impl Compiler {
-    fn find(root: &Path) -> Result<Self, Error> {
+    pub(super) fn find(root: &Path) -> Result<Self, Error> {
         let named = std::env::var("CC").unwrap_or_default();
         let mut words = named.split_whitespace().map(str::to_owned);
         let program = words.next().unwrap_or_else(|| "cc".into());
@@ -126,7 +140,7 @@ impl Compiler {
     }
 
     /// Runs it. What it says when it fails is the error, as it wrote it.
-    fn run(&self, arguments: &[OsString]) -> Result<String, Error> {
+    pub(super) fn run(&self, arguments: &[OsString]) -> Result<String, Error> {
         let mut command = Command::new(&self.program);
         command.args(&self.first).args(arguments).current_dir(&self.root);
         run(command)
@@ -500,6 +514,14 @@ fn check(
     })
 }
 
+/// What the C library `plain` of the package in `root` is called in an executable, where packages can
+/// have libraries of the same name.
+pub(super) fn full_name(root: &Path, plain: &str) -> String {
+    let manifest = std::fs::read(root.join("package.json")).ok().and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok());
+    let package = manifest.as_ref().and_then(|manifest| manifest.get("name")?.as_str()).unwrap_or_default();
+    format!("{package}#{plain}")
+}
+
 /// What `vela:build_run` asks for: a C library with the name that the program imports.
 #[derive(Deserialize)]
 struct Asked {
@@ -530,6 +552,7 @@ pub fn module(asked: &str, style: Style) -> Result<i32, Error> {
         }
     };
     let plain = name.trim_start_matches('#');
+    let whole_name = full_name(&std::env::current_dir()?, plain);
     let folder = Path::new(".vela/native").join(plain);
     let library = build(&module, Path::new("."), &folder, types, &signatures).map_err(|error| format!("native['{name}']: {error}"))?;
     let library = library.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -541,12 +564,13 @@ pub fn module(asked: &str, style: Style) -> Result<i32, Error> {
         "// Made by `vela build` from {}.
 import {{ load }} from 'vela:foreign';
 import {{ fileURLToPath }} from 'node:url';
-export const {{ {} }} = load(fileURLToPath(new URL({}, import.meta.url)), {});
+export const {{ {} }} = load(fileURLToPath(new URL({}, import.meta.url)), {}, {});
 ",
         types.display(),
         names.join(", "),
         serde_json::to_string(&format!("{up}native/{plain}/{library}"))?,
         serde_json::to_string(&serde_json::to_string(&signatures)?)?,
+        serde_json::to_string(&whole_name)?,
     );
     let path = Path::new(".vela/gen").join(format!("{plain}.js"));
     // One that is as it was stays, so that nothing which watches it runs again.
@@ -655,11 +679,30 @@ pub fn build(module: &Module, root: &Path, folder: &Path, types: &Path, signatur
     }
     std::fs::write(&exports, list)?;
 
+    // What a link with these has, of a library or of the whole program.
+    let mut linked: Vec<OsString> = Vec::new();
+    linked.extend(link.search_paths.iter().map(|path| joined("-L", &root.join(path))));
+    linked.extend(link.libraries.iter().map(|library| format!("-l{library}").into()));
+    linked.extend(frameworks);
+    linked.extend(pkg_config(&link.pkg_config, "--libs")?);
+    if let Some(script) = &link.script {
+        linked.push(joined("-Wl,-T,", &root.join(script)));
+    }
+    linked.extend(link.args.iter().map(OsString::from));
+    objects.extend(link.objects.iter().map(|object| root.join(object)));
+    // Where its own frameworks are is in the flags.
+    let searched = flags.iter().filter(|flag| flag.as_encoded_bytes().starts_with(b"-F"));
+    let parts = Parts {
+        library: name.clone(),
+        objects: objects.clone(),
+        arguments: searched.chain(&linked).map(|argument| argument.clone().into_string()).collect::<Result<_, _>>().map_err(|argument| format!("not UTF-8: {}", argument.display()))?,
+        functions: signatures.iter().map(|signature| signature.name.clone()).collect(),
+    };
+
     let mut arguments = flags;
     arguments.push(if MACOS { "-dynamiclib" } else { "-shared" }.into());
     arguments.extend(["-o".into(), made.clone().into()]);
     arguments.extend(objects.into_iter().map(PathBuf::into_os_string));
-    arguments.extend(link.objects.iter().map(|object| root.join(object).into_os_string()));
     if MACOS {
         arguments.push(format!("-Wl,-install_name,@rpath/{name}").into());
         arguments.extend(["-Xlinker", "-exported_symbols_list", "-Xlinker"].map(OsString::from));
@@ -676,17 +719,10 @@ pub fn build(module: &Module, root: &Path, folder: &Path, types: &Path, signatur
     // Asked for, so that a static library's members are taken though no object calls them.
     let underscore = if MACOS { "_" } else { "" };
     arguments.extend(signatures.iter().map(|signature| format!("-Wl,-u,{underscore}{}", signature.name).into()));
-    arguments.extend(link.search_paths.iter().map(|path| joined("-L", &root.join(path))));
-    arguments.extend(link.libraries.iter().map(|library| format!("-l{library}").into()));
-    arguments.extend(frameworks);
-    arguments.extend(pkg_config(&link.pkg_config, "--libs")?);
-    if let Some(script) = &link.script {
-        arguments.push(joined("-Wl,-T,", &root.join(script)));
-    }
     if module.strip.unwrap_or(false) {
         arguments.push(if MACOS { "-Wl,-x,-S" } else { "-Wl,-s" }.into());
     }
-    arguments.extend(link.args.iter().map(OsString::from));
+    arguments.extend(linked);
 
     let missing = |names: Vec<&Signature>, said: &str| -> Error {
         let mut text = said.to_owned();
@@ -716,5 +752,6 @@ pub fn build(module: &Module, root: &Path, folder: &Path, types: &Path, signatur
         return Err(missing(lost, "the library was linked, but:"));
     }
     std::fs::rename(&made, &library)?;
+    std::fs::write(folder.join(PARTS), serde_json::to_vec(&parts)?)?;
     Ok(library)
 }

@@ -255,6 +255,26 @@ pub fn mkdtemp(prefix: &str) -> io::Result<String> {
     Ok(made.to_string_lossy().into_owned())
 }
 
+/// Vela's own folder in the user's cache directory, which may not be there yet: `VELA_CODE_CACHE`
+/// names another (`0` for none), and Node's `NODE_DISABLE_COMPILE_CACHE` turns it off.
+pub fn own_cache() -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+    let set = |name| std::env::var_os(name).filter(|value| !value.is_empty());
+    if set("NODE_DISABLE_COMPILE_CACHE").is_some() {
+        return None;
+    }
+    if let Some(folder) = set("VELA_CODE_CACHE") {
+        return (folder != "0").then(|| folder.into());
+    }
+    let home = || set("HOME").map(PathBuf::from);
+    let caches = if cfg!(target_os = "macos") {
+        home()?.join("Library/Caches")
+    } else {
+        set("XDG_CACHE_HOME").map(PathBuf::from).or_else(|| Some(home()?.join(".cache")))?
+    };
+    Some(caches.join("vela"))
+}
+
 /// Node's `fs.constants` (`DefineSystemConstants`), in Node's order.
 pub fn fs_constants() -> Vec<(&'static str, i64)> {
     let mut constants: Vec<(&'static str, i64)> = vec![

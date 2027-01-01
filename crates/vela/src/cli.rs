@@ -4,6 +4,8 @@
 mod build;
 mod config_file;
 #[cfg(feature = "node")]
+mod link;
+#[cfg(feature = "node")]
 pub mod native;
 mod node_args;
 mod package;
@@ -402,24 +404,10 @@ fn keep_code(rt: &mut Rt, main: Option<&std::path::PathBuf>) {
     }
 }
 
-/// Where compiled code is kept between runs: `VELA_CODE_CACHE` (`0` for nowhere), else the
-/// user's cache directory. Node's `NODE_DISABLE_COMPILE_CACHE` turns it off too.
+/// Where compiled code is kept between runs: in the folder `VELA_CODE_CACHE` names, or in Vela's own.
 fn code_cache_dir() -> Option<std::path::PathBuf> {
-    use std::path::PathBuf;
-    let set = |name| std::env::var_os(name).filter(|value| !value.is_empty());
-    if set("NODE_DISABLE_COMPILE_CACHE").is_some() {
-        return None;
-    }
-    if let Some(dir) = set("VELA_CODE_CACHE") {
-        return (dir != "0").then(|| dir.into());
-    }
-    let home = || set("HOME").map(PathBuf::from);
-    let caches = if cfg!(target_os = "macos") {
-        home()?.join("Library/Caches")
-    } else {
-        set("XDG_CACHE_HOME").map(PathBuf::from).or_else(|| Some(home()?.join(".cache")))?
-    };
-    Some(caches.join("vela/code"))
+    let folder = vela_sys::fs::own_cache()?;
+    Some(if std::env::var_os("VELA_CODE_CACHE").is_some_and(|named| !named.is_empty()) { folder } else { folder.join("code") })
 }
 
 /// The command line without the program: a worker's comes from its parent.
@@ -1045,10 +1033,13 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     #[cfg(feature = "node")]
     if let Some(application) = embedded {
         rt.embedded_code(application.code);
-        // SAFETY: `vela build` put it there as `embeddable_native` gave it.
+        // SAFETY: `vela build` put it there as `embeddable_native` gave it, or linked in what
+        // `embeddable_object` did.
         #[cfg(feature = "jit")]
         unsafe {
-            rt.embedded_native(vela::Jit::asked(), application.native)
+            if !rt.linked_native(vela::Jit::asked()) {
+                rt.embedded_native(vela::Jit::asked(), application.native)
+            }
         };
     }
     #[cfg(not(feature = "node"))]

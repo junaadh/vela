@@ -6,11 +6,15 @@ use std::io;
 use std::path::Path;
 use std::ptr::NonNull;
 
-/// A library among the files of the application this executable is, where the system can load it: in
-/// a folder of its own that only this user can write to, until this is dropped.
+/// A library among the files of the application this executable is, where the system can load it.
+///
+/// The system checks a file that it has not loaded before, which takes longer than all else at a
+/// program's start. So it is kept between runs, by its content, in a folder that only this user can
+/// write to; where there is none, it is in one of its own until this is dropped.
 pub struct Unpacked {
-    folder: String,
     file: String,
+    /// What goes with this.
+    folder: Option<String>,
 }
 
 impl Unpacked {
@@ -19,8 +23,12 @@ impl Unpacked {
         let path = Path::new(path);
         let Some((tree, inner)) = inside(path) else { return Ok(None) };
         let Some((_, Entry::File(content))) = tree.find(inner, true) else { return Err(io::ErrorKind::NotFound.into()) };
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if let Some(file) = crate::fs::own_cache().and_then(|caches| kept(&caches.join("libraries"), &name, content).ok()) {
+            return Ok(Some(Self { file, folder: None }));
+        }
         let folder = crate::fs::mkdtemp(&std::env::temp_dir().join("vela-addon-").to_string_lossy())?;
-        let copy = Self { file: format!("{folder}/{}", path.file_name().unwrap_or_default().to_string_lossy()), folder };
+        let copy = Self { file: format!("{folder}/{name}"), folder: Some(folder) };
         std::fs::write(&copy.file, content)?;
         Ok(Some(copy))
     }
@@ -32,8 +40,50 @@ impl Unpacked {
 
 impl Drop for Unpacked {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.folder);
+        if let Some(folder) = &self.folder {
+            let _ = std::fs::remove_dir_all(folder);
+        }
     }
+}
+
+/// The file in `folder` that is `content`, written if it was not there.
+#[cfg(unix)]
+fn kept(folder: &Path, name: &str, content: &[u8]) -> io::Result<String> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
+    let about = std::fs::symlink_metadata(folder)?;
+    // SAFETY: it only gives a number.
+    let user = unsafe { libc::geteuid() };
+    if !about.is_dir() || about.uid() != user || about.mode() & 0o022 != 0 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let mut hasher = DefaultHasher::new();
+    content.hash(&mut hasher);
+    let file = folder.join(format!("{:016x}-{name}", hasher.finish()));
+    let text = file.to_str().ok_or(io::ErrorKind::InvalidFilename)?.to_owned();
+    // The name says where to look, and not what is there.
+    if std::fs::read(&file).is_ok_and(|there| there == content) {
+        return Ok(text);
+    }
+    // Moved there whole: another program may be loading it.
+    let made = crate::fs::mkdtemp(&folder.join("new-").to_string_lossy())?;
+    let whole = Path::new(&made).join(name);
+    let done = std::fs::write(&whole, content).and_then(|()| std::fs::rename(&whole, &file));
+    let _ = std::fs::remove_dir_all(&made);
+    done.map(|()| text)
+}
+
+#[cfg(not(unix))]
+fn kept(_: &Path, _: &str, _: &[u8]) -> io::Result<String> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+/// Where `name` is in the executable, or in a library that the process has loaded for all to see.
+pub fn in_process(name: &str) -> Option<NonNull<c_void>> {
+    let name = CString::new(name).ok()?;
+    // SAFETY: a handle the system defines and a NUL-terminated name.
+    NonNull::new(unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) })
 }
 
 /// A loaded library. It stays loaded, as threads of its own may run its code.

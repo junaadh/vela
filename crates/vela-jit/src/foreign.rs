@@ -12,7 +12,7 @@ use std::ffi::c_void;
 use std::ptr::NonNull;
 use vela_ir::ffi::{Signature, Type};
 use vela_sys::executable::Executable;
-use vela_sys::library::Library;
+use vela_sys::library::{Library, in_process};
 use vela_vm::Quick;
 use vela_vm::tier::bits;
 
@@ -281,6 +281,24 @@ impl Functions {
     pub unsafe fn load(path: &str, signatures: &[Signature]) -> Result<Self, String> {
         // SAFETY: the caller's.
         let library = unsafe { Library::open(path) }?;
+        // SAFETY: the caller's.
+        unsafe { Self::found(path, signatures, |name| library.symbol(name)) }
+    }
+
+    /// Those of `signatures` that were linked into this executable.
+    ///
+    /// # Safety
+    ///
+    /// Each function has the type its signature says.
+    pub unsafe fn linked(signatures: &[Signature]) -> Result<Self, String> {
+        // SAFETY: the caller's.
+        unsafe { Self::found("the executable", signatures, in_process) }
+    }
+
+    /// # Safety
+    ///
+    /// What `symbol` gives for a signature's name is a function of that type.
+    unsafe fn found(place: &str, signatures: &[Signature], symbol: impl Fn(&str) -> Option<NonNull<c_void>>) -> Result<Self, String> {
         let mut codegen = Codegen::new(Processor::This).ok_or("C functions cannot be called on this processor")?;
         let mut code = Vec::new();
         let mut add = |bytes: Vec<u8>| {
@@ -292,7 +310,7 @@ impl Functions {
         let mut starts = HashMap::new();
         let mut found = Vec::with_capacity(signatures.len());
         for signature in signatures {
-            let address = library.symbol(&signature.name).ok_or_else(|| format!("{path} has no function {}", signature.name))?;
+            let address = symbol(&signature.name).ok_or_else(|| format!("{place} has no function {}", signature.name))?;
             let way = (signature.parameters.iter().map(|parameter| &parameter.of).collect::<Vec<_>>(), &signature.result);
             let places = match starts.get(&way) {
                 Some(&places) => places,

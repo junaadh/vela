@@ -7,7 +7,9 @@ use std::rc::Rc;
 use vela_host::{At, coded_error, expected, located};
 use vela_host::{Cx, ElementKind, ErrorKind, FromJs, Invocation, JsValue, Object, Registry, Throw};
 use vela_ir::ffi::{Element, Signature, Type};
+use crate::linked_marker;
 use vela_jit::Functions;
+use vela_sys::library::in_process;
 use vela_vm::{BigInt, Quick};
 
 /// What JavaScript has of a C pointer: an object that carries it.
@@ -215,8 +217,9 @@ fn call(cx: &mut Cx<'_>, functions: &Functions, at: usize, name: &str, converted
     result
 }
 
-/// An object with the functions of the C library at `path`, whose `signatures` are JSON.
-fn load(cx: &mut Cx<'_>, path: &str, signatures: &str) -> Result<Object, Throw> {
+/// An object with the functions of a C library, whose `signatures` are JSON: from this
+/// executable if the one called `name` is linked into it, else from the file at `path`.
+fn load(cx: &mut Cx<'_>, path: &str, signatures: &str, name: Option<&str>) -> Result<Object, Throw> {
     #[cfg(feature = "node")]
     {
         let nothing = cx.undefined();
@@ -224,7 +227,10 @@ fn load(cx: &mut Cx<'_>, path: &str, signatures: &str) -> Result<Object, Throw> 
     }
     let signatures: Vec<Signature> = serde_json::from_str(signatures).map_err(|error| Throw::type_error(format!("not C signatures: {error}")))?;
     // SAFETY: `vela build` had the C compiler check the signatures against the library's header.
-    let functions = unsafe { Functions::load(path, &signatures) }.map_err(|why| coded_error(cx, ErrorKind::Error, &why, "ERR_DLOPEN_FAILED"))?;
+    let functions = unsafe {
+        if name.is_some_and(|name| in_process(&linked_marker(name)).is_some()) { Functions::linked(&signatures) } else { Functions::load(path, &signatures) }
+    }
+    .map_err(|why| coded_error(cx, ErrorKind::Error, &why, "ERR_DLOPEN_FAILED"))?;
     let functions = Rc::new(functions);
     let class = cx.new_object()?;
     cx.set_class::<Pointer>(class)?;
@@ -249,6 +255,6 @@ fn load(cx: &mut Cx<'_>, path: &str, signatures: &str) -> Result<Object, Throw> 
 /// Adds `vela:foreign`.
 pub(crate) fn register(host: &mut Registry) {
     host.module("vela:foreign")
-        .function("load", |cx: &mut Cx, path: String, signatures: String| load(cx, &path, &signatures).map(|exports| exports.value()))
+        .function("load", |cx: &mut Cx, path: String, signatures: String, name: Option<String>| load(cx, &path, &signatures, name.as_deref()).map(|exports| exports.value()))
         .expect("vela:foreign registers once");
 }

@@ -348,6 +348,7 @@ class Run {
     for (let i = 0; i < task.conditions.length; i++) ArrayPrototypePush(args, `--conditions=${task.conditions[i]}`);
     if (task.nodeOptions !== null) ArrayPrototypePush(args, `--node-options=${task.nodeOptions}`);
     if (task.native) ArrayPrototypePush(args, '--native');
+    if (task.whole) ArrayPrototypePush(args, '--link-whole');
     // A path, and so not the name of an executable, whatever is there.
     ArrayPrototypePush(args, '--', isAbsolute(task.main) ? task.main : `./${task.main}`);
     const ran = spawnSync(process.execPath, args, { stdio: 'inherit' });

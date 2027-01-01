@@ -3296,6 +3296,7 @@ dependencies = [
  "vela-macros",
  "vela-napi",
  "vela-node",
+ "vela-object",
  "vela-sys",
  "vela-vm",
 ]

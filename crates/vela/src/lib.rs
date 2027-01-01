@@ -28,6 +28,20 @@ pub mod cli;
 pub mod diagnostic;
 #[cfg(feature = "ffi")]
 mod foreign;
+
+/// The symbol by which an executable says that the C library `name` is linked into it.
+#[cfg(any(feature = "ffi", all(feature = "cli", feature = "node")))]
+pub(crate) fn linked_marker(name: &str) -> String {
+    let mut symbol = String::from("vela_linked_");
+    for c in name.chars() {
+        match c {
+            '_' => symbol.push_str("__"),
+            c if c.is_ascii_alphanumeric() => symbol.push(c),
+            c => symbol.push_str(&format!("_{:x}_", u32::from(c))),
+        }
+    }
+    symbol
+}
 #[cfg(feature = "cli")]
 pub mod session;
 
@@ -732,11 +746,57 @@ impl Rt {
         }
     }
 
+    /// [Rt::embedded_native] with the code that was linked into this executable, if any was:
+    /// `false` when there is none for this Vela.
+    ///
+    /// # Safety
+    ///
+    /// A symbol `vela_native_table` of this process is from an object of [Rt::embeddable_object].
+    #[cfg(feature = "jit")]
+    pub unsafe fn linked_native(&self, jit: Jit) -> bool {
+        #[cfg(unix)]
+        {
+            let Some(table) = vela_sys::library::in_process(vela_sys::native_table::TABLE) else { return false };
+            // SAFETY: the caller's, and the executable is never unloaded.
+            let Some(table) = (unsafe { vela_sys::native_table::Table::at(table.as_ptr().cast()) }) else { return false };
+            // SAFETY: the caller's.
+            if let Some(archive) = unsafe { vela_jit::Archive::of_parts(table.stamp(), table.stubs(), table.iter()) } {
+                self.set_compiler(jit, vela_jit::Jit::with_archive(archive));
+                return true;
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = jit;
+        false
+    }
+
     /// The machine code of the functions and loops in the programs whose main files are `roots`, or
     /// that load them with `require`, and how many that is. What is of Vela's own library is not in
     /// it.
     #[cfg(feature = "jit")]
     pub fn embeddable_native(&self, roots: &[PathBuf]) -> Option<(Vec<u8>, usize)> {
+        vela_jit::Archive::build(&self.regions_of(roots))
+    }
+
+    /// [Rt::embeddable_native] as an object file for a linker, whose table [Rt::linked_native] reads.
+    #[cfg(feature = "jit")]
+    pub fn embeddable_object(&self, roots: &[PathBuf]) -> Option<(Vec<u8>, usize)> {
+        let mut codegen = vela_jit::Codegen::new(vela_jit::Processor::Any)?;
+        let stamp = vela_jit::stamp();
+        let mut writer = vela_object::Writer::new(vela_object::Target::host()?, stamp.as_bytes(), &codegen.stubs()?);
+        for (at, region) in self.regions_of(roots).iter().enumerate() {
+            if let Some(code) = codegen.compile(region, None) {
+                // Regions have no names to give.
+                let kind = if region.function.is_some() { "function" } else { "loop" };
+                writer.add(&format!("{kind}{at}"), vela_jit::name_of(region), &code);
+            }
+        }
+        let count = writer.len();
+        Some((writer.finish().ok()?, count))
+    }
+
+    #[cfg(feature = "jit")]
+    fn regions_of(&self, roots: &[PathBuf]) -> Vec<vela_vm::tier::Region> {
         let mut regions = Vec::new();
         for root in roots {
             // One that does not compile says so when it is loaded.
@@ -745,7 +805,7 @@ impl Rt {
             }
         }
         regions.extend(self.required_regions(roots).unwrap_or_default());
-        vela_jit::Archive::build(&regions)
+        regions
     }
 
     /// What can be compiled of the CommonJS files `paths`, as a program that runs loads them.
@@ -1403,6 +1463,11 @@ impl Rt {
         self.save_code(true);
         #[cfg(feature = "pairs")]
         eprintln!("{}", program.ran());
+        // For seeing whether code that was made ahead of time is run.
+        #[cfg(feature = "jit")]
+        if std::env::var_os("VELA_JIT_COUNT").is_some() {
+            eprintln!("vela: {} functions and loops had machine code", program.native_functions() + program.native_loops());
+        }
         result
     }
 

@@ -1,6 +1,7 @@
 //! `vela build`: a program with everything it loads in one executable.
 
 use super::{Base, this_executable};
+use crate::cli::link;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -45,6 +46,9 @@ pub struct Program {
     #[cfg(feature = "jit")]
     #[arg(long, conflicts_with = "runtime")]
     native: bool,
+    /// Link Vela's runtime library, the program's machine code and its C into one executable.
+    #[arg(long, conflicts_with = "runtime")]
+    link_whole: bool,
     /// The `vela` that runs the program, for another system: this one unless given.
     #[arg(long, value_name = "VELA", value_hint = clap::ValueHint::FilePath)]
     runtime: Option<PathBuf>,
@@ -65,7 +69,7 @@ impl Program {
 
     /// Whether something was said of the one executable that is made of a file.
     fn says_how(&self) -> bool {
-        self.output.is_some() || !self.include.is_empty() || self.node_options.is_some() || !self.conditions.is_empty() || self.runtime.is_some() || self.native()
+        self.output.is_some() || !self.include.is_empty() || self.node_options.is_some() || !self.conditions.is_empty() || self.runtime.is_some() || self.native() || self.link_whole
     }
 
     fn native(&self) -> bool {
@@ -181,7 +185,16 @@ pub fn compile(program: &Program, mut options: Vec<String>, style: Style) -> Res
     let mut names = BTreeSet::new();
     let mut contents = Vec::new();
     let mut links = Vec::new();
+    let mut linked = Vec::new();
     for (path, item) in &places.0 {
+        // A C library that is linked in is not a file of the program.
+        if program.link_whole
+            && matches!(item, Item::File)
+            && let Some(module) = link::Module::of(path)?
+        {
+            linked.push(module);
+            continue;
+        }
         // The rest is above the program, where it does not look.
         let Some(name) = within(path, &root).filter(|name| !name.is_empty()) else { continue };
         match item {
@@ -211,18 +224,28 @@ pub fn compile(program: &Program, mut options: Vec<String>, style: Style) -> Res
     let code = match program.runtime {
         // Its compiled code would be another's.
         Some(_) => Code::default(),
-        None => compiled(&application, &modules, loader, program.native())?,
+        None => compiled(&application, &modules, loader, program.native(), program.link_whole)?,
     };
     application.code = &code.bytecode;
     application.native = &code.native;
-    let executable = program.runtime.clone().map_or_else(this_executable, Ok)?;
+    // Kept until the executable is read.
+    let folder;
+    let executable = match &program.runtime {
+        Some(runtime) => runtime.clone(),
+        None if program.link_whole => {
+            folder = tempfile::Builder::new().prefix("vela-link-").tempdir()?;
+            link::link(&linked, code.object.as_deref(), folder.path())?
+        }
+        None => this_executable()?,
+    };
     let written = Base::read(&executable).and_then(|base| base.write(&application, &output));
     // `--build-sea` says so of itself.
     written.map_err(|problem| problem.trim_start_matches("Error: ").to_owned())?;
     let size: usize = contents.iter().map(|(_, content)| content.len()).sum();
     println!("{}: {} files, {} KiB, and {} KiB of bytecode", output.display(), contents.len(), size.div_ceil(1024), code.bytecode.len().div_ceil(1024));
     if program.native() {
-        println!("{} functions and loops as machine code, {} KiB", code.loops, code.native.len().div_ceil(1024));
+        let size = code.object.as_ref().map_or(code.native.len(), Vec::len);
+        println!("{} functions and loops as machine code, {} KiB", code.loops, size.div_ceil(1024));
     }
     Ok(0)
 }
@@ -231,12 +254,14 @@ pub fn compile(program: &Program, mut options: Vec<String>, style: Style) -> Res
 struct Code {
     bytecode: Vec<u8>,
     native: Vec<u8>,
+    /// The same for a linker, when the whole program is linked.
+    object: Option<Vec<u8>>,
     loops: usize,
 }
 
 /// The compiled code of `modules`, made where the application will have them, and with `native`
-/// the machine code of their functions and loops.
-fn compiled(application: &Application, modules: &[(PathBuf, bool)], loader: LoaderConfig, native: bool) -> Result<Code, Error> {
+/// the machine code of their functions and loops: as an object if `whole`.
+fn compiled(application: &Application, modules: &[(PathBuf, bool)], loader: LoaderConfig, native: bool, whole: bool) -> Result<Code, Error> {
     // This process makes one application, and what is mounted stays.
     let application = Application::read(application.bytes().leak())?;
     embedded::mount(Tree::new(application.files.iter().copied()));
@@ -249,9 +274,15 @@ fn compiled(application: &Application, modules: &[(PathBuf, bool)], loader: Load
     let mut code = Code { bytecode, ..Default::default() };
     #[cfg(feature = "jit")]
     if native {
-        (code.native, code.loops) = rt.embeddable_native(&roots).ok_or("--native: there is no machine code for this processor")?;
+        const NONE: &str = "--native: there is no machine code for this processor";
+        if whole {
+            let (object, loops) = rt.embeddable_object(&roots).ok_or(NONE)?;
+            (code.object, code.loops) = (Some(object), loops);
+        } else {
+            (code.native, code.loops) = rt.embeddable_native(&roots).ok_or(NONE)?;
+        }
     }
     #[cfg(not(feature = "jit"))]
-    let _ = (native, roots, &mut code);
+    let _ = (native, whole, roots, &mut code);
     Ok(code)
 }

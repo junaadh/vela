@@ -7,10 +7,10 @@
 use object::write::{Error, MachOBuildVersion, Object, Relocation, StandardSection, Symbol, SymbolId, SymbolSection};
 use object::{Architecture, BinaryFormat, Endianness, RelocationEncoding, RelocationFlags, RelocationKind, SectionKind, SymbolFlags, SymbolKind, SymbolScope, macho};
 use std::collections::HashSet;
-use vela_sys::native_table::{ALIGNED, ENTRY, HEADER, MAGIC, VERSION};
+use vela_sys::native_table::{ALIGNED, ENTRY, HEADER, MAGIC, NAME, VERSION};
 
 /// The one symbol of an object that others see.
-pub const TABLE: &str = "vela_native_table";
+pub use vela_sys::native_table::TABLE;
 
 /// What an object is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,16 +60,9 @@ impl Target {
     }
 }
 
-/// The stamp in what `vela_jit::Archive::build` made, which does not give it by itself.
-pub fn stamp_of(archive: &[u8]) -> Option<&[u8]> {
-    let rest = archive.strip_prefix(b"VELAAOT1")?;
-    let (len, rest) = rest.split_at_checked(4)?;
-    rest.get(..u32::from_le_bytes(len.try_into().ok()?) as usize)
-}
-
 struct Function {
     symbol: String,
-    key: Vec<u8>,
+    found_by: [u8; NAME],
     code: Vec<u8>,
 }
 
@@ -79,24 +72,24 @@ pub struct Writer {
     stamp: Vec<u8>,
     stubs: Vec<u8>,
     functions: Vec<Function>,
-    keys: HashSet<Vec<u8>>,
+    found: HashSet<[u8; NAME]>,
     symbols: HashSet<String>,
 }
 
 impl Writer {
-    /// `stamp`: what the code depends on beside its region ([stamp_of]). `stubs`: what
+    /// `stamp`: what the code depends on beside its region (`vela_jit::stamp`). `stubs`: what
     /// `Codegen::stubs` gave.
     pub fn new(target: Target, stamp: &[u8], stubs: &[u8]) -> Self {
-        Self { target, stamp: stamp.to_vec(), stubs: stubs.to_vec(), functions: Vec::new(), keys: HashSet::new(), symbols: HashSet::new() }
+        Self { target, stamp: stamp.to_vec(), stubs: stubs.to_vec(), functions: Vec::new(), found: HashSet::new(), symbols: HashSet::new() }
     }
 
-    /// Adds the code of the region with `key`, under a symbol made of `name` and the key.
-    /// `false` when one with that key is there already: the two are the same code.
-    pub fn add(&mut self, name: &str, key: &[u8], code: &[u8]) -> bool {
-        if !self.keys.insert(key.to_vec()) {
+    /// Adds the code of the region that is found by `found_by` (`vela_jit::name_of`), under a
+    /// symbol made of `name` and that. `false` when it is there already.
+    pub fn add(&mut self, name: &str, found_by: [u8; NAME], code: &[u8]) -> bool {
+        if !self.found.insert(found_by) {
             return false;
         }
-        let symbol = symbol(name, key);
+        let symbol = symbol(name, found_by);
         let mut unique = symbol.clone();
         for n in 2.. {
             if self.symbols.insert(unique.clone()) {
@@ -104,7 +97,7 @@ impl Writer {
             }
             unique = format!("{symbol}_{n}");
         }
-        self.functions.push(Function { symbol: unique, key: key.to_vec(), code: code.to_vec() });
+        self.functions.push(Function { symbol: unique, found_by, code: code.to_vec() });
         true
     }
 
@@ -131,8 +124,7 @@ impl Writer {
 
         let count = self.functions.len();
         let entries = (HEADER + self.stamp.len()).next_multiple_of(8);
-        let mut key_at = entries + count * ENTRY;
-        let total = key_at + self.functions.iter().map(|function| function.key.len()).sum::<usize>();
+        let total = entries + count * ENTRY;
         let word = |n: usize| u32::try_from(n).expect("a table is far below 4 GiB").to_le_bytes();
 
         let mut table = Vec::with_capacity(total);
@@ -149,13 +141,10 @@ impl Writer {
         for (function, symbol) in self.functions.iter().zip(symbols) {
             addresses.push((table.len(), symbol));
             table.extend([0; 8]);
-            for n in [function.code.len(), key_at, function.key.len(), 0] {
+            for n in [function.code.len(), 0] {
                 table.extend(word(n));
             }
-            key_at += function.key.len();
-        }
-        for function in &self.functions {
-            table.extend(&function.key);
+            table.extend(function.found_by);
         }
 
         // Constant, but for what the loader writes: the addresses, moved to where the program is.
@@ -184,9 +173,8 @@ fn local(name: &str, kind: SymbolKind) -> Symbol {
 }
 
 /// `vela_fn_<name>_<hash of the key>`, the same from one build to the next.
-fn symbol(name: &str, key: &[u8]) -> String {
+fn symbol(name: &str, found_by: [u8; NAME]) -> String {
     let name: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).take(64).collect();
-    // FNV-1a, which is fixed, unlike the standard library's.
-    let hash = key.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, &byte| (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3));
+    let hash = u64::from_le_bytes(std::array::from_fn(|at| found_by[at]));
     format!("vela_fn_{name}_{hash:016x}")
 }
