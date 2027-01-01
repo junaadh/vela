@@ -10,6 +10,9 @@ export function sum(a: Float64Array, n: i32): f64 { let t = 0; for (let r = 0; r
 export function saxpy(out: Float32Array, x: Float32Array, k: f32): void {
   for (let i = 0; i < out.length; i++) out[i] += x[i]! * k;
 }
+export function single(out: Float32Array, x: Float32Array, k: f32): void {
+  for (let i = 0; i < out.length; i++) out[i] = out[i]! + Math.fround(x[i]! * k);
+}
 export function hash(bytes: Uint8Array, seed: i32): i32 {
   let h: i32 = seed;
   for (let i = 0; i < bytes.length; i++) { h = Math.imul(h ^ bytes[i]!, 16777619); h = (h + i) | 0; }
@@ -77,3 +80,11 @@ export function chosen(x: number, k: i32): number {
   switch (x) { case 0: return sum; case 1.5: return -sum; case NaN: return 7; default: return sum + named(x & 3); }
 }
 function named(k: i32): number { switch (k) { case 1: return 11; case 2: case 3: return 23; default: return 0; } }
+export function mixed(a: Float64Array, b: Int32Array, c: Uint8Array, n: number, k: i32): number {
+  let total = 0, hash: i32 = 0;
+  for (let i = 0; i < n; i++) { if (i === k) continue; if (b[i] === 7) break; total += a[i]! * 2; hash = (hash * 31 + b[i]!) | 0; }
+  for (let i = k & 3; i <= n; i += 2) { a[i] = b[i]! + c[i]!; c[i] = total; }
+  outer: for (let j = 0; j < 3; j++) for (let i = 0; i < a.length; i++) { if (c[i] === 9) break outer; if (c[i] === 8) continue outer; total += a[i]! - b[i + j]!; }
+  for (let i = 0; i < a.length * 2 - 1; i++) hash = (hash ^ b[i]!) + i | 0;
+  return total + hash;
+}

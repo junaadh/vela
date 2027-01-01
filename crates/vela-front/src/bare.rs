@@ -286,8 +286,8 @@ struct Local {
     /// What it was said to be, when that is narrower than its kind.
     of: Option<Type>,
     constant: bool,
-    /// A loop's counter, in the body: below the length of this array.
-    below: Option<String>,
+    /// A loop's counter, in the body: below the lengths of these arrays.
+    below: Vec<String>,
 }
 
 /// A class: fields of types that are known, and functions for its objects.
@@ -1266,6 +1266,57 @@ fn mentions(name: &str, expression: &ast::Expr) -> bool {
     mentions.1
 }
 
+/// Whether `last` is the same in every round of a loop whose body is `body`: made of numbers, lengths and
+/// variables that are given no value there.
+fn settled(last: &ast::Expr, body: &ast::Stmt) -> bool {
+    match last {
+        ast::Expr::Paren(inner) => settled(&inner.expr, body),
+        ast::Expr::TsNonNull(inner) => settled(&inner.expr, body),
+        ast::Expr::Lit(ast::Lit::Num(_)) => true,
+        ast::Expr::Ident(name) => !assigns(&name.sym, [body]),
+        ast::Expr::Member(member) => member.obj.is_ident() && member.prop.as_ident().is_some_and(|name| &*name.sym == "length"),
+        ast::Expr::Bin(binary) => {
+            use ast::BinaryOp as Op;
+            matches!(binary.op, Op::Add | Op::Sub | Op::Mul | Op::Div | Op::RShift | Op::ZeroFillRShift | Op::BitAnd | Op::BitOr)
+                && settled(&binary.left, body)
+                && settled(&binary.right, body)
+        }
+        _ => false,
+    }
+}
+
+/// The names of the arrays that `body` has the element `index` of, and whether there is a loop in it.
+fn indexed(index: &str, body: &ast::Stmt) -> (Vec<ast::Ident>, bool) {
+    struct Indexed<'a> {
+        index: &'a str,
+        arrays: Vec<ast::Ident>,
+        loops: bool,
+    }
+    impl Visit for Indexed<'_> {
+        fn visit_member_expr(&mut self, member: &ast::MemberExpr) {
+            if let (ast::Expr::Ident(array), ast::MemberProp::Computed(at)) = (&*member.obj, &member.prop)
+                && matches!(unwrapped(&at.expr), ast::Expr::Ident(name) if &*name.sym == self.index)
+                && !self.arrays.iter().any(|known| known.sym == array.sym)
+            {
+                self.arrays.push(array.clone());
+            }
+            member.visit_children_with(self);
+        }
+        fn visit_for_stmt(&mut self, _: &ast::ForStmt) {
+            self.loops = true;
+        }
+        fn visit_while_stmt(&mut self, _: &ast::WhileStmt) {
+            self.loops = true;
+        }
+        fn visit_do_while_stmt(&mut self, _: &ast::DoWhileStmt) {
+            self.loops = true;
+        }
+    }
+    let mut indexed = Indexed { index, arrays: Vec::new(), loops: false };
+    body.visit_with(&mut indexed);
+    (indexed.arrays, indexed.loops)
+}
+
 /// The functions of C that the made code calls.
 const CALLED: &[&str] = &["copysign", "fabs", "floor", "ceil", "trunc", "sqrt", "fmod", "round", "main", "memcpy", "memmove", "memset"];
 
@@ -1282,6 +1333,8 @@ struct Loop {
     steps: bool,
     continued: bool,
     broken: bool,
+    /// What it does goes on in another loop of C, which a `break` leaves too.
+    split: bool,
     /// It is a `switch`, which a `break` leaves and a `continue` does not mean.
     choice: bool,
 }
@@ -1294,6 +1347,9 @@ struct Counter {
     all: (i64, i64),
     /// The array whose length is the last.
     below: Option<String>,
+    /// It goes up by so much to the last, which stays what it is, and is the last itself if `reaches`.
+    settled: Option<i64>,
+    reaches: bool,
 }
 
 /// Makes the C of a function.
@@ -1336,7 +1392,7 @@ impl<'p, 'a> Lower<'p, 'a> {
             Type::Object(of) => Kind::Object(of),
             Type::Void => Kind::Void,
         };
-        Local { c, kind, of: Some(of), constant, below: None }
+        Local { c, kind, of: Some(of), constant, below: Vec::new() }
     }
 
     fn find(&mut self, name: &ast::Ident) -> Result<Option<Local>> {
@@ -1359,7 +1415,7 @@ impl<'p, 'a> Lower<'p, 'a> {
         }
         let Some((module, name)) = self.program.named(self.module, &name.sym, 0) else { return Ok(None) };
         let held = self.program.modules[module].constants.get(&name).filter(|value| matches!(value.kind, Kind::Array(_) | Kind::Object(_) | Kind::Register(_)));
-        Ok(held.map(|value| Local { c: value.code.clone(), kind: value.kind, of: None, constant: true, below: None }))
+        Ok(held.map(|value| Local { c: value.code.clone(), kind: value.kind, of: None, constant: true, below: Vec::new() }))
     }
 
     /// The object that `expression` is, `None` when it is none.
@@ -1568,7 +1624,7 @@ impl<'p, 'a> Lower<'p, 'a> {
             }
             ast::Stmt::Break(out) => {
                 let Some(at) = self.of_label(out.label.as_ref(), true) else { return self.refuse(out.span, "this leaves what is no loop", None) };
-                if at + 1 == self.loops.len() {
+                if at + 1 == self.loops.len() && !self.loops[at].split {
                     self.out.push_str("break;\n");
                 } else {
                     self.loops[at].broken = true;
@@ -1626,7 +1682,7 @@ impl<'p, 'a> Lower<'p, 'a> {
         let other = choice.cases.iter().position(|case| case.test.is_none()).map_or(-1, |at| at as i64);
         let _ = writeln!(self.out, "switch ({which}{other}) {{");
         let number = self.number();
-        self.loops.push(Loop { number, label: None, steps: false, continued: false, broken: false, choice: true });
+        self.loops.push(Loop { number, label: None, steps: false, continued: false, broken: false, split: false, choice: true });
         for (at, case) in choice.cases.iter().enumerate() {
             let _ = writeln!(self.out, "case {at}: {{");
             self.block(&case.cons);
@@ -1667,7 +1723,7 @@ impl<'p, 'a> Lower<'p, 'a> {
             }
             Err(refused) => {
                 // What uses it is not wrong for that.
-                self.declare(&name, Local { c: String::new(), kind: Kind::Wrong, of: None, constant, below: None });
+                self.declare(&name, Local { c: String::new(), kind: Kind::Wrong, of: None, constant, below: Vec::new() });
                 Err(refused)
             }
         }
@@ -1698,7 +1754,7 @@ impl<'p, 'a> Lower<'p, 'a> {
         match value.kind {
             Kind::Int(low, high) if stays => {
                 let _ = writeln!(self.out, "const int64_t {c} = {};", value.code);
-                Ok(Local { c, kind: Kind::Int(low, high), of: None, constant: false, below: None })
+                Ok(Local { c, kind: Kind::Int(low, high), of: None, constant: false, below: Vec::new() })
             }
             Kind::F64 | Kind::Int(..) => {
                 let name = &ident.id.sym;
@@ -1721,7 +1777,7 @@ impl<'p, 'a> Lower<'p, 'a> {
             }
             Kind::Register(_) => {
                 let _ = writeln!(self.out, "const uintptr_t {c} = {};", value.code);
-                Ok(Local { c, kind: value.kind, of: None, constant: true, below: None })
+                Ok(Local { c, kind: value.kind, of: None, constant: true, below: Vec::new() })
             }
             Kind::Void | Kind::Wrong => self.refuse(init.span(), "this has no value", None),
         }
@@ -1894,7 +1950,7 @@ impl<'p, 'a> Lower<'p, 'a> {
         let value = self.expression(&first.expr)?;
         let value = self.converted(&value, of, first.expr.span())?;
         let _ = writeln!(self.out, "static volatile {} {c} = {value};", whole.c());
-        Ok(Local { c: format!("(uintptr_t)&{c}"), kind: Kind::Register(whole), of: None, constant: true, below: None })
+        Ok(Local { c: format!("(uintptr_t)&{c}"), kind: Kind::Register(whole), of: None, constant: true, below: Vec::new() })
     }
 
     /// `register<u32>(0x09000000)`.
@@ -1999,7 +2055,8 @@ impl<'p, 'a> Lower<'p, 'a> {
             .flatten()
             .and_then(|array| self.held(&array).ok().flatten())
             .map(|array| array.c);
-        Some(Counter { name: name.to_owned(), body, all, below })
+        let settled = (step > 0 && low >= 0 && settled(&test.right, &of.body)).then_some(step);
+        Some(Counter { name: name.to_owned(), body, all, below, settled, reaches: test.op == ast::BinaryOp::LtEq })
     }
 
     /// A loop.
@@ -2020,7 +2077,7 @@ impl<'p, 'a> Lower<'p, 'a> {
     }
 
     fn looped(&mut self, statement: &ast::Stmt, label: Option<String>, number: usize) -> Result<()> {
-        let empty = Loop { number, label, steps: false, continued: false, broken: false, choice: false };
+        let empty = Loop { number, label, steps: false, continued: false, broken: false, split: false, choice: false };
         let (test, body, update) = match statement {
             ast::Stmt::While(of) => (Some(&of.test), &of.body, None),
             ast::Stmt::For(of) => {
@@ -2029,17 +2086,22 @@ impl<'p, 'a> Lower<'p, 'a> {
                         if declaration.kind == ast::VarDeclKind::Var {
                             return self.refuse(declaration.span, "a var is of the whole function, also before it", Some("use let"));
                         }
-                        if let Some(Counter { name, body: in_body, all, below }) = self.counter(of) {
+                        if let Some(Counter { name, body: in_body, all, below, settled, reaches }) = self.counter(of) {
                             let init = declaration.decls[0].init.as_deref().expect("it was looked at");
                             let first = self.expression(init)?;
                             let c = format!("{}_{}", plain(&name), self.number());
                             let _ = writeln!(self.out, "int64_t {c} = {};", first.code);
-                            let counter = Local { c: c.clone(), kind: Kind::Int(all.0, all.1), of: None, constant: false, below: None };
+                            let counter = Local { c: c.clone(), kind: Kind::Int(all.0, all.1), of: None, constant: false, below: Vec::new() };
+                            if let Some(step) = settled {
+                                let counter = Local { kind: Kind::Int(in_body.0, in_body.1), constant: true, ..counter };
+                                let test = of.test.as_deref().and_then(|test| test.as_bin()).expect("it was looked at");
+                                return self.counted(&name, counter, below, step, &test.right, reaches, &of.body, empty);
+                            }
                             self.declare(&name, counter.clone());
                             self.out.push_str("for (;;) {\n");
                             self.leaves(of.test.as_deref().expect("it was looked at"))?;
                             self.loops.push(Loop { steps: true, ..empty });
-                            self.declare(&name, Local { kind: Kind::Int(in_body.0, in_body.1), below, constant: true, ..counter });
+                            self.declare(&name, Local { kind: Kind::Int(in_body.0, in_body.1), below: below.into_iter().collect(), constant: true, ..counter });
                             self.round(&of.body, number);
                             let by = match of.update.as_deref() {
                                 Some(ast::Expr::Assign(assign)) => {
@@ -2080,6 +2142,68 @@ impl<'p, 'a> Lower<'p, 'a> {
         self.round(body, number);
         if let Some(update) = update {
             self.effect(update)?;
+        }
+        self.out.push_str("}\n");
+        Ok(())
+    }
+
+    /// A loop that counts up to what stays the same: one of C's, which its compiler knows best. When the body has
+    /// elements of arrays that may be shorter, it is two: first as far as all of them have one, and then the rest.
+    #[allow(clippy::too_many_arguments)]
+    fn counted(&mut self, name: &str, counter: Local, below: Option<String>, step: i64, last: &ast::Expr, reaches: bool, body: &ast::Stmt, empty: Loop) -> Result<()> {
+        let (c, number) = (counter.c.clone(), empty.number);
+        let value = self.expression(last)?;
+        let end = match value.kind {
+            Kind::Int(..) => format!("({}) + {}", value.code, i64::from(reaches)),
+            _ if reaches => format!("v_end_with({})", value.code),
+            _ => format!("v_end({})", value.code),
+        };
+        let _ = writeln!(self.out, "const int64_t end{number} = {end};");
+        let known: Vec<String> = below.into_iter().collect();
+        let (arrays, loops) = indexed(name, body);
+        let mut more = Vec::new();
+        for array in arrays {
+            if let Some(Local { c, kind: Kind::Array(_), .. }) = self.held(&array)?
+                && !known.contains(&c)
+                && !more.contains(&c)
+            {
+                more.push(c);
+            }
+        }
+        // One inside another would be there four times.
+        if !more.is_empty() && !loops {
+            let _ = writeln!(self.out, "int64_t all{number} = end{number};");
+            for array in &more {
+                let _ = writeln!(self.out, "if ((uint64_t)all{number} > {array}_length && all{number} > 0) all{number} = (int64_t){array}_length;");
+            }
+            self.declare(name, Local { below: known.iter().cloned().chain(more).collect(), ..counter.clone() });
+            let _ = writeln!(self.out, "for (; {c} < all{number}; {c} += {step}) {{");
+            // What is wrong is told of the second, which is as the loop is written.
+            let (told, fractions, made) = (self.program.problems.len(), self.program.fractions.len(), self.made);
+            self.loops.push(Loop { number, label: empty.label.clone(), steps: false, continued: false, broken: false, split: true, choice: false });
+            self.block(std::slice::from_ref(body));
+            let broken = self.loops.pop().is_some_and(|one| one.broken);
+            let wrong = self.program.problems.split_off(told);
+            self.program.fractions.truncate(fractions);
+            self.made = made;
+            self.out.push_str("}\n");
+            self.declare(name, Local { below: known, ..counter });
+            let _ = writeln!(self.out, "for (; {c} < end{number}; {c} += {step}) {{");
+            self.loops.push(Loop { broken, ..empty });
+            self.block(std::slice::from_ref(body));
+            self.out.push_str("}\n");
+            if self.program.problems.len() == told {
+                self.program.problems.extend(wrong);
+            }
+            return Ok(());
+        }
+        self.declare(name, Local { below: known, ..counter });
+        let _ = writeln!(self.out, "for (; {c} < end{number}; {c} += {step}) {{");
+        self.loops.push(empty);
+        self.block(std::slice::from_ref(body));
+        // For a `continue` of a loop inside, which names this one.
+        if self.loops.last().is_some_and(|one| one.number == number && one.continued) {
+            let _ = writeln!(self.out, "next_{number}:;");
         }
         self.out.push_str("}\n");
         Ok(())
@@ -2278,7 +2402,7 @@ impl<'p, 'a> Lower<'p, 'a> {
         };
         let size = self.program.sizes.get(&array.c).copied();
         let inside = matches!((index.kind, size), (Kind::Int(low, high), Some(size)) if low >= 0 && high < size);
-        let known = inside || counter.is_some_and(|counter| counter.below.as_deref() == Some(&*array.c));
+        let known = inside || counter.is_some_and(|counter| counter.below.contains(&array.c));
         Ok((array, element, index, known))
     }
 
@@ -2846,6 +2970,9 @@ static int32_t v_word_slow(double value) {
 #endif
 }
 "#),
+    // The first whole number that is not below it, and the first above it.
+    ("v_end", "V_INLINE int64_t v_end(double last) { return last > 0 ? last < 9007199254740992.0 ? (int64_t)v_ceil(last) : INT64_C(9007199254740992) : 0; }\n"),
+    ("v_end_with", "V_INLINE int64_t v_end_with(double last) { return last >= 0 ? last < 9007199254740992.0 ? (int64_t)v_floor(last) + 1 : INT64_C(9007199254740992) : 0; }\n"),
     ("v_rest", r#"/* The remainder of two that are not both whole: exact, as fmod is. */
 static double v_rest(double a, double b) {
 #if __STDC_HOSTED__

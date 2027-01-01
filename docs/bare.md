@@ -37,6 +37,15 @@ The same file runs in Vela and in Node, and a function gives the same there, to 
 - A number becomes an `i32`, `u32` or `u8` only where the code says how: `(a + b) | 0`, `>>> 0`, `& 255`. An `f32` is
   made by `Math.fround`.
 
+So that the C compiler can do many elements at once, a loop that counts to what stays the same (`i < n`) is two in C:
+first as far as all arrays that it has `[i]` of have an element, where nothing is checked, and then the rest. With
+`f32`s, JavaScript counts in 64 bits and rounds what is stored, which is slower than 32 bits all along. Where that is
+enough, `Math.fround` around each step says so, and gives the same in Node:
+
+```ts
+for (let i = 0; i < out.length; i++) out[i] = out[i]! + Math.fround(x[i]! * k);
+```
+
 What C gives a function is taken to be of its type, and a pointer to have the length that is given with it, of
 2^33 elements at most, as in Node.
 
