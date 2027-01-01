@@ -116,6 +116,14 @@ pub type Helper = extern "C" fn(*mut Context, u64, u64, u64) -> u64;
 
 #[repr(C)]
 pub struct Helpers {
+    // The first three are what loops ask: they only look, and allocate nothing.
+    /// The value that the cache of a name's site (the second says where it is) finds;
+    /// [bits::HOLE] when it finds none.
+    pub global: Helper,
+    /// The length of a typed array whose `length` is the built-in's; [bits::HOLE] for others.
+    pub typed_length: Helper,
+    /// Which [Like] a function is; [bits::HOLE] when none.
+    pub like_of: Helper,
     /// The unit of a string at an index, or with the third the code point; [bits::HOLE] when
     /// the interpreter has to look.
     pub unit_at: Helper,
@@ -232,7 +240,7 @@ pub mod helpers {
     pub const STEPS: u64 = 3;
 }
 
-static HELPERS: Helpers = Helpers { unit_at, length, same, alike, free, truthy, is, property, method, set_property, look_up, call_other, push, getter, construct_super, make, add, rest, element, set_element, construct, constructed, super_property, asks: ASKS, define_property, find_case, try_enter, try_exit, plain_array, spread, step_into, step_over, step_back, step_left, native, host, copy_properties, body, refuel, collect };
+pub(super) static HELPERS: Helpers = Helpers { global, typed_length, like_of, unit_at, length, same, alike, free, truthy, is, property, method, set_property, look_up, call_other, push, getter, construct_super, make, add, rest, element, set_element, construct, constructed, super_property, asks: ASKS, define_property, find_case, try_enter, try_exit, plain_array, spread, step_into, step_over, step_back, step_left, native, host, copy_properties, body, refuel, collect };
 
 /// In the order of [Ask].
 const ASKS: [Helper; Ask::COUNT] =
@@ -254,6 +262,30 @@ unsafe fn program<'a>(context: *mut Context) -> &'a Program {
     unsafe { &*(*context).program.cast::<Program>() }
 }
 
+extern "C" fn global(context: *mut Context, site: u64, _: u64, _: u64) -> u64 {
+    // SAFETY: as in `property`.
+    let (heap, site) = unsafe { (heap(context), &*(site as *const Site)) };
+    heap.free_cached(Val::UNDEFINED, site.ic).map_or(bits::HOLE, Val::raw_bits)
+}
+
+extern "C" fn typed_length(context: *mut Context, value: u64, _: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let heap = unsafe { heap(context) };
+    heap.plain_typed_length(Val::from_raw(value)).map_or(bits::HOLE, u64::from)
+}
+
+extern "C" fn like_of(context: *mut Context, callee: u64, _: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let heap = unsafe { heap(context) };
+    let func = match Val::from_raw(callee).unpack() {
+        V::Fn(func) => Some(func),
+        V::Closure(index) => heap.closure(index).map(|rec| rec.func),
+        _ => None,
+    };
+    let like = func.and_then(|func| heap.direct(func)).and_then(|entry| crate::heap::targets::like_of(entry.direct));
+    like.map_or(bits::HOLE, |like| like as u64)
+}
+
 extern "C" fn unit_at(context: *mut Context, text: u64, at: u64, point: u64) -> u64 {
     // SAFETY: compiled code passes on its context.
     let heap = unsafe { heap(context) };
@@ -270,6 +302,9 @@ extern "C" fn length(context: *mut Context, text: u64, _: u64, _: u64) -> u64 {
         V::Str(crate::value::S::Const(id)) => Some(program.pool().get(id).len() as f64),
         _ => None,
     });
+    // A typed array, which also the `for...of` over one asks: at its end, or with nothing in it, it
+    // may be detached, and that one throws.
+    let len = len.or_else(|| heap.plain_typed_length(text).filter(|&len| len > 0).map(f64::from));
     len.map_or(bits::HOLE, |len| Val::num_compact(len).raw_bits())
 }
 
@@ -1165,6 +1200,17 @@ extern "C" fn plain_array(context: *mut Context, value: u64, strings: u64, _: u6
     if heap.surely_spreads_plainly(value) {
         return bits::TRUE;
     }
+    if strings != 0 && heap.typed_array(value).is_some() {
+        // SAFETY: as in `unit_at`.
+        let pool = unsafe { program(context) }.pool();
+        let plain = heap.typed_reads_by_index(pool, value);
+        if plain.is_err() {
+            heap.pending = None;
+        }
+        // SAFETY: as in `property`.
+        unsafe { made(context, heap) };
+        return plain.map_or(bits::HOLE, |plain| Val::bool(plain).raw_bits());
+    }
     // One with more than elements, as long as nothing of how it is iterated was changed.
     if value.is_array() && !heap.reads_past_its_end(value) {
         // SAFETY: as in `unit_at`.
@@ -1554,7 +1600,9 @@ pub(super) fn op(program: &Program, insn: Insn, pc: usize, start: usize, names: 
             Op::Call { dst, callee, args, count, spread: false }
         }
         Insn::CallThis { dst, args } => {
-            let callee = Callee::On { callee: slot(args)?, this: slot(args + 1)? };
+            let callee = slot(args)?;
+            let like = super::named_before(program, names.sites, pc, callee);
+            let callee = Callee::On { callee, this: slot(args + 1)?, like };
             let (args, count) = list(args + 2)?;
             Op::Call { dst, callee, args, count, spread: false }
         }
@@ -1564,7 +1612,7 @@ pub(super) fn op(program: &Program, insn: Insn, pc: usize, start: usize, names: 
             Op::Call { dst, callee: Callee::Method { object, site, like: Like::named(atom) }, args: first, count, spread: false }
         }
         Insn::CallSpread { dst, args } => {
-            let callee = Callee::On { callee: slot(args)?, this: slot(args + 1)? };
+            let callee = Callee::On { callee: slot(args)?, this: slot(args + 1)?, like: None };
             let lead = program.operands.get(args as usize + 4..)?.get(..operand(args + 3)? as usize)?;
             let (args, count) = spread_list(names, lead, operand(args + 2)?)?;
             Op::Call { dst, callee, args, count, spread: true }
@@ -2596,6 +2644,7 @@ impl Vm {
             program: (&raw const *program).cast(),
             helpers: &HELPERS,
             strs: program.pool().strs.as_ptr().cast(),
+            views: self.heap.buffers.elements_start().cast(),
             handlers: (&raw mut self.handlers).cast(),
             lowest,
             ..Context::NONE

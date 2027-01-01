@@ -383,6 +383,7 @@ pub fn compile(program: &Program, mut options: Vec<String>, style: Style) -> Res
     application.code = &code.bytecode;
     application.native = &code.native;
     // The machine code of each WebAssembly module among the files. Another runtime's is its own.
+    #[cfg_attr(not(all(feature = "compile", feature = "node")), allow(unused_mut))]
     let mut modules_ahead = Vec::new();
     #[cfg(all(feature = "compile", feature = "node"))]
     if program.native() && program.runtime.is_none() {

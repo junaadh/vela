@@ -20,9 +20,9 @@ pub(crate) struct ObjectRec {
     /// every other object. Not a [Kind], as the object of an async function is a promise too.
     pub task: u32,
     /// Where what else makes it special is: see [Links].
-    link: u32,
+    pub(crate) link: u32,
     /// What it is besides an object: a bit for each [Kind].
-    kinds: u8,
+    pub(crate) kinds: u8,
     /// Not 0 when caches assume its structure stays as it is: it is in a chain of
     /// `Heap::chains`.
     pub watched: u8,
@@ -58,7 +58,7 @@ const NO_CAPTURES: u32 = 1 << 31;
 
 impl Kind {
     #[inline(always)]
-    const fn bit(self) -> u8 {
+    pub(crate) const fn bit(self) -> u8 {
         1 << self as u8
     }
 }

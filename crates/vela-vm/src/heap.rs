@@ -33,7 +33,7 @@ pub(crate) mod direct;
 pub(crate) mod hosted;
 mod mark;
 mod promise;
-mod record;
+pub(crate) mod record;
 pub(crate) mod date;
 pub(crate) mod json;
 pub(crate) mod locale;
@@ -355,6 +355,8 @@ pub(crate) const TYPED_SET: usize = 18;
 /// An array of `ArrayBuffer.prototype` and then each typed array class's prototype, by
 /// element kind: what objects the host makes ([buffers]) inherit from.
 pub(crate) const TYPED_PROTOS: usize = 19;
+/// Where those have `TypedArray.prototype.values`.
+pub(crate) const TYPED_VALUES: i32 = 15;
 /// `BigInt.prototype`, where a BigInt's properties come from.
 pub(crate) const BIGINT_PROTO: usize = 20;
 /// `%AsyncGeneratorPrototype%`: what an async generator function's `prototype` inherits
@@ -5502,7 +5504,15 @@ impl Heap {
         match target.unpack() {
             V::Array(index) => Ok(f64::from(self.len_of(index, &self.array(index)?))),
             V::Str(s) => Ok(units(pool, self, s).len() as f64),
-            _ => Err(RunError::Fault(Fault::NotIterable)),
+            // A typed array that a `for...of` reads by index: as its iterator's `next` has it.
+            _ => match self.typed_array(target) {
+                Some((view, _)) if self.view_out_of_bounds(&view) => Err(RunError::Thrown {
+                    kind: crate::api::ErrorKind::TypeError,
+                    message: "Cannot perform Array Iterator.prototype.next on a detached or out-of-bounds ArrayBuffer".into(),
+                }),
+                Some((view, _)) => Ok(f64::from(view.length)),
+                None => Err(RunError::Fault(Fault::NotIterable)),
+            },
         }
     }
 
@@ -8377,7 +8387,7 @@ impl Heap {
     #[inline(always)]
     pub(crate) fn string_pass(&self, pool: Pool<'_>, target: Val, key: Val) -> Result<Option<(Val, Val)>, ()> {
         let V::Str(text) = target.unpack() else {
-            return Err(());
+            return self.typed_pass(target, key);
         };
         let i = array_index(key).ok_or(())?;
         let next = i32::try_from(i + 1).map_err(drop)?;

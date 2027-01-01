@@ -322,7 +322,6 @@ struct Edge {
 }
 
 struct Pass<'a> {
-    region: &'a Region,
     /// What is being written: the function, or one put in it; with what is guessed of each step.
     steps: &'a [Step],
     lists: &'a [u16],
@@ -376,7 +375,7 @@ fn pass(region: &Region, guesses: &Guesses, isa: &dyn TargetIsa, func: &mut Func
     let (this_var, callee_var) = (b.declare_var(I64), b.declare_var(I64));
     let mut lower = Lower::whole_function(b, &webs, &kinds, given, frame, whole, blocks);
     lower.tight = Some(Regs { vars, slots: vec![UNKNOWN; function.slots as usize], on: false, leaves: Vec::new(), undo: None });
-    let mut pass = Pass { region, steps: &region.steps, lists: &region.lists, notes: &guesses.steps, inlines: &guesses.inlines, body: None, edges: Vec::new(), found: BTreeMap::new(), this: this_var, callee: callee_var };
+    let mut pass = Pass { steps: &region.steps, lists: &region.lists, notes: &guesses.steps, inlines: &guesses.inlines, body: None, edges: Vec::new(), found: BTreeMap::new(), this: this_var, callee: callee_var };
 
     // The two ways in.
     let (called, started, body) = (lower.b.create_block(), lower.b.create_block(), lower.b.create_block());

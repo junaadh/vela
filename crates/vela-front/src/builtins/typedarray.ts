@@ -1396,6 +1396,8 @@ class DataView {
 __vela_native("defineProperty", DataView.prototype, Symbol.toStringTag, "DataView", 4);
 __vela_native("classCall", DataView, 1);
 typedProtos[14] = DataView.prototype;
+// What a `for...of` over a typed array may stand for (`typed_reads_by_index`).
+typedProtos[15] = TypedArray.prototype.values;
 
 // Atomics. Other threads are other processes; the VM's natives do each step on memory they
 // share. The numbers of what `atomicsUpdate` does:

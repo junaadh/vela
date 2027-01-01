@@ -4955,7 +4955,7 @@ handlers! {
         let at = args as usize;
         let target = r!(ops[at + 2]);
         let holds = cx.vm.heap.surely_spreads_plainly(target);
-        if !holds && (target.is_array() || ops[at] == crate::native::id::READS_BY_INDEX && matches!(target.unpack(), V::Str(_))) {
+        if !holds && (target.is_array() || ops[at] == crate::native::id::READS_BY_INDEX && (matches!(target.unpack(), V::Str(_)) || cx.vm.heap.typed_array(target).is_some())) {
             slow!(op_array_is_slow)
         }
         w!(dst, Val::bool(holds));
@@ -5136,7 +5136,7 @@ handlers! {
         if at & crate::tier::ENTRY != 0 {
             slow!(op_enter_code)
         }
-        match cx.program.natives.enter(code, at, pc, registers!(), &mut cx.vm.heap, &cx.vm.sites, &mut cx.steps) {
+        match cx.program.natives.enter(cx.program, at, pc, registers!(), &mut cx.vm.heap, &cx.vm.sites, &mut cx.steps) {
             Some(crate::tier::Left::At(to)) if to != pc => next!(to),
             // The first instruction, by itself, in the `match` loop: here it is this one again.
             Some(crate::tier::Left::At(_)) | None => slow!(fallback),

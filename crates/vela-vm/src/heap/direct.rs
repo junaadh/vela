@@ -2,7 +2,7 @@
 //! prelude's function, which does the same and the rest, is not entered.
 
 use super::{
-    ARGUMENTS_TAG, ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, BUFFER_MAX_BYTES, ArrayIteration, CUSTOM_PROTO, DATE_GUARD, DateNumeric, FROZEN, GLOBAL_OBJECT, HELPER_NEXT, HELPER_RETURN, HELPER_SLOT, GENERATOR_NEXT, HOLEY, ITERATED_SLOT, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_PROPS, KIND_SLOT, LENGTH_FIXED, LONG_STR, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NEXT_INDEX_SLOT, NO_OBJECT, NO_SHAPE, OBJECT_PROTO, PLAIN_ACCESSOR_DESC, PLAIN_ARRAY_ITERATOR, PLAIN_DATA_DESC, PLAIN_DATE, PLAIN_ARGUMENTS, PLAIN_HELPER_STATE, PLAIN_ITER_RECORD, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_REF, PLAIN_WEAK_SET, ReadonlyProp, SEALED, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, TO_PRIMITIVE_SYMBOL, WEAK_MAP_STORE, WEAK_REF_TARGET, WEAK_SET_STORE,
+    ARGUMENTS_TAG, ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, BUFFER_MAX_BYTES, TYPED_PROTOS, TYPED_VALUES, ArrayIteration, CUSTOM_PROTO, DATE_GUARD, DateNumeric, FROZEN, GLOBAL_OBJECT, HELPER_NEXT, HELPER_RETURN, HELPER_SLOT, GENERATOR_NEXT, HOLEY, ITERATED_SLOT, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_PROPS, KIND_SLOT, LENGTH_FIXED, LONG_STR, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NEXT_INDEX_SLOT, NO_OBJECT, NO_SHAPE, OBJECT_PROTO, PLAIN_ACCESSOR_DESC, PLAIN_ARRAY_ITERATOR, PLAIN_DATA_DESC, PLAIN_DATE, PLAIN_ARGUMENTS, PLAIN_HELPER_STATE, PLAIN_ITER_RECORD, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_REF, PLAIN_WEAK_SET, ReadonlyProp, SEALED, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, TO_PRIMITIVE_SYMBOL, WEAK_MAP_STORE, WEAK_REF_TARGET, WEAK_SET_STORE,
     BOUND_ARROW, BOUND_CONSTRUCTOR, FUNCTION_PROTO,
     SPREADABLE_SYMBOL, STRING_ITERATOR, STRING_ITERATOR_NEXT, STRING_ITERATOR_PROTO, STRING_PROTO,
     DATE_VALUE, ERROR_DATA, PRIMITIVE_SLOT, REGEXP_MATCHER,
@@ -1743,6 +1743,36 @@ impl Heap {
         }
         let shape = self.object(rec.props)?.shape;
         Ok(self.shapes.property(shape, iterator).is_none())
+    }
+
+    /// Whether a `for...of` may read `value`, a typed array, by index: it is in bounds, and
+    /// iterating it is the prelude's `values` all the way.
+    pub(crate) fn typed_reads_by_index(&mut self, pool: Pool<'_>, value: Val) -> Result<bool, RunError> {
+        let Some((view, _)) = self.typed_array(value) else {
+            return Ok(false);
+        };
+        if self.view_out_of_bounds(&view) || self.intrinsics[ARRAY_VALUES] == Val::UNDEFINED {
+            return Ok(false);
+        }
+        if !self.array_iteration_holds() && !self.check_array_iteration(pool)? {
+            return Ok(false);
+        }
+        let iterator = self.key(pool, self.intrinsics[ITERATOR_SYMBOL])?;
+        let values = self.element(self.intrinsics[TYPED_PROTOS], Val::int(TYPED_VALUES));
+        let V::Object(mut holder) = value.unpack() else {
+            return Ok(false);
+        };
+        while holder != shape::NO_PROTO {
+            let rec = self.object(holder)?;
+            if rec.is_proxy() {
+                return Ok(false);
+            }
+            if self.shapes.property(rec.shape, iterator).is_some() {
+                return Ok(values.is_some() && self.data_get(Val::object(holder), iterator) == values);
+            }
+            holder = self.shapes.proto(rec.shape);
+        }
+        Ok(false)
     }
 
     /// Whether `next` is what generators inherit.

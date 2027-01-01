@@ -59,7 +59,10 @@ pub(crate) const CEIL: u32 = 25;
 pub(crate) const TRUNC: u32 = 26;
 pub(crate) const MIN: u32 = 27;
 pub(crate) const MAX: u32 = 28;
-pub(crate) const ATOM_NAMES: [&str; 29] = [
+pub(crate) const IMUL: u32 = 29;
+pub(crate) const FROUND: u32 = 30;
+pub(crate) const CLZ32: u32 = 31;
+pub(crate) const ATOM_NAMES: [&str; 32] = [
     "length",
     "push",
     "pop",
@@ -89,6 +92,9 @@ pub(crate) const ATOM_NAMES: [&str; 29] = [
     "trunc",
     "min",
     "max",
+    "imul",
+    "fround",
+    "clz32",
 ];
 
 /// The largest number bits. Arithmetic on canonical NaNs only makes canonical NaNs (on

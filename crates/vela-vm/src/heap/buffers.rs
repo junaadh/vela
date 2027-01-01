@@ -13,8 +13,10 @@
 use super::{Heap, Kind, ObjectRec, V, Val, number_units};
 use crate::{Fault, RunError};
 use crate::value::{Pool, SMALL_MAX, SMALL_MIN, parse_number, to_number};
+use bytemuck::AnyBitPattern;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use vela_sys::pages::Pages;
 use vela_sys::region::Region;
 use vela_sys::shared::{SharedBytes, Ticket, Update, update as atomics};
 
@@ -405,8 +407,25 @@ pub(crate) struct View {
 // It is looked up for each element that is read.
 const _: () = assert!(size_of::<Option<View>>() == 32);
 
+/// Where a view's elements are, for compiled code, which reads and writes them with no call. It
+/// says what `views` and `buffers` say, at all times ([Buffers::locate]).
+#[repr(C)]
+#[derive(Clone, Copy, AnyBitPattern)]
+pub(crate) struct Elements {
+    pub base: u64,
+    /// In elements; 0 when the view is gone, detached or out of bounds.
+    pub length: u32,
+    /// An [ElementKind] code, or [DATA_VIEW].
+    pub kind: u32,
+}
+
+/// The most views there is room for in [Buffers::elements].
+const MOST_VIEWS: usize = 1 << 26;
+
 #[derive(Default)]
 pub(crate) struct Buffers {
+    /// By view, in address space reserved once: it never moves.
+    elements: Pages<Elements>,
     buffers: Vec<Option<Buffer>>,
     free_buffers: Vec<u32>,
     views: Vec<Option<View>>,
@@ -448,12 +467,50 @@ impl Buffers {
         Some(())
     }
 
+    /// Where [Self::elements] starts, which is where it stays.
+    pub(crate) fn elements_start(&mut self) -> *const Elements {
+        if self.elements.is_empty() {
+            self.room(0);
+        }
+        self.elements.as_ptr()
+    }
+
+    /// Makes room in [Self::elements] for view `index`. Like a `Vec` that cannot grow, this ends
+    /// the process when there is no memory.
+    fn room(&mut self, index: usize) {
+        if self.elements.is_empty() {
+            self.elements = Pages::reserve(MOST_VIEWS, 1 << 12).expect("address space for the heap");
+        }
+        assert!(self.elements.grow(index + 1), "more views than there is address space for");
+    }
+
+    /// Writes down where the elements of view `index` are now: after anything that changes the
+    /// view, or where its buffer's bytes are.
+    fn locate(&mut self, index: usize) {
+        self.room(index);
+        let mut found = Elements { base: 0, length: 0, kind: u32::from(DATA_VIEW) };
+        if let Some(Some(view)) = self.views.get(index) {
+            let size = ElementKind::from_code(view.kind).map_or(1, ElementKind::size);
+            let start = view.offset as usize;
+            let buffer = self.buffers.get_mut(view.store as usize).and_then(Option::as_mut);
+            let bytes = buffer.and_then(|buffer| buffer.bytes_mut().get_mut(start..start + view.length as usize * size));
+            if let Some(bytes) = bytes {
+                found = Elements { base: bytes.as_mut_ptr().addr() as u64, length: view.length, kind: u32::from(view.kind) };
+            }
+        }
+        self.elements[index] = found;
+    }
+
     /// Ends the program for a buffer of `len` bytes that alone passes its limit.
     fn allow(&self, len: usize) -> Result<(), RunError> {
         if len > self.most { Err(RunError::HeapLimit) } else { Ok(()) }
     }
 
     pub(crate) fn clear(&mut self) {
+        for index in 0..self.views.len() {
+            self.views[index] = None;
+            self.locate(index);
+        }
         self.buffers.clear();
         self.free_buffers.clear();
         self.views.clear();
@@ -490,6 +547,7 @@ impl Buffers {
                 if let Some(view) = self.views.get_mut(index as usize).and_then(Option::take) {
                     self.free_views.push(index);
                     self.unlink(index, view.store);
+                    self.locate(index as usize);
                 }
             }
             _ => {}
@@ -721,6 +779,7 @@ impl Heap {
             if let Some(view) = &mut self.buffers.views[place] {
                 f(view);
             }
+            self.buffers.locate(place);
             at = self.buffers.links[place][1];
         }
     }
@@ -817,6 +876,7 @@ impl Heap {
                 view.store = source_index;
                 self.buffers.unlink(index, target_index);
                 self.buffers.link(index, source_index);
+                self.buffers.locate(index as usize);
             }
         }
         self.buffers.release(BUFFER_TAG | target_index);
@@ -1083,6 +1143,7 @@ impl Heap {
             (dst.words, dst.region, dst.outside) = moved;
             dst.len = new_len;
             self.buffers.bytes = self.buffers.bytes.saturating_sub(dropped);
+            self.views_of(target_index, |_| {});
         } else if source_index != target_index {
             let count = old_len.min(new_len);
             if count > 0 {
@@ -1173,6 +1234,7 @@ impl Heap {
             }
         };
         self.buffers.link(index, store);
+        self.buffers.locate(index as usize);
         self.allocated += size_of::<View>();
         self.attach_host(target, VIEW_TAG | index)
     }
@@ -1266,6 +1328,58 @@ impl Heap {
         let view = self.new_object_proto(proto)?;
         self.view_place(view, kind.map_or(DATA_VIEW, ElementKind::code), buffer, offset as f64, length as f64, false)?;
         Ok(Some(view))
+    }
+
+    /// [Heap::array_pass] over a typed array that [Heap::typed_reads_by_index] answered for. The
+    /// end of one with no elements, which may be detached, is the slow way's.
+    pub(crate) fn typed_pass(&self, target: Val, key: Val) -> Result<Option<(Val, Val)>, ()> {
+        let i = key.as_num().filter(|&i| i >= 0.0 && i < f64::from(i32::MAX) && i.fract() == 0.0).ok_or(())? as u32;
+        match self.typed_get(target, i).ok_or(())? {
+            Some(value) => Ok(Some((value, Val::int(i as i32 + 1)))),
+            None if self.typed_array(target).is_some_and(|(view, _)| view.length > 0) => Ok(None),
+            None => Err(()),
+        }
+    }
+
+    /// The length of typed array `value`, when its `length` is the built-in getter's.
+    pub(crate) fn plain_typed_length(&mut self, value: Val) -> Option<u32> {
+        let (view, _) = self.typed_array(value)?;
+        self.has_plain_getter(value, crate::value::LENGTH, super::direct::Direct::TypedLength).then_some(view.length)
+    }
+
+    /// Whether the property `atom` of object `value` is the accessor whose getter the VM does
+    /// itself as `direct`.
+    fn has_plain_getter(&mut self, value: Val, atom: u32, direct: super::direct::Direct) -> bool {
+        let V::Object(mut holder) = value.unpack() else {
+            return false;
+        };
+        while holder != crate::shape::NO_PROTO {
+            let Some(rec) = self.objects.get(holder).copied() else {
+                return false;
+            };
+            if rec.is_proxy() {
+                return false;
+            }
+            if let Some((slot, flags)) = self.shapes.property(rec.shape, atom) {
+                if flags & crate::shape::ACCESSOR == 0 || flags & crate::shape::EXPORT != 0 {
+                    return false;
+                }
+                let V::Array(pair) = self.slots.data[(rec.start + slot) as usize].unpack() else {
+                    return false;
+                };
+                let func = match self.elements(pair).first().map(|getter| getter.unpack()) {
+                    Some(V::Fn(func)) => func,
+                    Some(V::Closure(index)) => match self.closure(index) {
+                        Some(rec) => rec.func,
+                        None => return false,
+                    },
+                    _ => return false,
+                };
+                return self.direct(func).is_some_and(|entry| entry.direct == direct);
+            }
+            holder = self.shapes.proto(rec.shape);
+        }
+        false
     }
 
     /// Element `i` of typed array `value`, if it is one and `i` is in range. `None` too
@@ -1967,42 +2081,8 @@ impl Heap {
             b'b' as u16, b'y' as u16, b't' as u16, b'e' as u16, b'L' as u16,
             b'e' as u16, b'n' as u16, b'g' as u16, b't' as u16, b'h' as u16,
         ];
-        let V::Object(mut holder) = value.unpack() else {
-            return false;
-        };
         let atom = self.atom(pool, &BYTE_LENGTH);
-        while holder != crate::shape::NO_PROTO {
-            let Some(rec) = self.objects.get(holder).copied() else {
-                return false;
-            };
-            if rec.is_proxy() {
-                return false;
-            }
-            if let Some((slot, flags)) = self.shapes.property(rec.shape, atom) {
-                if flags & crate::shape::ACCESSOR == 0 || flags & crate::shape::EXPORT != 0 {
-                    return false;
-                }
-                let V::Array(pair) = self.slots.data[(rec.start + slot) as usize].unpack() else {
-                    return false;
-                };
-                let Some(&getter) = self.elements(pair).first() else {
-                    return false;
-                };
-                let func = match getter.unpack() {
-                    V::Fn(func) => func,
-                    V::Closure(index) => match self.closure(index) {
-                        Some(rec) => rec.func,
-                        None => return false,
-                    },
-                    _ => return false,
-                };
-                return self
-                    .direct(func)
-                    .is_some_and(|entry| entry.direct == super::direct::Direct::TypedByteLength);
-            }
-            holder = self.shapes.proto(rec.shape);
-        }
-        false
+        self.has_plain_getter(value, atom, super::direct::Direct::TypedByteLength)
     }
 
     /// Reads `Buffer.poolSize >>> 1` when `Buffer.poolSize` is an own plain numeric data

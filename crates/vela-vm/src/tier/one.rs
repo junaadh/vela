@@ -61,6 +61,7 @@ fn comes_back(op: &Op) -> bool {
         Op::Element { .. }
         | Op::SetElement { .. }
         | Op::Within { .. }
+        | Op::Math { .. }
         | Op::ArrayLength { .. }
         | Op::Property { .. }
         | Op::SetProperty { .. }

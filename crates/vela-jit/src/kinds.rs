@@ -10,13 +10,16 @@
 
 use crate::webs::Webs;
 use std::collections::{BTreeMap, BTreeSet};
-use vela_vm::tier::{Arith, Bitwise, Kind, Op, Operand, Region, Seen};
+use vela_vm::ElementKind;
+use vela_vm::tier::{Arith, Bitwise, Kind, Like, Op, Operand, Region, Seen};
 
 pub(crate) struct Kinds {
     kinds: BTreeMap<u16, Kind>,
     /// Sums of `i32`s that only bitwise operators read, by way of each other: they are exact in
     /// 64 bits, and all that is read of them is the low 32.
     wide: BTreeSet<u16>,
+    /// [Seen::typed].
+    typed: Vec<Option<ElementKind>>,
 }
 
 fn join(a: Option<Kind>, b: Option<Kind>) -> Option<Kind> {
@@ -29,7 +32,7 @@ fn join(a: Option<Kind>, b: Option<Kind>) -> Option<Kind> {
 impl Kinds {
     /// Nothing is known.
     pub(crate) fn none() -> Self {
-        Self { kinds: BTreeMap::new(), wide: BTreeSet::new() }
+        Self { kinds: BTreeMap::new(), wide: BTreeSet::new(), typed: Vec::new() }
     }
 
     pub(crate) fn of(webs: &Webs, seen: Option<&Seen>) -> Self {
@@ -44,7 +47,8 @@ impl Kinds {
                 None => {}
             }
         }
-        let mut kinds = Self { kinds: known, wide: BTreeSet::new() };
+        let typed = seen.map_or_else(Vec::new, |seen| seen.typed.clone());
+        let mut kinds = Self { kinds: known, wide: BTreeSet::new(), typed };
         kinds.settle(region, seen);
         // What only depends on itself, as a counter does.
         for slot in written {
@@ -59,6 +63,11 @@ impl Kinds {
 
     pub(crate) fn get(&self, slot: u16) -> Kind {
         self.kinds.get(&slot).copied().unwrap_or(Kind::Other)
+    }
+
+    /// The kind of the typed array that step `at` is about.
+    pub(crate) fn typed(&self, at: usize) -> Option<ElementKind> {
+        self.typed.get(at).copied().flatten()
     }
 
     pub(crate) fn is_wide(&self, slot: u16) -> bool {
@@ -96,6 +105,21 @@ impl Kinds {
         match *op {
             Op::Const { bits, .. } => Some(Kind::of(bits)),
             Op::Move { src, .. } | Op::Read { src, .. } | Op::Write { src, .. } => slot(src),
+            // A typed array's are of its kind; that it is one, the code sees to.
+            Op::Element { .. } if self.typed(at).is_some() => Some(match self.typed(at)? {
+                ElementKind::Uint32 | ElementKind::Float32 | ElementKind::Float64 => Kind::Float,
+                _ => Kind::Int,
+            }),
+            Op::Free { .. } => Some(Kind::Other),
+            Op::Math { like, a, b, .. } => match like {
+                Like::Imul | Like::Clz32 => Some(Kind::Int),
+                Like::Floor | Like::Ceil | Like::Trunc | Like::Min | Like::Max => match (slot(a), slot(b)) {
+                    (Some(Kind::Int), Some(Kind::Int)) => Some(Kind::Int),
+                    (None, _) | (_, None) => None,
+                    _ => Some(Kind::Float),
+                },
+                Like::Sqrt | Like::Abs | Like::Fround | Like::Push => Some(Kind::Float),
+            },
             Op::Load { .. } | Op::Element { .. } | Op::Property { .. } => {
                 Some(seen.filter(|_| !careful).and_then(|seen| seen.found[at]).unwrap_or(Kind::Other))
             }
@@ -136,7 +160,6 @@ impl Kinds {
             | Op::Make { .. }
             | Op::Given { .. }
             | Op::Length { .. }
-            | Op::Free { .. }
             | Op::New { .. }
             | Op::Constructed { .. }
             | Op::SuperProperty { .. }

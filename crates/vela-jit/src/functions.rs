@@ -47,15 +47,14 @@ pub(crate) struct Whole<'a> {
     pub(crate) codes: SigRef,
     pub(crate) enters: SigRef,
     pub(crate) stubs: SigRef,
-    /// Whether the processor rounds floats to whole ones by an instruction: code calls nothing.
-    rounds: bool,
+    /// Whether the processor rounds floats to whole ones by an instruction.
+    pub(crate) rounds: bool,
 }
 
 impl<'a> Whole<'a> {
     pub(crate) fn new(region: &'a Region, function: Frame, constants: Value, isa: &dyn TargetIsa, b: &mut FunctionBuilder) -> Self {
         let (codes, enters, stubs) = (b.import_signature(code()), b.import_signature(enters()), b.import_signature(asked(isa)));
-        // Code is made for the kind of processor that this one is.
-        let rounds = !cfg!(target_arch = "x86_64") || isa.isa_flags().iter().any(|flag| flag.name == "has_sse41" && flag.as_bool() == Some(true));
+        let rounds = crate::lower::rounds(isa);
         Self { region, function, known: BTreeMap::new(), start: b.declare_var(I64), constants, planned: BTreeMap::new(), returns: None, not_entered: None, codes, enters, stubs, rounds }
     }
 }
@@ -519,9 +518,13 @@ impl<'a> Lower<'a> {
         self.b.switch_to_block(other);
         let mut none_to = leave;
         if let Some(site) = site {
-            // An object's is a property.
+            // An object's is a property, but a typed array's is the runtime's to say.
             let texts = self.b.create_block();
             self.record_of(value, true, texts);
+            let property = self.b.create_block();
+            self.view_of(value, property);
+            self.b.ins().jump(texts, &[]);
+            self.b.switch_to_block(property);
             let len = self.find(value, site, Stub::Property, leave);
             self.b.ins().jump(done, &[BlockArg::Value(len)]);
             none_to = self.b.create_block();
@@ -732,7 +735,8 @@ impl<'a> Lower<'a> {
         let hole = self.is(found, bits::HOLE);
         self.b.ins().brif(hole, slow, &[], done, &[BlockArg::Value(found)]);
         self.b.switch_to_block(slow);
-        let found = self.ask(Stub::Element, value, at, at);
+        // A typed array's is read by a stub, which asks the runtime for all else.
+        let found = self.ask(Stub::TypedRead, value, at, at);
         let none = self.is(found, bits::HOLE);
         self.b.ins().brif(none, leave, &[], done, &[BlockArg::Value(found)]);
         self.b.switch_to_block(done);
@@ -741,7 +745,18 @@ impl<'a> Lower<'a> {
 
     pub(crate) fn put_element(&mut self, target: u16, key: u16, src: u16, leave: Block) {
         let (object, at, value) = (self.value(target), self.value(key), self.value(src));
-        let put = self.ask(Stub::SetElement, object, at, value);
+        // An object may be a typed array, which a stub writes without the runtime.
+        let (objects, others, done) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+        let put = self.b.append_block_param(done, I64);
+        let top = self.b.ins().ushr_imm_u(object, bits::OBJECT_SHIFT);
+        let is_object = self.b.ins().icmp_imm_u(IntCC::Equal, top, bits::OBJECT_TOP as i64);
+        self.b.ins().brif(is_object, objects, &[], others, &[]);
+        for (block, stub) in [(objects, Stub::TypedWrite), (others, Stub::SetElement)] {
+            self.b.switch_to_block(block);
+            let wrote = self.ask(stub, object, at, value);
+            self.b.ins().jump(done, &[BlockArg::Value(wrote)]);
+        }
+        self.b.switch_to_block(done);
         self.go_on_if(put, leave);
     }
 
@@ -956,7 +971,7 @@ impl<'a> Lower<'a> {
     /// Does a call of `callee` here, and goes on at `to`, when it is the built-in `like` and its
     /// arguments are what that takes. Code goes on after for all else, which the call does.
     fn built_in(&mut self, to: i32, dst: u16, like: Like, callee: Value, this: Value, args: usize) {
-        if matches!(like, Like::Floor | Like::Ceil | Like::Trunc) && !self.own().rounds {
+        if matches!(like, Like::Floor | Like::Ceil | Like::Trunc) && !self.rounds {
             return;
         }
         let (other, known) = (self.b.create_block(), self.own().known.clone());
@@ -979,28 +994,16 @@ impl<'a> Lower<'a> {
                 self.b.switch_to_block(next);
                 Side::Boxed(length)
             }
-            (Like::Floor | Like::Ceil | Like::Trunc, Side::Int(int)) => Side::Int(int),
-            (Like::Sqrt, _) => {
-                let number = self.real(first, other);
-                Side::Float(self.b.ins().sqrt(number))
-            }
-            (Like::Abs | Like::Floor | Like::Ceil | Like::Trunc, _) => {
-                let number = self.real(first, other);
-                let number = match like {
-                    Like::Abs => self.b.ins().fabs(number),
-                    Like::Floor => self.b.ins().floor(number),
-                    Like::Ceil => self.b.ins().ceil(number),
-                    _ => self.b.ins().trunc(number),
+            _ => {
+                let second = match like.takes() {
+                    2 => self.numeric(Operand::Slot(region.lists[args + 1])),
+                    _ => first,
                 };
-                // Mostly an index, or a count.
-                Side::Boxed(self.compact(number))
-            }
-            (Like::Min | Like::Max, _) => {
-                let second = self.numeric(Operand::Slot(region.lists[args + 1]));
-                let (x, y) = (self.real(first, other), self.real(second, other));
-                // As `Math`'s: NaN with one, and `-0` is less than `0`.
-                let number = if like == Like::Min { self.b.ins().fmin(x, y) } else { self.b.ins().fmax(x, y) };
-                Side::Boxed(self.compact(number))
+                match self.built_in_of(like, first, second, other) {
+                    // Mostly an index, or a count.
+                    Side::Float(number) if like != Like::Sqrt && like != Like::Fround => Side::Boxed(self.compact(number)),
+                    side => side,
+                }
             }
         };
         // Taken here and not before: the step is the call's only when this did it.
@@ -1138,12 +1141,17 @@ impl<'a> Lower<'a> {
                 let (callee, this) = match callee {
                     Callee::Known(at) => (self.given_value(at), undefined),
                     Callee::Slot(slot) => (self.value(slot), undefined),
-                    Callee::On { callee, this } => {
+                    Callee::On { callee, this, like } => {
                         let leave = self.planned(from);
                         let constructing = self.field_of_context(offset_of!(Context, constructing));
                         let plain = self.b.ins().icmp_imm_u(IntCC::Equal, constructing, 0);
                         self.go_on_if(plain, leave);
-                        (self.value(callee), self.value(this))
+                        let (callee, this) = (self.value(callee), self.value(this));
+                        // Not `push`, which is done on what it is called on, and by the name.
+                        if let Some(like) = like.filter(|&like| like != Like::Push && like.takes() == count && !spread) {
+                            self.built_in(from + takes, dst, like, callee, this, args as usize);
+                        }
+                        (callee, this)
                     }
                     Callee::Getter { object, site } => {
                         let object = self.value(object);

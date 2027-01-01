@@ -4,7 +4,7 @@
 //! value from before the loop counts is read from the frame at the start and stored back where the
 //! region leaves. Any other is written before it is read, and goes to the frame as it is written:
 //! where the region leaves before that, the frame still has what it had. In between nothing else
-//! looks at the frame, as the code calls nothing.
+//! looks at the frame: what little the code asks the runtime (`typed`) only looks at the heap.
 
 use crate::kinds::Kinds;
 use crate::webs::Webs;
@@ -16,6 +16,8 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable as Va
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::mem::offset_of;
 use crate::functions::Whole;
+use crate::typed::Cached;
+use cranelift_codegen::ir::SigRef;
 use vela_vm::tier::orders::{EQUAL, GREATER, LESS, LOOSE, STRICT};
 use vela_vm::tier::{Arith, Bitwise, Context, Kind, Op, Operand, Variable, bits, layout, leaves, refuels};
 
@@ -61,7 +63,12 @@ pub(crate) fn lower(webs: &Webs, kinds: &Kinds, isa: &dyn TargetIsa, func: &mut 
     let refused = b.create_block();
     b.set_cold_block(refused);
     let written = region.steps.iter().filter_map(|step| step.op.dst()).filter(|slot| webs.given.contains(slot)).collect();
+    let looks = b.import_signature(crate::stubs::asked(isa));
     let mut lower = Lower {
+        at: 0,
+        cached: BTreeMap::new(),
+        looks: Some(looks),
+        rounds: rounds(isa),
         b,
         webs,
         kinds,
@@ -94,6 +101,7 @@ pub(crate) fn lower(webs: &Webs, kinds: &Kinds, isa: &dyn TargetIsa, func: &mut 
         let place = lower.b.ins().iadd(sites, offset);
         lower.sites.push(place);
     }
+    lower.keep_seen();
     let start = lower.blocks[&0];
     lower.b.ins().jump(start, &[]);
     lower.b.switch_to_block(refused);
@@ -108,10 +116,17 @@ pub(crate) fn lower(webs: &Webs, kinds: &Kinds, isa: &dyn TargetIsa, func: &mut 
             }
             lower.b.switch_to_block(block);
         }
+        lower.at = at;
         lower.step(step.from, step.leave, step.op);
         open = !step.op.ends();
     }
     lower.finish(isa);
+}
+
+/// Whether the processor rounds floats to whole ones by an instruction: code calls nothing. Code
+/// is made for the kind of processor that this one is.
+pub(crate) fn rounds(isa: &dyn TargetIsa) -> bool {
+    !cfg!(target_arch = "x86_64") || isa.isa_flags().iter().any(|flag| flag.name == "has_sse41" && flag.as_bool() == Some(true))
 }
 
 pub(crate) fn offset(slot: u16) -> i32 {
@@ -166,6 +181,13 @@ pub(crate) struct Lower<'a> {
     pub(crate) exits: BTreeMap<u64, Block>,
     /// The jumps, by where they are and go to, that spend a step.
     pub(crate) backward: BTreeMap<(i32, i32), Block>,
+    /// In a loop, the step being written, what those that keep it saw last (see `typed`), and the
+    /// signature of the helpers they ask.
+    pub(crate) at: usize,
+    pub(crate) cached: BTreeMap<usize, Cached>,
+    pub(crate) looks: Option<SigRef>,
+    /// See [rounds].
+    pub(crate) rounds: bool,
 }
 
 impl<'a> Lower<'a> {
@@ -173,6 +195,10 @@ impl<'a> Lower<'a> {
     pub(crate) fn whole_function(mut b: FunctionBuilder<'a>, webs: &'a Webs, kinds: &'a Kinds, given: Value, frame: Value, whole: Whole<'a>, blocks: HashMap<i32, Block>) -> Self {
         let steps = b.declare_var(I64);
         Self {
+            at: 0,
+            cached: BTreeMap::new(),
+            looks: None,
+            rounds: whole.rounds,
             b,
             webs,
             kinds,
@@ -868,6 +894,7 @@ impl Lower<'_> {
                 self.read(dst, at, bits::UNINIT, leave);
             }
             Op::Element { dst, array, key } if self.whole.is_some() => self.element(dst, array, key, leave),
+            Op::Element { dst, array, key } if let Some(kind) = self.kinds.typed(self.at) => self.typed_element(dst, array, key, kind, leave),
             Op::Element { dst, array, key } => {
                 let record = self.record(array, false, leave);
                 let index = self.index(key, leave);
@@ -879,7 +906,12 @@ impl Lower<'_> {
                 self.read(dst, place, bits::HOLE, leave);
             }
             Op::SetElement { array, key, src } if self.whole.is_some() => self.put_element(array, key, src, leave),
+            Op::SetElement { array, key, src } if let Some(kind) = self.kinds.typed(self.at) => self.typed_set_element(array, key, src, kind, leave),
             Op::SetElement { array, key, src } => self.set_element(array, key, src, leave),
+            Op::Within { array, key, end } if let Some(kind) = self.kinds.typed(self.at) => {
+                let end = self.target(from, end);
+                self.typed_within(array, key, end, kind, leave);
+            }
             Op::Within { array, key, end } => {
                 let end = self.target(from, end);
                 let record = self.record(array, false, leave);
@@ -900,6 +932,7 @@ impl Lower<'_> {
                 self.b.switch_to_block(on);
             }
             Op::ArrayLength { dst, array } if self.whole.is_some() => self.length(dst, array, None, leave),
+            Op::ArrayLength { dst, array } if self.kinds.typed(self.at).is_some() => self.typed_array_length(dst, array, leave),
             Op::ArrayLength { dst, array } => {
                 let record = self.record(array, false, leave);
                 let len = self.field(record, layout::ARRAY_LEN);
@@ -924,7 +957,10 @@ impl Lower<'_> {
             Op::SetProperty { object, site, src } => {
                 let place = self.property(object, site, true, leave);
                 self.write(place, src);
+                self.forget_globals();
             }
+            Op::Free { dst, site } if self.whole.is_none() => self.global(dst, site, leave),
+            Op::Math { like, dst, callee, a, b } => self.math(like, dst, callee, [a, b], leave),
             Op::Store { first, to, src } => {
                 let at = self.variable(to, leave);
                 let old = Side::Boxed(self.b.ins().load(I64, MemFlagsData::trusted(), at, 0));

@@ -1,7 +1,7 @@
 //! Machine code for Vela's hot loops, by Cranelift.
 //!
-//! [Codegen] turns a [Region] into bytes that run anywhere in memory: the code calls nothing and
-//! names no address. So there is one compiler for two uses: [Jit] puts the bytes where they
+//! [Codegen] turns a [Region] into bytes that run anywhere in memory: the code names no address,
+//! and what it calls it finds by what it is given. So there is one compiler for two uses: [Jit] puts the bytes where they
 //! can run as soon as the interpreter finds a loop hot, and an [Archive] keeps them, made ahead
 //! of time, until it does. [Ahead] only finds and runs what an archive has: it is all that a
 //! program needs whose code was all made ahead. Without the feature `compile` there is no more than
@@ -24,6 +24,8 @@ mod lower;
 mod stubs;
 #[cfg(feature = "compile")]
 mod tight;
+#[cfg(feature = "compile")]
+mod typed;
 #[cfg(feature = "compile")]
 mod worker;
 #[cfg(feature = "compile")]

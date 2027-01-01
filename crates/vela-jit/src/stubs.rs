@@ -1,6 +1,7 @@
 //! What all functions' code shares: the ways of a step that are not the usual one. Code asks a stub
 //! something, by the platform's calling convention; most are the runtime's.
 
+use vela_vm::ElementKind;
 use crate::functions::Whole;
 use crate::kinds::Kinds;
 use crate::lower::{Lower, Side};
@@ -9,7 +10,7 @@ use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::types::{F64, I32, I64};
 use cranelift_codegen::ir::{AbiParam, Block, BlockArg, Function, InstBuilder, MemFlagsData, Signature, Value};
 use cranelift_codegen::isa::{CallConv, TargetIsa};
-use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch};
 use std::collections::HashMap;
 use std::mem::offset_of;
 use vela_vm::tier::everywhere;
@@ -37,6 +38,10 @@ pub(crate) enum Stub {
     EnterOther,
     /// `===` of two values, which asks the runtime only where two strings' bits do not tell.
     Same,
+    /// An element of a typed array, and of anything else as [Helpers::element] has it.
+    TypedRead,
+    /// Writes one, and anything else as [Helpers::set_element] does.
+    TypedWrite,
     // The runtime's, as [Helpers] says:
     LookUp,
     CallOther,
@@ -79,13 +84,13 @@ pub(crate) enum Stub {
 }
 
 /// Those that are written here, in order.
-pub(crate) const WRITTEN: [Stub; 8] = [Stub::Shim, Stub::Read, Stub::Write, Stub::Define, Stub::Low, Stub::Enter, Stub::EnterOther, Stub::Same];
+pub(crate) const WRITTEN: [Stub; 10] = [Stub::Shim, Stub::Read, Stub::Write, Stub::Define, Stub::Low, Stub::Enter, Stub::EnterOther, Stub::Same, Stub::TypedRead, Stub::TypedWrite];
 
 impl Stub {
     /// Where [Helpers] has it, when it is one of the runtime's.
     pub(crate) fn of_runtime(self) -> Option<usize> {
         Some(match self {
-            Self::Shim | Self::Read | Self::Write | Self::Define | Self::Low | Self::Enter | Self::EnterOther | Self::Same => return None,
+            Self::Shim | Self::Read | Self::Write | Self::Define | Self::Low | Self::Enter | Self::EnterOther | Self::Same | Self::TypedRead | Self::TypedWrite => return None,
             Self::LookUp => offset_of!(Helpers, look_up),
             Self::CallOther => offset_of!(Helpers, call_other),
             Self::Getter => offset_of!(Helpers, getter),
@@ -226,6 +231,8 @@ pub(crate) fn write(stub: Stub, isa: &dyn TargetIsa, func: &mut Function, contex
         Stub::Write => lower.stub_write(&args, false),
         Stub::Define => lower.stub_write(&args, true),
         Stub::Same => lower.stub_same(&args),
+        Stub::TypedRead => lower.stub_typed_read(&args),
+        Stub::TypedWrite => lower.stub_typed_write(&args),
         Stub::Low => {
             let none = lower.b.create_block();
             let low = lower.to_int32(Side::Boxed(args[1]), none);
@@ -611,6 +618,88 @@ impl Lower<'_> {
         self.gives(wrote);
     }
 
+
+    /// The kinds of typed array whose elements are numbers that a stub reads and writes.
+    const NUMBERS: [ElementKind; 9] = [
+        ElementKind::Int8,
+        ElementKind::Uint8,
+        ElementKind::Uint8Clamped,
+        ElementKind::Int16,
+        ElementKind::Uint16,
+        ElementKind::Int32,
+        ElementKind::Uint32,
+        ElementKind::Float32,
+        ElementKind::Float64,
+    ];
+
+    /// Where the typed array `target` has its elements, its kind, and `key`, when that is an
+    /// index: goes on at `other` for all else.
+    fn typed_at(&mut self, target: Value, key: Value, other: Block) -> (Value, Value, Value, Value) {
+        let entry = self.view_of(target, other);
+        let index = self.whole(Side::Boxed(key), other);
+        let index = self.b.ins().uextend(I64, index);
+        let kind = self.field(entry, layout::VIEW_KIND);
+        let kind = self.b.ins().ireduce(I32, kind);
+        let len = self.field(entry, layout::VIEW_LEN);
+        let base = self.load(entry, layout::VIEW_BASE);
+        (base, index, len, kind)
+    }
+
+    /// Goes to a block for each of [Self::NUMBERS] by `kind`, and for others to `other`.
+    fn by_kind(&mut self, kind: Value, other: Block) -> [(ElementKind, Block); 9] {
+        let blocks = Self::NUMBERS.map(|of| (of, self.b.create_block()));
+        let mut switch = Switch::new();
+        for (of, block) in blocks {
+            switch.set_entry(of as u128, block);
+        }
+        switch.emit(&mut self.b, kind, other);
+        blocks
+    }
+
+    /// Of [Stub::TypedRead]: the context, the value, and the key.
+    fn stub_typed_read(&mut self, args: &[Value]) {
+        let &[_, target, key, _] = args else { return };
+        let other = self.b.create_block();
+        let (base, index, len, kind) = self.typed_at(target, key, other);
+        let has = self.b.ins().icmp(IntCC::UnsignedLessThan, index, len);
+        self.go_on_if(has, other);
+        for (kind, block) in self.by_kind(kind, other) {
+            self.b.switch_to_block(block);
+            let place = self.item(base, index, kind.size());
+            let element = self.load_element(kind, place);
+            let element = self.boxed(element);
+            self.gives(element);
+        }
+        self.b.switch_to_block(other);
+        let element = self.ask(Stub::Element, target, key, key);
+        self.gives(element);
+    }
+
+    /// Of [Stub::TypedWrite]: the context, the value written to, the key, and the value.
+    fn stub_typed_write(&mut self, args: &[Value]) {
+        let &[_, target, key, value] = args else { return };
+        let other = self.b.create_block();
+        let done = self.b.create_block();
+        let (base, index, len, kind) = self.typed_at(target, key, other);
+        for (kind, block) in self.by_kind(kind, other) {
+            self.b.switch_to_block(block);
+            let element = self.element_of(kind, Side::Boxed(value), other);
+            // Past the end nothing is written.
+            let there = self.b.create_block();
+            let has = self.b.ins().icmp(IntCC::UnsignedLessThan, index, len);
+            self.b.ins().brif(has, there, &[], done, &[]);
+            self.b.switch_to_block(there);
+            let place = self.item(base, index, kind.size());
+            self.store_element(kind, element, place);
+            self.b.ins().jump(done, &[]);
+        }
+        self.b.switch_to_block(done);
+        let wrote = self.bits(1);
+        self.gives(wrote);
+        self.b.switch_to_block(other);
+        let wrote = self.ask(Stub::SetElement, target, key, value);
+        self.gives(wrote);
+    }
 
     fn stub_same(&mut self, args: &[Value]) {
         let &[_, a, c, _] = args else { return };

@@ -11,7 +11,7 @@ use crate::load::{FuncInfo, Insn};
 use crate::value::Val;
 
 /// The [Like] that a built-in done by `direct` is.
-fn like_of(direct: Direct) -> Option<Like> {
+pub(crate) fn like_of(direct: Direct) -> Option<Like> {
     use crate::native::id;
     Some(match direct {
         Direct::Math(id::SQRT) => Like::Sqrt,
@@ -21,6 +21,9 @@ fn like_of(direct: Direct) -> Option<Like> {
         Direct::Math(id::TRUNC) => Like::Trunc,
         Direct::MathOfNumbers(id::MIN) => Like::Min,
         Direct::MathOfNumbers(id::MAX) => Like::Max,
+        Direct::Math(id::IMUL) => Like::Imul,
+        Direct::Math(id::FROUND) => Like::Fround,
+        Direct::Math(id::CLZ32) => Like::Clz32,
         _ => return None,
     })
 }

@@ -1111,7 +1111,7 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::READS_BY_INDEX if arg(0).is_array() => {
             Ok(Val::bool(!heap.reads_past_its_end(arg(0)) && heap.iterates_plainly(pool, arg(0))?))
         }
-        id::READS_BY_INDEX => Ok(Val::bool(heap.text_reads_by_index(pool, arg(0))?)),
+        id::READS_BY_INDEX => Ok(Val::bool(heap.text_reads_by_index(pool, arg(0))? || heap.typed_reads_by_index(pool, arg(0))?)),
         // `arraySpreads(value)`: a spread may copy this array by index.
         id::ARRAY_SPREADS => Ok(Val::bool(heap.spreads_plainly(pool, arg(0))?)),
         // `walkedStore(value)`: the store of a `Set` or `Map` whose iterator is the prelude's, or `undefined`.
