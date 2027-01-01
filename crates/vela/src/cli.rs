@@ -257,6 +257,9 @@ enum Form {
     Ir,
     /// What the interpreter runs.
     Bytecode,
+    /// The functions that machine code cannot run alone, and what in them needs the interpreter.
+    #[cfg(feature = "jit")]
+    Native,
 }
 
 /// A source file to compile, and how.
@@ -1365,8 +1368,53 @@ fn run(
         }
         Action::Dump(Form::Ir) => print!("{}", vela_ir::text::print(&compiled.into_module())),
         Action::Dump(Form::Bytecode) => print!("{}", vela::Program::new(compiled.into_module())?.disassemble()),
+        // Its functions are not in the program: it is loaded as `require` loads a file.
+        #[cfg(feature = "jit")]
+        Action::Dump(Form::Native) if compiled.entry_commonjs => {
+            return Err(format!("vela dump native does not read CommonJS files yet: {}", compile.file.display()).into());
+        }
+        #[cfg(feature = "jit")]
+        Action::Dump(Form::Native) => print!("{}", left_out(&vela::Program::new(compiled.into_module())?.left_out())),
     }
     Ok(0)
+}
+
+/// What `vela dump native` prints: each of the program's functions that needs the interpreter, and
+/// under it the instructions that do, with the lines they are on. Of Vela's own library, how many.
+#[cfg(feature = "jit")]
+fn left_out(functions: &[vela::LeftOut]) -> String {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::fmt::Write;
+    let (mut text, mut library) = (String::new(), 0);
+    for left in functions {
+        let file = left.place.as_ref().and_then(|(file, ..)| file.strip_prefix("file://"));
+        let Some(file) = file else {
+            library += 1;
+            continue;
+        };
+        // What an instruction was made for, and not written as, has no line.
+        let mut lines = BTreeMap::<&str, BTreeSet<u32>>::new();
+        for (instruction, place) in &left.instructions {
+            lines.entry(instruction).or_default().extend(place.map(|(line, _)| line).filter(|&line| line > 0));
+        }
+        let name = if left.function.is_empty() { "(no name)" } else { &left.function };
+        let _ = write!(text, "{name} {file}");
+        let _ = match lines.values().flatten().min() {
+            Some(line) => writeln!(text, ":{line}"),
+            None => writeln!(text),
+        };
+        for (instruction, lines) in lines {
+            let lines: Vec<String> = lines.iter().map(u32::to_string).collect();
+            let _ = writeln!(text, "  {instruction}{}{}", if lines.is_empty() { "" } else { " on " }, lines.join(", "));
+        }
+    }
+    if text.is_empty() {
+        text.push_str("Machine code can run all functions of the program's modules.\n");
+    }
+    if library > 0 {
+        let _ = writeln!(text, "And {library} functions of Vela's own library need the interpreter.");
+    }
+    text
 }
 
 enum Action {

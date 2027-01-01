@@ -21,6 +21,8 @@ pub use vela_vm::{BigInt, Fault, Limits, Program, RunError, StackFrame, Stats, V
 
 pub use vela_front::{ENTRY, Gates, LoaderConfig, Options, TargetConfig, lint};
 pub use vela_vm::Value;
+#[cfg(feature = "jit")]
+pub use vela_vm::tier::LeftOut;
 
 #[cfg(feature = "cli")]
 #[doc(hidden)]

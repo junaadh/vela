@@ -35,6 +35,26 @@ fn built_in_modules_call_the_host_directly() {
     assert!(body.contains("call.host") && body.contains("vela:node/buffer.utf8Slice\" (r0, r1, r2)"), "{body}");
 }
 
+/// What machine code cannot run is named with its lines, and a function it can run is not.
+#[test]
+#[cfg(feature = "jit")]
+fn what_needs_the_interpreter_is_listed() {
+    let dir = std::env::temp_dir().join(format!("vela-dis-native-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("main.ts");
+    std::fs::write(&file, "function add(a: number, b: number) { return a + b; }\nfunction* each() {\n  yield add(1, 2);\n}\n[...each()];\n").unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_vela")).args(["dump", "native"]).arg(&file).output().unwrap();
+    // What is not looked at is not said to be fine.
+    let commonjs = dir.join("main.cjs");
+    std::fs::write(&commonjs, "function* each() { yield 1; }").unwrap();
+    let refused = std::process::Command::new(env!("CARGO_BIN_EXE_vela")).args(["dump", "native"]).arg(&commonjs).output().unwrap();
+    assert!(!refused.status.success() && refused.stdout.is_empty(), "{refused:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.lines().any(|line| line.starts_with("each ") && line.ends_with("main.ts:3")), "{text}");
+    assert!(!text.lines().any(|line| line.starts_with("add ")), "{text}");
+}
+
 #[test]
 fn conditions_make_no_booleans() {
     let text = bytecode(r#"function run(a, b) { if (a === b && !(typeof a === "string" || b == null) || a !== 5) { return 1; } a && b === a && run(b); return 2; }"#);
