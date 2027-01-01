@@ -22,6 +22,12 @@ pub struct Asked {
     /// Names that are free in the program (not declared in it), which may be globals, and
     /// those read as properties of the global object.
     pub globals: BTreeSet<String>,
+    /// Every property name and string in the program's files: what it could read a global by
+    /// when it has the global object by another name.
+    pub names: BTreeSet<String>,
+    /// Whether the `this` of a sloppy function is used, which is the global object in a plain
+    /// call.
+    pub loose_this: bool,
     /// Why it could ask for anything. Empty when it is all known.
     pub unknown: Vec<Unknown>,
 }
@@ -291,6 +297,8 @@ impl Walk<'_> {
                     return unread(&mut self.asked);
                 }
             }
+            let strict = !commonjs || module.body.first().and_then(ast::ModuleItem::as_stmt).is_some_and(is_use_strict);
+            module.visit_with(&mut Names::new(&mut self.asked, !strict));
             let mut reader = Reader {
                 walk: self,
                 path,
@@ -345,6 +353,129 @@ impl VisitMut for Ambient {
     fn visit_mut_stmts(&mut self, statements: &mut Vec<ast::Stmt>) {
         statements.retain(|statement| !Self::declares(statement));
         statements.visit_mut_children_with(self);
+    }
+}
+
+/// Whether `statement` is a "use strict" directive.
+fn is_use_strict(statement: &ast::Stmt) -> bool {
+    matches!(statement, ast::Stmt::Expr(statement) if matches!(&*statement.expr, ast::Expr::Lit(ast::Lit::Str(text)) if text.value.as_str() == Some("use strict")))
+}
+
+/// Finds [Asked::names] and [Asked::loose_this].
+struct Names<'a> {
+    asked: &'a mut Asked,
+    sloppy: bool,
+    /// Whether `this` is the global object if the function around it is called as a plain one.
+    loose: bool,
+    /// The function visited next is a property's value, and called on its object.
+    method: bool,
+}
+
+impl<'a> Names<'a> {
+    fn new(asked: &'a mut Asked, sloppy: bool) -> Self {
+        // At the top of a file `this` is what it exports.
+        Names { asked, sloppy, loose: false, method: false }
+    }
+
+    fn name(&mut self, name: &str) {
+        if !self.asked.names.contains(name) {
+            self.asked.names.insert(name.to_owned());
+        }
+    }
+
+    /// Visits what has a `this` of its own.
+    fn own_this(&mut self, loose: bool, visit: impl FnOnce(&mut Self)) {
+        let outer = std::mem::replace(&mut self.loose, loose);
+        visit(self);
+        self.loose = outer;
+    }
+
+    /// Visits the value of a property, or what one is assigned.
+    fn property(&mut self, value: &ast::Expr) {
+        self.method = matches!(unwrapped(value), ast::Expr::Fn(_));
+        value.visit_with(self);
+    }
+}
+
+impl Visit for Names<'_> {
+    fn visit_ident_name(&mut self, name: &ast::IdentName) {
+        self.name(&name.sym);
+    }
+
+    fn visit_str(&mut self, text: &ast::Str) {
+        if let Some(text) = text.value.as_str() {
+            self.name(text);
+        }
+    }
+
+    fn visit_tpl_element(&mut self, element: &ast::TplElement) {
+        if let Some(text) = element.cooked.as_ref().and_then(|text| text.as_str()) {
+            self.name(text);
+        }
+    }
+
+    fn visit_assign_pat_prop(&mut self, prop: &ast::AssignPatProp) {
+        self.name(&prop.key.sym);
+        prop.visit_children_with(self);
+    }
+
+    fn visit_function(&mut self, function: &ast::Function) {
+        let method = std::mem::take(&mut self.method);
+        let strict = function.body.as_ref().and_then(|body| body.stmts.first()).is_some_and(is_use_strict);
+        let sloppy = self.sloppy && !strict;
+        let outer = std::mem::replace(&mut self.sloppy, sloppy);
+        self.own_this(sloppy && !method, |names| function.visit_children_with(names));
+        self.sloppy = outer;
+    }
+
+    fn visit_class(&mut self, class: &ast::Class) {
+        let outer = std::mem::replace(&mut self.sloppy, false);
+        self.own_this(false, |names| class.visit_children_with(names));
+        self.sloppy = outer;
+    }
+
+    fn visit_getter_prop(&mut self, prop: &ast::GetterProp) {
+        self.own_this(false, |names| prop.visit_children_with(names));
+    }
+
+    fn visit_setter_prop(&mut self, prop: &ast::SetterProp) {
+        self.own_this(false, |names| prop.visit_children_with(names));
+    }
+
+    fn visit_method_prop(&mut self, prop: &ast::MethodProp) {
+        prop.key.visit_with(self);
+        self.method = true;
+        prop.function.visit_with(self);
+    }
+
+    fn visit_key_value_prop(&mut self, prop: &ast::KeyValueProp) {
+        prop.key.visit_with(self);
+        self.property(&prop.value);
+    }
+
+    fn visit_assign_expr(&mut self, assign: &ast::AssignExpr) {
+        assign.left.visit_with(self);
+        if matches!(assign.left, ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(_))) {
+            self.property(&assign.right);
+        } else {
+            assign.right.visit_with(self);
+        }
+    }
+
+    fn visit_member_expr(&mut self, member: &ast::MemberExpr) {
+        // A property of `this` named where it is read is among the names.
+        let named = match &member.prop {
+            ast::MemberProp::Computed(computed) => matches!(unwrapped(&computed.expr), ast::Expr::Lit(_)),
+            _ => true,
+        };
+        if !(named && matches!(unwrapped(&member.obj), ast::Expr::This(_))) {
+            member.obj.visit_with(self);
+        }
+        member.prop.visit_with(self);
+    }
+
+    fn visit_this_expr(&mut self, _: &ast::ThisExpr) {
+        self.asked.loose_this |= self.loose;
     }
 }
 
@@ -1171,6 +1302,7 @@ impl Reader<'_, '_> {
             Mark::new(),
             false,
         ));
+        script.visit_with(&mut Names::new(&mut self.walk.asked, true));
         let at = self.at.replace(self.at.unwrap_or((0, span.lo.0.max(1) as usize)));
         script.visit_with(self);
         self.at = at;

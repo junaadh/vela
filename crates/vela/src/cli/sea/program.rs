@@ -128,6 +128,22 @@ fn refuses_code_from_text(options: &[String]) -> bool {
     said.unwrap_or(false)
 }
 
+/// What the options an application runs with mean for which of the library it can reach.
+#[cfg(feature = "jit")]
+struct Given {
+    /// An option that loads a module before the program.
+    loads: Option<&'static str>,
+    frozen: bool,
+}
+
+#[cfg(feature = "jit")]
+fn given(options: &[String]) -> Result<Given, Error> {
+    let matches = crate::cli::direct_parser().try_get_matches_from(options)?;
+    let has = |id: &str| matches.value_source(id) == Some(clap::parser::ValueSource::CommandLine);
+    let loads = [("require", "--require"), ("import", "--import"), ("experimental_loader", "--experimental-loader")];
+    Ok(Given { loads: loads.into_iter().find(|&(id, _)| has(id)).map(|(_, option)| option), frozen: has("frozen_intrinsics") })
+}
+
 /// What is at a path, all links resolved.
 enum Item {
     File,
@@ -221,7 +237,16 @@ pub fn compile(program: &Program, mut options: Vec<String>, style: Style) -> Res
     let options = application_options(options, program.refuses_code());
 
     let mut rt = Rt::new();
-    let loader = LoaderConfig { conditions: program.conditions.clone(), option_constants: program.constant_options, functions_ahead, ..Default::default() };
+    let mut loader = LoaderConfig { conditions: program.conditions.clone(), option_constants: program.constant_options, functions_ahead, ..Default::default() };
+    // What the options say of how it starts: `--node-options` takes none that start it otherwise.
+    #[cfg(feature = "jit")]
+    if program.native == Some(Native::Only) {
+        let said = given(&options)?;
+        if let Some(option) = said.loads {
+            return Err(format!("--native=only: {} is not built, as it runs with {option}, whose modules are not looked at", output.display()).into());
+        }
+        loader.frozen_intrinsics = said.frozen;
+    }
     rt.set_loader(loader.clone());
     let main = std::path::absolute(main)?;
     let graph = rt.graph(&main, &program.include)?;
@@ -387,6 +412,16 @@ mod tests {
         assert!(refuses_code_from_text(&options(&[allow, refuse])));
         assert!(!refuses_code_from_text(&options(&[refuse, allow])));
         assert!(!refuses_code_from_text(&[]));
+    }
+
+    #[test]
+    fn what_the_options_mean_for_the_library() {
+        let said = |options: &[&str]| given(&options.iter().map(|option| option.to_string()).collect::<Vec<_>>()).unwrap();
+        assert!(said(&["--no-warnings"]).loads.is_none() && !said(&["--no-warnings"]).frozen);
+        assert!(said(&["--frozen-intrinsics"]).frozen);
+        for option in ["--require=./a.js", "--import=./a.mjs", "--experimental-loader=./a.mjs"] {
+            assert!(said(&[option]).loads.is_some_and(|name| option.starts_with(name)), "{option}");
+        }
     }
 
     #[test]

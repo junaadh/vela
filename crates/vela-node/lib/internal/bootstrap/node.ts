@@ -431,20 +431,28 @@ defineValue('constrainedMemory', function constrainedMemory(): number {
   return 0;
 });
 defineValue('resourceUsage', resourceUsage);
+// What a global that is an accessor loads, under its name, so that a program that never reads it
+// is without all that (crates/vela-ir/src/reach.rs).
+const globalLoads = { __proto__: null } as unknown as Record<string, () => unknown>;
+function defineGlobalLoad(name: string, load: () => unknown): void {
+  globalLoads[name] = load;
+}
+
 // Node's deprecated `process.binding` (realm.js). Vela has no C++ bindings: only
 // `constants`, which packages still read, made of the public modules' constants. Any other
 // name throws what Node throws for a binding it does not have.
 let constantsBinding: object | undefined;
+defineGlobalLoad('binding', () => ({
+  __proto__: null,
+  os: require('node:os').constants,
+  fs: require('node:fs').constants,
+  crypto: (require('node:crypto') as { constants: object }).constants,
+  zlib: (require('node:zlib') as { constants: object }).constants,
+}));
 defineValue('binding', function binding(module: unknown): object {
   module = String(module);
   if (module === 'constants') {
-    return constantsBinding ??= {
-      __proto__: null,
-      os: require('node:os').constants,
-      fs: require('node:fs').constants,
-      crypto: (require('node:crypto') as { constants: object }).constants,
-      zlib: (require('node:zlib') as { constants: object }).constants,
-    };
+    return constantsBinding ??= globalLoads.binding() as object;
   }
   throw new Error(`No such module: ${module}`);
 });
@@ -1191,10 +1199,11 @@ defineLazyProperties(
   // and setter `set performance`.
   let loaded = false;
   let current: unknown;
+  defineGlobalLoad('performance', () => (require('node:perf_hooks') as { performance: unknown }).performance);
   const accessors = {
     get(): unknown {
       if (!loaded) {
-        current = (require('node:perf_hooks') as { performance: unknown }).performance;
+        current = globalLoads.performance();
         loaded = true;
       }
       return current;
@@ -1219,10 +1228,11 @@ defineLazyProperties(globalThis, () => require('node:internal/fetch') as object,
   // Node's `crypto` is an accessor: enumerable, configurable, getter `get crypto`, no setter.
   let loaded = false;
   let current: unknown;
+  defineGlobalLoad('crypto', () => (require('node:crypto') as { crypto: unknown }).crypto);
   const getter = {
     get(): unknown {
       if (!loaded) {
-        current = (require('node:crypto') as { crypto: unknown }).crypto;
+        current = globalLoads.crypto();
         loaded = true;
       }
       return current;
@@ -1241,10 +1251,11 @@ if (getOptionValue('--experimental-global-navigator') !== false && getOptionValu
   // Node's `navigator` is an accessor: enumerable, configurable, getter `get navigator`, no setter.
   let loaded = false;
   let current: unknown;
+  defineGlobalLoad('navigator', () => (require('node:internal/navigator') as { navigator: unknown }).navigator);
   const getter = {
     get(): unknown {
       if (!loaded) {
-        current = (require('node:internal/navigator') as { navigator: unknown }).navigator;
+        current = globalLoads.navigator();
         loaded = true;
       }
       return current;
@@ -1265,10 +1276,11 @@ if (getOptionValue('--experimental-webstorage') !== false && getOptionValue('--n
   defineLazyProperties(globalThis, () => require('node:internal/webstorage') as object, ['Storage'], false);
   let replaced = false;
   let session: unknown;
+  defineGlobalLoad('sessionStorage', () => (require('node:internal/webstorage') as { sessionStorage: () => object }).sessionStorage());
   const accessors = {
     get(): unknown {
       if (replaced) return session;
-      return (require('node:internal/webstorage') as { sessionStorage: () => object }).sessionStorage();
+      return globalLoads.sessionStorage();
     },
     set(value: unknown): void {
       session = value;
@@ -1522,8 +1534,47 @@ if (getOptionValue('--pending-deprecation')) {
   });
 }
 
+// What a program runs besides its main file, by how it starts: each under the name that what finds
+// the functions a program can run knows it by (crates/vela-ir/src/reach.rs). One that cannot
+// happen is left out with all it loads, so what only one start needs is loaded there.
+const starts: Record<string, () => void> = { __proto__: null } as unknown as Record<string, () => void>;
+function defineStart(name: string, run: () => void): void {
+  starts[name] = run;
+}
+defineStart('repl', () => {
+  require('node:internal/main/repl');
+});
+defineStart('embedding', () => {
+  require('node:internal/main/embedding');
+});
+defineStart('check', () => {
+  require('node:internal/main/check_syntax');
+});
+defineStart('test', () => {
+  require('node:internal/main/test_runner');
+});
+defineStart('bench', () => {
+  require('node:internal/main/bench_runner');
+});
+// The worker of `module.register`'s hooks.
+defineStart('hooks', () => {
+  const { workerData, parentPort } = require('node:internal/worker') as typeof import('node:internal/worker');
+  const { setupModuleWorker } = require('node:internal/modules/esm/worker') as typeof import('node:internal/modules/esm/worker');
+  setupModuleWorker(workerData as { lock: SharedArrayBuffer }, parentPort as NonNullable<typeof parentPort>);
+});
+defineStart('webWorker', () => {
+  (require('node:internal/webworker') as typeof import('node:internal/webworker')).startWebWorker();
+});
+// `-e`, `-p` and stdin.
+defineStart('evaluated', () => {
+  require('node:internal/main/eval_string');
+});
+defineStart('frozenIntrinsics', () => {
+  (require('node:internal/util') as typeof import('node:internal/util')).emitExperimentalWarning('Frozen intristics');
+  (require('node:internal/freeze_intrinsics') as typeof import('node:internal/freeze_intrinsics')).default();
+});
 // Node's `internal/main/eval_string.js`: `-e` and `-p` see built-in modules as globals.
-if (typeof process._eval === 'string') {
+defineStart('evalGlobals', () => {
   const { Module, builtinModules } = require('node:module') as {
     Module: new (id: string) => { require(id: string): unknown };
     builtinModules: readonly string[];
@@ -1567,7 +1618,8 @@ if (typeof process._eval === 'string') {
       value: require('node:crypto'),
     });
   }
-}
+});
+if (typeof process._eval === 'string') starts.evalGlobals();
 
 // Node's process/pre_execution.js `initializePermission`.
 function initializePermission(): void {
@@ -1659,8 +1711,7 @@ function startMain(): void {
       writable: true,
       value: function velaFreezeIntrinsics(): void {
         ReflectDeleteProperty(globalThis, '__velaFreezeIntrinsics');
-        (require('node:internal/util') as typeof import('node:internal/util')).emitExperimentalWarning('Frozen intristics');
-        (require('node:internal/freeze_intrinsics') as typeof import('node:internal/freeze_intrinsics')).default();
+        starts.frozenIntrinsics();
       },
     });
   }
@@ -1684,25 +1735,22 @@ function startMain(): void {
       writable: true,
       value: function velaRunMain(): void {
         ReflectDeleteProperty(globalThis, '__velaRunMain');
-        if (getOptionValue('--interactive') === true) {
-          require('node:internal/main/repl');
-        }
+        // Node's workers start no REPL, whatever their options say.
+        if (getOptionValue('--interactive') === true && told.__VELA_WORKER_THREAD_ID === undefined) starts.repl();
         if (getOptionValue('--vela-embedded') === true) {
-          require('node:internal/main/embedding');
+          starts.embedding();
         } else if (getOptionValue('--check') === true) {
-          require('node:internal/main/check_syntax');
+          starts.check();
         } else if (testing) {
-          require('node:internal/main/test_runner');
+          starts.test();
         } else if (benching) {
-          require('node:internal/main/bench_runner');
+          starts.bench();
         } else if (told.__VELA_HOOKS_WORKER !== undefined) {
-          const { workerData, parentPort } = require('node:internal/worker') as typeof import('node:internal/worker');
-          const { setupModuleWorker } = require('node:internal/modules/esm/worker') as typeof import('node:internal/modules/esm/worker');
-          setupModuleWorker(workerData as { lock: SharedArrayBuffer }, parentPort as NonNullable<typeof parentPort>);
+          starts.hooks();
         } else if (told.__VELA_WEB_WORKER !== undefined) {
-          (require('node:internal/webworker') as typeof import('node:internal/webworker')).startWebWorker();
+          starts.webWorker();
         } else {
-          require('node:internal/main/eval_string');
+          starts.evaluated();
         }
       },
     });

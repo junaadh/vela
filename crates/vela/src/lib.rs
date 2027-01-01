@@ -818,9 +818,23 @@ impl Rt {
         let (main, _) = graph.modules.first().ok_or("the program has no modules")?;
         let module = self.compile(main)?.into_module();
         let asked = vela_front::asked::asked(graph, &self.loader_config());
+        use vela_ir::reach::Start;
+        let globals: std::collections::BTreeSet<String> = asked.globals.union(&asked.names).cloned().collect();
+        let globals_known = !asked.any_global() && !asked.loose_this;
+        // A child process and `process.execve` start this program again with options of their own.
+        let again = asked.any_module() || ["node:child_process", "node:cluster"].iter().any(|&name| asked.modules.contains(name)) || globals.contains("execve");
+        let mut starts = Vec::new();
+        // A worker runs code, with options of its own as well.
+        if asked.modules.contains("node:worker_threads") || !globals_known || globals.contains("Worker") {
+            starts.extend([Start::Evaluated, Start::EvalGlobals, Start::WebWorker, Start::FrozenIntrinsics]);
+        }
+        if self.loader_config().frozen_intrinsics {
+            starts.push(Start::FrozenIntrinsics);
+        }
         let reached = vela_ir::reach::reachable(&module, &vela_ir::reach::Asked {
             modules: (!asked.any_module()).then_some(&asked.modules),
-            globals: (!asked.any_global()).then_some(&asked.globals),
+            globals: globals_known.then_some(&globals),
+            starts: (!again).then_some(&starts),
         });
         Ok(Reach { module, reached, asked })
     }

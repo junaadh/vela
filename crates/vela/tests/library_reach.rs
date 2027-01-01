@@ -38,6 +38,8 @@ const PROGRAMS: &[(&str, i32)] = &[
     ("runner.cjs", 1),
     ("commonjs.cjs", 0),
     ("typescript.ts", 0),
+    ("globals.cjs", 0),
+    ("starts.cjs", 0),
 ];
 
 fn fixtures() -> PathBuf {
@@ -54,12 +56,19 @@ fn vela() -> Command {
 /// What a run of `fixture` wrote to the file `VELA_RAN` names: a block of names for the program and
 /// one for each of its workers.
 fn blocks(fixture: &str) -> (Output, Vec<Vec<String>>) {
-    // Tests run side by side, and more than one runs the same program.
-    static RUNS: AtomicUsize = AtomicUsize::new(0);
-    let run = RUNS.fetch_add(1, Ordering::Relaxed);
-    let list = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ran-{}-{run}-{fixture}", std::process::id()));
+    let mut command = vela();
+    command.arg(fixture);
+    listed(command, fixture)
+}
+
+/// The same of `command`, which runs `fixture`.
+fn listed(mut command: Command, fixture: &str) -> (Output, Vec<Vec<String>>) {
+    // Tests run side by side, and each has a list of its own.
+    static LISTS: AtomicUsize = AtomicUsize::new(0);
+    let list = LISTS.fetch_add(1, Ordering::Relaxed);
+    let list = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ran-{}-{list}-{fixture}", std::process::id()));
     let _ = std::fs::remove_file(&list);
-    let output = vela().arg(fixture).env("VELA_RAN", &list).output().unwrap();
+    let output = command.env("VELA_RAN", &list).output().unwrap();
     let text = std::fs::read_to_string(&list).unwrap_or_else(|error| panic!("{fixture}: no list: {error}: {output:?}"));
     let _ = std::fs::remove_file(&list);
     let mut blocks = vec![Vec::new()];
@@ -118,6 +127,29 @@ fn what_ran_can_be_reached() {
         println!("{fixture}: {} ran, {} can, of {}; unknown: {:?}", ran.len(), can.len(), reach.module.functions.len(), reach.asked.unknown.iter().map(|unknown| (unknown.line, unknown.reason)).collect::<Vec<_>>());
         assert!(missed.is_empty(), "{fixture}: ran and is left out: {missed:?}");
     }
+}
+
+/// The same of the executable `vela build` makes of each program, which starts by its own way.
+#[test]
+fn what_ran_in_an_executable_can_be_reached() {
+    let executable = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("reach-{}", std::process::id()));
+    for &(fixture, code) in PROGRAMS {
+        let built = vela().args(["build", fixture, "--output"]).arg(&executable).output().unwrap();
+        assert!(built.status.success(), "{fixture}: {built:?}");
+        let mut command = Command::new(&executable);
+        command.current_dir(fixtures()).env_remove("NODE_OPTIONS");
+        let (output, blocks) = listed(command, fixture);
+        assert_eq!(output.status.code(), Some(code), "{fixture}: {output:?}");
+        let rt = vela::Rt::new();
+        let graph = rt.graph(&fixtures().join(fixture), &[]).unwrap();
+        let reach = rt.reach(&graph).unwrap();
+        let can: HashSet<&str> = reach.module.functions.iter().enumerate().filter(|&(at, _)| reach.reached.contains(at)).map(|(_, function)| function.name.as_str()).collect();
+        let ran: BTreeSet<&String> = blocks.iter().flatten().collect();
+        assert!(ran.len() > 100, "{fixture}: {}", ran.len());
+        let missed: Vec<&&String> = ran.iter().filter(|name| !can.contains(name.as_str())).collect();
+        assert!(missed.is_empty(), "{fixture}: ran in the executable and is left out: {missed:?}");
+    }
+    std::fs::remove_file(&executable).unwrap();
 }
 
 /// A worker adds a list of its own.

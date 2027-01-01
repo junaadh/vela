@@ -28,7 +28,7 @@ const NOTHING: &[&str] = &[];
 
 fn asked(module: &Module, modules: &[&str], globals: &[&str]) -> Vec<String> {
     let (modules, globals) = (set(modules), set(globals));
-    let reached = reachable(module, &Asked { modules: Some(&modules), globals: Some(&globals) });
+    let reached = reachable(module, &Asked { modules: Some(&modules), globals: Some(&globals), starts: Some(&[]) });
     names(module, &reached).into_iter().map(String::from).collect()
 }
 
@@ -109,9 +109,9 @@ fn lazy_entries_are_left_out_unless_asked_for() {
     assert_eq!(loaded(&module, NOTHING, &["File"]), ["L3:@init"]);
     assert_eq!(reachable(&module, &Asked::default()).len(), module.functions.len());
     let none = set(NOTHING);
-    let any_global = Asked { modules: Some(&none), globals: None };
+    let any_global = Asked { modules: Some(&none), globals: None, starts: Some(&[]) };
     assert!(names(&module, &reachable(&module, &any_global)).contains(&"L3:@init"));
-    let any_module = Asked { modules: None, globals: Some(&none) };
+    let any_module = Asked { modules: None, globals: Some(&none), starts: Some(&[]) };
     let reached = reachable(&module, &any_module);
     assert!(names(&module, &reached).contains(&"L2:@init") && !names(&module, &reached).contains(&"L3:@init"));
 }

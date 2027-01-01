@@ -3,14 +3,77 @@
 //! A program carries the whole of Vela's library, most of which it never asks for. This
 //! walks the IR from where a program starts and follows every function it can name. The
 //! only edges left out are the lazy entries of Node's bootstrap: the table of built-in
-//! modules that `require` reads, and the globals that load their module when first read.
+//! modules that `require` reads, the globals that load their module when first read, and
+//! what runs only for one way of starting (`defineStart`).
+//!
+//! In the program's own code any property name or string may read a global. Vela's library
+//! holds the names of all of them, so there only a read of the global object counts
+//! ([GlobalObject]); `crates/vela/tests/reach.rs` checks where the library passes it on.
 
-use crate::{Case, Function, Module, Op, Terminator};
+use crate::{Case, Function, Module, Op, Reg, Terminator};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::collections::BTreeSet;
 
 /// The file of Node's bootstrap, which holds the lazy entries.
 const BOOTSTRAP: &str = "node:internal/bootstrap/node";
+
+/// A way a program can start besides running its main file, as the bootstrap's `defineStart`
+/// names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Start {
+    /// The REPL of `-i`.
+    Repl,
+    /// An application of `--build-sea` that keeps no files.
+    Embedding,
+    /// `--check`.
+    Check,
+    /// `--test`.
+    Test,
+    /// `--bench`.
+    Bench,
+    /// The worker of the hooks of `module.register` and `--experimental-loader`.
+    Hooks,
+    /// A web worker.
+    WebWorker,
+    /// The code of `-e`, `-p`, stdin or a worker with `eval`.
+    Evaluated,
+    /// The built-in modules as globals for such code.
+    EvalGlobals,
+    /// `--frozen-intrinsics`.
+    FrozenIntrinsics,
+}
+
+impl Start {
+    /// All of them.
+    pub const ALL: [Start; 10] = [
+        Start::Repl,
+        Start::Embedding,
+        Start::Check,
+        Start::Test,
+        Start::Bench,
+        Start::Hooks,
+        Start::WebWorker,
+        Start::Evaluated,
+        Start::EvalGlobals,
+        Start::FrozenIntrinsics,
+    ];
+
+    /// The name the bootstrap defines it by.
+    fn name(self) -> &'static str {
+        match self {
+            Start::Repl => "repl",
+            Start::Embedding => "embedding",
+            Start::Check => "check",
+            Start::Test => "test",
+            Start::Bench => "bench",
+            Start::Hooks => "hooks",
+            Start::WebWorker => "webWorker",
+            Start::Evaluated => "evaluated",
+            Start::EvalGlobals => "evalGlobals",
+            Start::FrozenIntrinsics => "frozenIntrinsics",
+        }
+    }
+}
 
 /// What a program asks of the library by means the IR given does not show.
 ///
@@ -26,6 +89,9 @@ pub struct Asked<'a> {
     /// Names of globals the program reads; `None` when it could read any (`globalThis[name]`,
     /// or code made at run time).
     pub globals: Option<&'a BTreeSet<String>>,
+    /// The ways it can start besides by its main file; `None` when by any: it starts this
+    /// program again with options of its own, as `child_process.fork` does.
+    pub starts: Option<&'a [Start]>,
 }
 
 /// The functions that can run, by their index in [Module::functions].
@@ -33,6 +99,7 @@ pub struct Asked<'a> {
 pub struct Reached {
     functions: Vec<bool>,
     count: usize,
+    unread: BTreeSet<String>,
 }
 
 impl Reached {
@@ -46,6 +113,11 @@ impl Reached {
         self.count
     }
 
+    /// The lazy globals that are not read, and so load nothing.
+    pub fn unread_globals(&self) -> &BTreeSet<String> {
+        &self.unread
+    }
+
     /// Whether no function can run: the module is empty.
     pub fn is_empty(&self) -> bool {
         self.count == 0
@@ -57,6 +129,12 @@ impl Reached {
 fn of_library(name: &str) -> bool {
     let Some((unit, _)) = name.split_once(':') else { return false };
     unit.strip_prefix('L').is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Whether the function named `name` is of the program's own files (`0:open`), whose reads of
+/// globals load what is lazy.
+fn of_program(name: &str) -> bool {
+    name.split_once(':').is_some_and(|(unit, _)| !unit.is_empty() && unit.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Which functions of `module` can run when the program asks for no more than `asked`.
@@ -76,6 +154,7 @@ pub fn reachable(module: &Module, asked: &Asked) -> Reached {
         mentioned: HashSet::default(),
         lazy: HashMap::default(),
         stub: false,
+        global: GlobalObject::of(module),
     };
     for (index, function) in functions.iter().enumerate() {
         if function.name.starts_with('@') || !of_library(&function.name) {
@@ -93,7 +172,135 @@ pub fn reachable(module: &Module, asked: &Asked) -> Reached {
         reached.fill(true);
     }
     let count = reached.iter().filter(|&&is| is).count();
-    Reached { functions: reached, count }
+    let unread = walk.lazy.keys().map(|name| String::from_utf16_lossy(name)).collect();
+    Reached { functions: reached, count, unread }
+}
+
+/// Where the library and the prelude have the global object, to tell what they read of it.
+#[derive(Debug, Default)]
+pub struct GlobalObject {
+    /// The global slots that hold it, and so also the module variables it was put in.
+    slots: HashSet<u32>,
+    /// The slots of the prelude's functions that read a global by the name they are given: what
+    /// a name that nothing declares is, in a file of the library.
+    lookups: HashSet<u32>,
+}
+
+fn is_named(name: &[u16], text: &str) -> bool {
+    text.encode_utf16().eq(name.iter().copied())
+}
+
+impl GlobalObject {
+    pub fn of(module: &Module) -> Self {
+        let by_name: HashMap<&str, &Function> = module.functions.iter().map(|f| (f.name.as_str(), f)).collect();
+        let library: Vec<&Function> = module.functions.iter().filter(|f| !of_program(&f.name)).collect();
+        let mut found = GlobalObject::default();
+        for function in &library {
+            for block in &function.blocks {
+                let mut lookups = HashSet::default();
+                let mut gets = HashMap::default();
+                for instruction in &block.instructions {
+                    match &instruction.op {
+                        Op::Closure { function, .. } => {
+                            let named = by_name.get(function.as_str()).map(|f| f.js_name.as_str());
+                            if matches!(named, Some("mainGlobalGet" | "mainGlobalTypeof")) {
+                                lookups.insert(instruction.dst);
+                            }
+                        }
+                        Op::GlobalGet(slot) => {
+                            gets.insert(instruction.dst, *slot);
+                        }
+                        Op::GlobalInit(slot, value) if lookups.contains(value) => {
+                            found.lookups.insert(*slot);
+                        }
+                        // `globalThis.x` is read through the global object.
+                        Op::GetProp(of, name) if is_named(name, "globalThis") => {
+                            found.slots.extend(gets.get(of));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        loop {
+            let before = found.slots.len();
+            for function in &library {
+                for (block, registers) in function.blocks.iter().zip(found.registers(function)) {
+                    for instruction in &block.instructions {
+                        if let Op::GlobalInit(slot, value) | Op::GlobalSet(slot, value) = &instruction.op
+                            && registers.contains(value)
+                        {
+                            found.slots.insert(*slot);
+                        }
+                    }
+                }
+            }
+            if before == found.slots.len() {
+                return found;
+            }
+        }
+    }
+
+    /// The registers of each block of `function` that hold the global object.
+    pub fn registers(&self, function: &Function) -> Vec<HashSet<Reg>> {
+        let mut locals = HashSet::default();
+        loop {
+            let before = locals.len();
+            let blocks = function.blocks.iter().map(|block| {
+                let mut global = HashSet::default();
+                for instruction in &block.instructions {
+                    let holds = match &instruction.op {
+                        Op::GlobalGet(slot) => self.slots.contains(slot),
+                        Op::GetProp(of, name) => is_named(name, "globalThis") || is_named(name, "global") && global.contains(of),
+                        Op::LocalGet(local) => locals.contains(local),
+                        Op::LocalInit(local, value) | Op::LocalSet(local, value) => {
+                            if global.contains(value) {
+                                locals.insert(*local);
+                            }
+                            false
+                        }
+                        _ => false,
+                    };
+                    if holds {
+                        global.insert(instruction.dst);
+                    }
+                }
+                global
+            });
+            let blocks: Vec<_> = blocks.collect();
+            if before == locals.len() {
+                return blocks;
+            }
+        }
+    }
+
+    /// The names `function` reads of the global object, where its text says which.
+    pub fn reads<'f>(&self, function: &'f Function) -> Vec<&'f [u16]> {
+        let mut reads = Vec::new();
+        for (block, global) in function.blocks.iter().zip(self.registers(function)) {
+            let mut strings: HashMap<Reg, &[u16]> = HashMap::default();
+            let mut lookups = HashSet::default();
+            for instruction in &block.instructions {
+                match &instruction.op {
+                    Op::ConstString(text) => {
+                        strings.insert(instruction.dst, text);
+                    }
+                    Op::GlobalGet(slot) if self.lookups.contains(slot) => {
+                        lookups.insert(instruction.dst);
+                    }
+                    Op::GetProp(of, name) if global.contains(of) => reads.push(name.as_slice()),
+                    Op::CallMethod { object, name, .. } if global.contains(object) => reads.push(name.as_slice()),
+                    Op::FreeGet { name, .. } => reads.push(name.as_slice()),
+                    Op::GetIndex(of, key) if global.contains(of) => reads.extend(strings.get(key).copied()),
+                    Op::CallValue { callee, args } if lookups.contains(callee) => {
+                        reads.extend(args.iter().filter_map(|arg| strings.get(arg).copied()));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        reads
+    }
 }
 
 struct Walk<'a> {
@@ -103,11 +310,12 @@ struct Walk<'a> {
     reached: Vec<bool>,
     /// Reached, and not yet scanned.
     left: Vec<usize>,
-    /// Strings and property names that reached code holds: it may read a global by one.
+    /// Strings and property names of the program: it may read a global by one.
     mentioned: HashSet<Vec<u16>>,
     /// Loaders of lazy globals not yet reached, by the name of each global they define.
     lazy: HashMap<Vec<u16>, Vec<usize>>,
     stub: bool,
+    global: GlobalObject,
 }
 
 impl<'a> Walk<'a> {
@@ -123,7 +331,7 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// Reached code holds `name`, so a lazy global of that name may be read.
+    /// The program holds `name`, so a lazy global of that name may be read.
     fn mention(&mut self, name: Vec<u16>) {
         if let Some(loaders) = self.lazy.remove(&name) {
             for index in loaders {
@@ -143,6 +351,14 @@ impl<'a> Walk<'a> {
         for name in names {
             self.lazy.entry(name).or_default().push(index);
         }
+    }
+
+    /// Whether the program can start as the bootstrap's start named `name` runs.
+    fn starts_as(&self, name: &[u16]) -> bool {
+        let Some(starts) = self.asked.starts else { return true };
+        let is = |start: &Start| start.name().encode_utf16().eq(name.iter().copied());
+        // One that is not a [Start] is not known to be left out.
+        starts.iter().any(is) || !Start::ALL.iter().any(is)
     }
 
     /// Whether the entry of the bootstrap's table under `key` is one the program can ask for.
@@ -169,6 +385,12 @@ impl<'a> Walk<'a> {
             })
     }
 
+    /// The `js_name` of the function named `function` if it is the bootstrap's own.
+    fn of_bootstrap(&self, function: &str) -> Option<&'a str> {
+        let function = &self.functions[*self.by_name.get(function)?];
+        (function.file == BOOTSTRAP).then_some(function.js_name.as_str())
+    }
+
     /// Whether `function` is the `defineLazyProperties` of `node:internal/util`.
     fn defines_lazy_properties(&self, function: &str) -> bool {
         self.by_name.get(function).is_some_and(|&index| {
@@ -181,7 +403,13 @@ impl<'a> Walk<'a> {
         if function.blocks.is_empty() {
             self.stub = true;
         }
+        if !of_program(&function.name) {
+            for name in self.global.reads(function) {
+                self.mention(name.to_vec());
+            }
+        }
         let bootstrap = function.file == BOOTSTRAP;
+        let program = of_program(&function.name);
         for block in &function.blocks {
             // What the block's registers hold, as far as the lazy entries need it. Registers
             // are local to a block, so one passed on to another is followed as any other.
@@ -189,8 +417,6 @@ impl<'a> Walk<'a> {
             let mut strings: HashMap<_, &'a [u16]> = HashMap::default();
             let mut arrays: HashMap<_, &'a [_]> = HashMap::default();
             let mut global_this = HashSet::default();
-            // Strings that only name what a lazy entry defines: no read of it.
-            let mut defined = HashSet::default();
             for instruction in &block.instructions {
                 let dst = instruction.dst;
                 match &instruction.op {
@@ -211,8 +437,28 @@ impl<'a> Walk<'a> {
                             && self.defines_lazy_properties(function)
                             && let Some(load) = closures.remove(load)
                         {
-                            defined.extend(items.iter().copied());
                             self.lazy_global(load, names.into_iter().map(<[u16]>::to_vec).collect());
+                        }
+                        // `defineGlobalLoad(name, load)` and `defineStart(name, run)`.
+                        if bootstrap
+                            && let [name, entry] = args.as_slice()
+                            && let Some(&name) = strings.get(name)
+                        {
+                            match self.of_bootstrap(function) {
+                                Some("defineGlobalLoad") => {
+                                    if let Some(load) = closures.remove(entry) {
+                                        self.lazy_global(load, vec![name.to_vec()]);
+                                    }
+                                }
+                                Some("defineStart") => {
+                                    if let Some(run) = closures.remove(entry)
+                                        && self.starts_as(name)
+                                    {
+                                        self.follow(run);
+                                    }
+                                }
+                                _ => {}
+                            }
                         }
                     }
                     Op::DefineProp(_, key, value) => {
@@ -236,12 +482,18 @@ impl<'a> Walk<'a> {
                         if name.iter().copied().eq("globalThis".encode_utf16()) {
                             global_this.insert(dst);
                         }
-                        self.mention(name.clone());
+                        if program {
+                            self.mention(name.clone());
+                        }
                     }
                     Op::CallMethod { name, .. }
                     | Op::CallMethodSpread { name, .. }
                     | Op::FreeGet { name, .. }
-                    | Op::WithHas(_, name) => self.mention(name.clone()),
+                    | Op::WithHas(_, name) => {
+                        if program {
+                            self.mention(name.clone());
+                        }
+                    }
                     // Every other op names no function and reads no property by name. There
                     // is no wildcard, so that a new op has to be put in one place or another.
                     Op::ConstNumber(_)
@@ -328,10 +580,11 @@ impl<'a> Walk<'a> {
             for function in closures.into_values() {
                 self.follow(function);
             }
-            for (dst, text) in strings {
-                if !defined.contains(&dst) {
-                    self.mention(text.to_vec());
-                }
+            if !program {
+                continue;
+            }
+            for text in strings.into_values() {
+                self.mention(text.to_vec());
             }
             if let Terminator::Switch { cases, .. } = &block.terminator {
                 for (case, _) in cases {
