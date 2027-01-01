@@ -728,8 +728,9 @@ impl Rt {
         }
     }
 
-    /// The machine code of the loops in the programs whose main files are `roots`, and how many
-    /// loops that is. What Vela's own library loops over is not in it.
+    /// The machine code of the functions and loops in the programs whose main files are `roots`, or
+    /// that load them with `require`, and how many that is. What is of Vela's own library is not in
+    /// it.
     #[cfg(feature = "jit")]
     pub fn embeddable_native(&self, roots: &[PathBuf]) -> Option<(Vec<u8>, usize)> {
         let mut regions = Vec::new();
@@ -739,7 +740,25 @@ impl Rt {
                 regions.extend(program.regions());
             }
         }
+        regions.extend(self.required_regions(roots).unwrap_or_default());
         vela_jit::Archive::build(&regions)
+    }
+
+    /// What can be compiled of the CommonJS files `paths`, as a program that runs loads them.
+    #[cfg(feature = "jit")]
+    fn required_regions(&self, paths: &[PathBuf]) -> Result<Vec<vela_vm::tier::Region>, Error> {
+        // They are loaded beside a program that is running.
+        let program = self.load_source("vela-build.mjs", "")?;
+        drop(self.start(&program)?);
+        let loader = self.runtime_loader.borrow();
+        let mut regions = Vec::new();
+        for path in paths {
+            // One that is a module, or does not compile, is no such file.
+            let Ok(Some(made)) = vela_front::lint::repl::required(path, &loader) else { continue };
+            let found = self.vm()?.regions_of_loaded(&program, &self.host, made.module, made.prelude_globals, made.late, made.shares);
+            regions.extend(found.into_iter().flatten());
+        }
+        Ok(regions)
     }
 
     /// `vela:eval`, which compiles and evaluates JavaScript source at runtime (`eval`, `Function`,

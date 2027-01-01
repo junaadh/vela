@@ -29,6 +29,8 @@ impl Worker {
             let mut codegen = Codegen::new(Processor::This);
             // Nobody waits for them when the program is over by now.
             let _ = give_stubs.send(codegen.as_mut().and_then(Codegen::stubs));
+            // Asked again, there are none.
+            drop(give_stubs);
             for (asked, region) in asked {
                 let code = codegen.as_mut().and_then(|codegen| codegen.compile(&region, None));
                 if give.send((asked, region, code)).is_err() {

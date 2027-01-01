@@ -235,8 +235,8 @@ fn collections_see_what_compiled_calls_hold() {
     same_calls(source).unwrap();
 }
 
-/// Against what Node gives: loops of numbers, those over arrays and objects of every kind, and
-/// functions that call each other.
+/// Against what Node gives: loops of numbers, those over arrays and objects of every kind,
+/// functions that call each other, and one operation each on values of every kind.
 #[cfg(all(feature = "cli", feature = "node"))]
 #[test]
 fn random_programs_give_what_node_gives() {
@@ -244,6 +244,7 @@ fn random_programs_give_what_node_gives() {
         ("tests/fixtures/jit_loops.cjs", include_str!("fixtures/jit_loops.txt")),
         ("tests/fixtures/jit_heap.cjs", include_str!("fixtures/jit_heap.txt")),
         ("tests/fixtures/jit_calls.cjs", include_str!("fixtures/jit_calls.txt")),
+        ("tests/fixtures/jit_values.cjs", include_str!("fixtures/jit_values.txt")),
     ];
     for (fixture, expected) in fixtures {
         // Programs of functions do more each.

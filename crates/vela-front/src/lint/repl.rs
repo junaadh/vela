@@ -603,13 +603,18 @@ impl EvalLoader {
     }
 }
 
+/// The CommonJS file at `path` as `require` compiles it. `None` when it cannot be read.
+pub fn required(path: &Path, eval: &EvalLoader) -> Result<Option<Evaluated>> {
+    let Ok(text) = crate::files::read_to_string(path) else { return Ok(None) };
+    let typescript = path.extension().is_some_and(|extension| extension == "ts" || extension == "cts" || extension == "tsx");
+    let format = if typescript { crate::hooked::Format::CommonJsTypescript } else { crate::hooked::Format::CommonJs };
+    eval.with_format(format, || compile_eval(path, &text, eval, true)).map(Some)
+}
+
 /// Compiles all of the CommonJS file at `path` as `require` loads it, the functions that would wait
 /// for a call too: for the cache to have it.
 pub fn compile_required(path: &Path, eval: &EvalLoader) -> Result<()> {
-    let Ok(text) = crate::files::read_to_string(path) else { return Ok(()) };
-    let typescript = path.extension().is_some_and(|extension| extension == "ts" || extension == "cts" || extension == "tsx");
-    let format = if typescript { crate::hooked::Format::CommonJsTypescript } else { crate::hooked::Format::CommonJs };
-    let made = eval.with_format(format, || compile_eval(path, &text, eval, true))?;
+    let Some(made) = required(path, eval)? else { return Ok(()) };
     let Some(mut late) = made.late else { return Ok(()) };
     let stubs = |functions: &[vela_ir::Function]| functions.iter().filter(|function| function.blocks.is_empty()).map(|function| function.name.clone()).collect::<Vec<_>>();
     let mut left = stubs(&made.module.functions);

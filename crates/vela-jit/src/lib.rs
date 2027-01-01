@@ -13,7 +13,7 @@ mod stubs;
 mod worker;
 mod webs;
 
-pub use archive::Archive;
+pub use archive::{Archive, name_of, stamp};
 
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_codegen::{Context, control::ControlPlane, isa::OwnedTargetIsa};
@@ -196,6 +196,22 @@ impl Compiler for Jit {
         // SAFETY: the code is this region's, and `lower` makes what `Native::new` asks for.
         // Moving `code` leaves its mapping where it is.
         Some(unsafe { Native::new(entry, Box::new(code)) })
+    }
+
+    fn has_ahead(&self) -> bool {
+        self.archive.is_some()
+    }
+
+    fn ahead(&mut self, region: &Region) -> Option<Native> {
+        let archive = self.archive.as_ref()?;
+        let (code, kept) = archive.placed(region)?;
+        if self.stubs.is_none() {
+            self.stubs = Stubs::new(archive.stubs()?).map(Arc::new);
+        }
+        let stubs = self.stubs.clone()?;
+        // SAFETY: the archive has the code of this region, a function, there (see `Archive::read`
+        // and `Archive::of_parts`), for as long as what is kept.
+        Some(unsafe { Native::of_function(stubs.places.as_ptr(), code, Box::new((kept, stubs))) })
     }
 
     fn ask(&mut self, asked: Asked, region: Region, now: bool) {

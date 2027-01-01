@@ -16,7 +16,7 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable as Va
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::mem::offset_of;
 use crate::functions::Whole;
-use vela_vm::tier::orders::{EQUAL, GREATER, LESS, STRICT};
+use vela_vm::tier::orders::{EQUAL, GREATER, LESS, LOOSE, STRICT};
 use vela_vm::tier::{Arith, Bitwise, Context, Kind, Op, Operand, Variable, bits, layout, leaves, refuels};
 
 /// From here on ToInt32 of a number is not a conversion to `i64`, cut.
@@ -725,11 +725,11 @@ impl Lower<'_> {
 
     /// Goes to `yes` when `a` and `c` are in one of `orders`, else to `no`.
     pub(crate) fn order(&mut self, orders: u8, a: Operand, c: Operand, leave: Block, yes: Block, no: Block) {
-        let strict = orders & STRICT != 0;
-        let orders = orders & !STRICT;
+        let equal = orders & (STRICT | LOOSE);
+        let orders = orders & !(STRICT | LOOSE);
         let (a, c) = (self.numeric(a), self.numeric(c));
         if self.whole.is_some() {
-            return self.order_of_values(orders, strict, a, c, leave, yes, no);
+            return self.order_of_values(orders, equal, a, c, leave, yes, no);
         }
         let (ints, reals) = conditions(orders);
         if !matches!((a, c), (Side::Float(_), _) | (_, Side::Float(_))) {
@@ -849,7 +849,7 @@ impl Lower<'_> {
                 self.b.ins().brif(place, end, &[], leave, &[]);
                 self.b.switch_to_block(on);
             }
-            Op::ArrayLength { dst, array } if self.whole.is_some() => self.length(dst, array, leave),
+            Op::ArrayLength { dst, array } if self.whole.is_some() => self.length(dst, array, None, leave),
             Op::ArrayLength { dst, array } => {
                 let record = self.record(array, false, leave);
                 let len = self.field(record, layout::ARRAY_LEN);
@@ -866,7 +866,7 @@ impl Lower<'_> {
                 let value = self.find(object, site, crate::stubs::Stub::Property, leave);
                 self.set(dst, Side::Boxed(value));
             }
-            Op::SetProperty { object, site, src } if self.whole.is_some() => self.put(object, site, src, leave),
+            Op::SetProperty { object, site, src } if self.whole.is_some() => self.put(object, site, src, crate::stubs::Stub::SetProperty, leave),
             Op::Property { dst, object, site } => {
                 let place = self.property(object, site, false, leave);
                 self.read(dst, place, bits::HOLE, leave);
@@ -965,10 +965,18 @@ impl Lower<'_> {
             | Op::Return { .. }
             | Op::ReturnIs { .. }
             | Op::Make { .. }
+            | Op::Given { .. }
+            | Op::Length { .. }
+            | Op::Free { .. }
             | Op::New { .. }
             | Op::Constructed { .. }
             | Op::SuperProperty { .. }
             | Op::PlainArray { .. }
+            | Op::Ask { .. }
+            | Op::DefineProperty { .. }
+            | Op::SwitchText { .. }
+            | Op::TryEnter { .. }
+            | Op::TryExit { .. }
             | Op::Leave => self.step_of_function(from, op),
         }
     }

@@ -3844,17 +3844,11 @@ handlers! {
         if !generator && !cx.vm.heap.is_builtin_next(next) {
             next!(pc + 1)
         }
+        let Some((read, done)) = cx.program.steps_over(pc) else { next!(pc + 1) };
         let at = |pc: usize| code.get(pc).map(std::cell::Cell::get);
-        let Some(Insn::CallThis { dst, .. }) = at(pc + 1) else { next!(pc + 1) };
-        let Some(Insn::GetPropBranch { .. }) = at(pc + 3) else { next!(pc + 1) };
-        let Some(Insn::Branch { on_true, on_false, .. }) = at(pc + 4) else { next!(pc + 1) };
-        let done = crate::load::target(pc + 4, on_true.into());
-        let read = crate::load::target(pc + 4, on_false.into());
-        let Some(Insn::GetProp { dst: value, .. } | Insn::GetPropGet { dst: value, .. }) = at(read) else { next!(pc + 1) };
-        // A branch backwards runs by itself: it spends a step.
-        if done <= pc || read <= pc {
+        let (Some(Insn::CallThis { dst, .. }), Some(Insn::GetProp { dst: value, .. } | Insn::GetPropGet { dst: value, .. })) = (at(pc + 1), at(read)) else {
             next!(pc + 1)
-        }
+        };
         if !generator {
             match cx.vm.heap.step_builtin(cx.program.pool(), iterator, next) {
                 Ok(Ok(Some(item))) => w!(value, item),
@@ -5123,6 +5117,10 @@ handlers! {
     Loop { at } => fn op_loop(code, pc, cx) {
         if cx.vm.runs_again(cx.base, pc) {
             slow!(op_run_again)
+        }
+        if at & crate::tier::ENTRY != 0 && at & crate::tier::FIRST != 0 {
+            cx.vm.first_run(cx.program, pc);
+            next!(pc)
         }
         if at & crate::tier::ENTRY != 0 {
             slow!(op_enter_code)

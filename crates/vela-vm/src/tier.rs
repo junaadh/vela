@@ -17,8 +17,8 @@
 
 mod functions;
 
-pub(crate) use functions::{ENTRY, Out};
-pub use functions::{ABOVE, Asked, Gave, Helpers, Shim, Way, helpers, layout_of_calls, left, ways};
+pub(crate) use functions::{ENTRY, FIRST, Out};
+pub use functions::{ABOVE, Asked, Gave, Helpers, LeftOut, Shim, Way, helpers, layout_of_calls, left, ways};
 
 use std::any::Any;
 use std::cell::{Cell, OnceCell, RefCell};
@@ -106,6 +106,8 @@ pub mod orders {
     pub const GREATER: u8 = super::order::GREATER as u8;
     /// With `EQUAL` alone, of a whole function: `===`, which has an answer for all values.
     pub const STRICT: u8 = 8;
+    /// The same, `==`: of all values but objects that are to be converted.
+    pub const LOOSE: u8 = 16;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -201,6 +203,12 @@ pub enum Op {
     Call { dst: u16, callee: Callee, args: u32, count: u16 },
     Return { src: u16 },
     ReturnIs { bits: u64 },
+    /// The `length` of an array or a string, or the property that `site` is for.
+    Length { dst: u16, object: u16, site: u32 },
+    /// A name nothing declares, by `site`.
+    Free { dst: u16, site: u32 },
+    /// One of [Region::values].
+    Given { dst: u16, at: u32 },
     /// A new value, with the `count` slots from `args` on in [Region::lists].
     Make { dst: u16, what: Make, args: u32, count: u16 },
     /// `new callee`, whose prototype is `proto`: this and the two instructions after it. The object
@@ -210,10 +218,52 @@ pub enum Op {
     Constructed { dst: u16, value: u16, object: u16 },
     /// `super.key`, of a method whose home object is `home`.
     SuperProperty { dst: u16, home: u16, key: u16 },
+    /// What the runtime answers without running JavaScript, of up to three slots.
+    Ask { what: Ask, dst: u16, a: u16, b: u16, c: u16 },
+    /// Defines the own property that `site` is for.
+    DefineProperty { object: u16, site: u32, src: u16 },
+    /// A `Switch` with strings: where the program's table `words` says, one of those in
+    /// [Region::switches], whose numbers are how far that is. `words`: its place in
+    /// [Region::values].
+    SwitchText { src: u16, table: u32, words: u32 },
+    /// From here on what is thrown goes to `target`, an entry, in `slot`; with `passes` it is
+    /// thrown on from there.
+    TryEnter { passes: bool, slot: u16, target: i32 },
+    /// Ends the last `count` of those.
+    TryExit { count: u16 },
     /// Whether an array is surely gone through by index.
     PlainArray { dst: u16, src: u16, strings: bool },
     /// Leaves the instruction to the interpreter.
     Leave,
+}
+
+/// What [Op::Ask] asks. The last two write, and give nothing for `dst`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum Ask {
+    TypeOf,
+    InstanceOf,
+    /// `a in b`.
+    Has,
+    PrivateGet,
+    /// Whether `for...in` over `a` still visits `b`; `c`: the deletions there were.
+    ForInStill,
+    /// Of a `for...of` over a `Set` or `Map`: where it goes on, and what is there.
+    WalkNext,
+    WalkItem,
+    IteratorMethod,
+    /// Adds `b` to array `a`, which it gives.
+    ArrayPush,
+    PrivateSet,
+    PrivateAdd,
+}
+
+impl Ask {
+    pub const COUNT: usize = Self::PrivateAdd as usize + 1;
+
+    pub fn writes(self) -> bool {
+        matches!(self, Self::PrivateSet | Self::PrivateAdd)
+    }
 }
 
 /// What [Op::Make] makes.
@@ -225,7 +275,7 @@ pub enum Make {
     Array,
     /// A captured variable's.
     Cell,
-    /// Of this function, which captures these cells.
+    /// Of the function whose number is this one of [Region::values], which captures these cells.
     Closure(u32),
 }
 
@@ -244,8 +294,8 @@ impl Make {
 /// What a call calls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Callee {
-    /// The function with these bits.
-    Known(u64),
+    /// The function that is this one of [Region::values].
+    Known(u32),
     Slot(u16),
     /// On `this`, when that is no construction.
     On { callee: u16, this: u16 },
@@ -276,6 +326,7 @@ impl Op {
                 | Op::JumpIs { .. }
                 | Op::JumpTest { .. }
                 | Op::Switch { .. }
+                | Op::SwitchText { .. }
                 | Op::Call { .. }
                 | Op::New { .. }
                 | Op::Return { .. }
@@ -319,9 +370,14 @@ impl Op {
             | Op::This { dst }
             | Op::Callee { dst }
             | Op::Make { dst, .. }
+            | Op::Given { dst, .. }
+            | Op::Length { dst, .. }
+            | Op::Free { dst, .. }
             | Op::Constructed { dst, .. }
             | Op::SuperProperty { dst, .. }
             | Op::PlainArray { dst, .. } => Some(dst),
+            Op::Ask { what, dst, .. } => (!what.writes()).then_some(dst),
+            Op::DefineProperty { .. } | Op::SwitchText { .. } | Op::TryEnter { .. } | Op::TryExit { .. } => None,
             // A call's is written when it returns.
             Op::Call { .. }
             | Op::New { .. }
@@ -354,12 +410,22 @@ impl Op {
         };
         let mut third = None;
         let (a, b) = match *self {
-            Op::Const { .. } | Op::Jump { .. } | Op::This { .. } | Op::Callee { .. } | Op::Call { .. } | Op::ReturnIs { .. } | Op::Make { .. } | Op::Leave => {
+            Op::Const { .. } | Op::Jump { .. } | Op::This { .. } | Op::Callee { .. } | Op::Call { .. } | Op::ReturnIs { .. } | Op::Make { .. } | Op::Given { .. } | Op::Free { .. } | Op::Leave => {
                 (None, None)
             }
+            Op::Length { object, .. } => (Some(object), None),
             Op::UnitAt { text, at, .. } => (Some(text), Some(at)),
             Op::JumpTest { src, .. } | Op::Switch { src, .. } | Op::Return { src } | Op::PlainArray { src, .. } => (Some(src), None),
             Op::New { proto, callee, .. } => (Some(proto), Some(callee)),
+            Op::Ask { a, b, c, .. } => {
+                third = Some(c);
+                (Some(a), Some(b))
+            }
+            Op::DefineProperty { object, src, .. } => (Some(object), Some(src)),
+            Op::SwitchText { src, .. } => (Some(src), None),
+            // The slot is written, by who throws.
+            Op::TryEnter { slot, .. } => (Some(slot), None),
+            Op::TryExit { .. } => (None, None),
             Op::Constructed { value, object, .. } => (Some(value), Some(object)),
             Op::SuperProperty { home, key, .. } => (Some(home), Some(key)),
             Op::Element { array, key, .. } | Op::Within { array, key, .. } => (Some(array), Some(key)),
@@ -408,10 +474,18 @@ impl Op {
             | Op::Return { .. }
             | Op::ReturnIs { .. }
             | Op::Make { .. }
+            | Op::Given { .. }
+            | Op::Length { .. }
+            | Op::Free { .. }
             | Op::New { .. }
             | Op::Constructed { .. }
             | Op::SuperProperty { .. }
             | Op::PlainArray { .. }
+            | Op::Ask { .. }
+            | Op::DefineProperty { .. }
+            | Op::SwitchText { .. }
+            | Op::TryEnter { .. }
+            | Op::TryExit { .. }
             | Op::Leave => unreachable!("only whole functions have it"),
             Op::Move { src, .. }
             | Op::Read { src, .. }
@@ -499,7 +573,7 @@ impl Op {
             Op::Callee { dst } => [27, dst.into(), 0, 0, 0, 0],
             Op::Call { dst, callee, args, count } => {
                 let (kind, a, b) = match callee {
-                    Callee::Known(bits) => (28, bits, 0),
+                    Callee::Known(at) => (28, at.into(), 0),
                     Callee::Slot(slot) => (29, slot.into(), 0),
                     Callee::On { callee, this } => (30, callee.into(), this.into()),
                     Callee::Method { object, site } => (31, object.into(), site.into()),
@@ -511,6 +585,9 @@ impl Op {
             Op::Return { src } => [32, src.into(), 0, 0, 0, 0],
             Op::ReturnIs { bits } => [33, bits, 0, 0, 0, 0],
             Op::Leave => [34, 0, 0, 0, 0, 0],
+            Op::Length { dst, object, site } => [48, dst.into(), object.into(), site.into(), 0, 0],
+            Op::Free { dst, site } => [49, dst.into(), site.into(), 0, 0, 0],
+            Op::Given { dst, at } => [47, dst.into(), at.into(), 0, 0, 0],
             Op::Make { dst, what, args, count } => {
                 let (kind, func) = what.words();
                 [35, dst.into(), kind.into(), func.into(), args.into(), count.into()]
@@ -519,6 +596,11 @@ impl Op {
                 [36, u64::from(dst) << 32 | u64::from(proto), u64::from(callee) << 32 | u64::from(result), made.into(), args.into(), count.into()]
             }
             Op::Constructed { dst, value, object } => [37, dst.into(), value.into(), object.into(), 0, 0],
+            Op::Ask { what, dst, a, b, c } => [42, what as u64, dst.into(), a.into(), b.into(), c.into()],
+            Op::DefineProperty { object, site, src } => [43, object.into(), site.into(), src.into(), 0, 0],
+            Op::SwitchText { src, table, words } => [44, src.into(), table.into(), words.into(), 0, 0],
+            Op::TryEnter { passes, slot, target } => [45, passes.into(), slot.into(), place(target), 0, 0],
+            Op::TryExit { count } => [46, count.into(), 0, 0, 0, 0],
             Op::SuperProperty { dst, home, key } => [41, dst.into(), home.into(), key.into(), 0, 0],
             Op::PlainArray { dst, src, strings } => [38, dst.into(), src.into(), strings.into(), 0, 0],
         }
@@ -557,6 +639,9 @@ pub struct Region {
     /// The slots of its calls' arguments, and where its `Switch`es go.
     pub lists: Vec<u16>,
     pub switches: Vec<Cases>,
+    /// What it names that has another number each time the program's files are loaded: strings,
+    /// functions and tables. As with `globals`, the code gets them when it runs.
+    pub values: Vec<u64>,
 }
 
 /// A function's frame: its parameters, then the variables a call clears, the captured ones first.
@@ -633,6 +718,8 @@ impl Region {
         }
         if let Some(Frame { params, captures, cleared, slots, counting }) = self.function {
             let mut words = vec![params, captures, cleared, slots, counting.into(), self.entries.len() as u32, self.lists.len() as u32];
+            // Where each kind of its constants begins.
+            words.extend([self.sites.len(), self.globals.len(), self.values.len()].map(|len| len as u32));
             words.extend(self.entries.iter().map(|&place| place as u32));
             words.extend(self.lists.iter().map(|&slot| u32::from(slot)));
             for table in &self.switches {
@@ -706,15 +793,20 @@ struct Names<'a> {
     whole: bool,
     lists: Vec<u16>,
     switches: Vec<Cases>,
+    values: Vec<u64>,
 }
 
 impl<'a> Names<'a> {
     fn new(sites: &'a [Site]) -> Self {
-        Self { sites, globals: Vec::new(), used: Vec::new(), whole: false, lists: Vec::new(), switches: Vec::new() }
+        Self { sites, globals: Vec::new(), used: Vec::new(), whole: false, lists: Vec::new(), switches: Vec::new(), values: Vec::new() }
     }
 
     fn whole(sites: &'a [Site]) -> Self {
         Self { whole: true, ..Self::new(sites) }
+    }
+
+    fn value(&mut self, value: u64) -> u32 {
+        place_of(&mut self.values, value)
     }
 
     fn global(&mut self, cell: u32) -> Variable {
@@ -729,8 +821,8 @@ impl<'a> Names<'a> {
 }
 
 /// Where `item` is in `list`, at the end if it was not there.
-fn place_of(list: &mut Vec<u32>, item: u32) -> u32 {
-    let at = list.iter().position(|&known| known == item).unwrap_or_else(|| {
+fn place_of<T: PartialEq>(list: &mut Vec<T>, item: T) -> u32 {
+    let at = list.iter().position(|known| *known == item).unwrap_or_else(|| {
         list.push(item);
         list.len() - 1
     });
@@ -756,7 +848,7 @@ fn after(steps: &[Step], pc: usize, start: usize) -> Vec<usize> {
 /// code leaves to the interpreter.
 fn steps(program: &Program, pc: usize, start: usize, names: &mut Names) -> Option<Vec<Step>> {
     use Operand::{Int, Slot};
-    use orders::{EQUAL, GREATER, LESS, STRICT};
+    use orders::{EQUAL, GREATER, LESS, LOOSE, STRICT};
     let from = place(pc, start);
     let same = if names.whole { EQUAL | STRICT } else { EQUAL };
     let to = |offset: i16| place(target(pc, offset.into()), start);
@@ -789,7 +881,12 @@ fn steps(program: &Program, pc: usize, start: usize, names: &mut Names) -> Optio
         Insn::GetProp { dst, site } => {
             let (object, atom, site) = names.site(site)?;
             // An array's, as good as always.
-            if atom == crate::value::LENGTH { Op::ArrayLength { dst, array: object } } else { Op::Property { dst, object, site } }
+            match atom == crate::value::LENGTH {
+                // Of an array or a string, or a property like any other.
+                true if names.whole => Op::Length { dst, object, site },
+                true => Op::ArrayLength { dst, array: object },
+                false => Op::Property { dst, object, site },
+            }
         }
         Insn::SetProp { src, site } => {
             let (object, _, site) = names.site(site)?;
@@ -831,7 +928,7 @@ fn steps(program: &Program, pc: usize, start: usize, names: &mut Names) -> Optio
         Insn::Greater { dst, a, b } => order(GREATER, dst, a, b),
         Insn::GreaterEq { dst, a, b } => order(GREATER | EQUAL, dst, a, b),
         Insn::StrictEq { dst, a, b } => order(same, dst, a, b),
-        Insn::LooseEq { dst, a, b } => order(EQUAL, dst, a, b),
+        Insn::LooseEq { dst, a, b } => order(if names.whole { EQUAL | LOOSE } else { EQUAL }, dst, a, b),
         Insn::StrictEqImm { dst, a, imm } => Op::Order { orders: same, dst, a: Slot(a), b: Int(imm.into()) },
         Insn::Truthy { dst, src } => Op::Truthy { not: false, dst, src },
         Insn::Not { dst, src } => Op::Truthy { not: true, dst, src },
@@ -923,6 +1020,8 @@ pub struct Context {
     /// For the function being called: how many arguments it is given, and in the high half where
     /// its captured cells are.
     pub called_with: u64,
+    /// The `try`s under way.
+    pub handlers: *mut u8,
     /// What to call instead: a function, on what, and with how many arguments.
     pub again: [u64; 3],
     /// The code that all functions share.
@@ -1013,6 +1112,12 @@ impl Native {
 pub trait Compiler {
     /// `None` when it cannot: the interpreter goes on with the loop, and does not ask again.
     fn compile(&mut self, region: &Region, seen: &Seen) -> Option<Native>;
+
+    /// The code made ahead of time for a function, if there is any.
+    fn ahead(&mut self, region: &Region) -> Option<Native>;
+
+    /// Whether there may be any.
+    fn has_ahead(&self) -> bool;
 
     /// Asks for the code of a function, which [Compiler::finished] gives some time later; with
     /// `now` the next time.
@@ -1199,16 +1304,21 @@ impl Program {
     /// The loops of the program's code that can be compiled, for doing so ahead of time. What of
     /// it was not read or lowered yet is not looked at.
     pub fn regions(&self) -> Vec<Region> {
+        self.regions_in(&self.sites, 0..self.filled.get(), 0)
+    }
+
+    /// Those of the instructions `code` and the functions from number `first` on.
+    fn regions_in(&self, sites: &[Site], code: std::ops::Range<usize>, first: usize) -> Vec<Region> {
         let mut starts = BTreeSet::new();
-        for pc in 0..self.filled.get() {
+        for pc in code {
             // The `Jump` a latch falls back on: the loop goes round by the latch.
             if pc > 0 && matches!(self.insn(pc - 1), Some(Insn::AddLoop { .. } | Insn::IncLoop { .. })) {
                 continue;
             }
-            let Some(steps) = steps(self, pc, pc, &mut Names::new(&self.sites)) else { continue };
+            let Some(steps) = steps(self, pc, pc, &mut Names::new(sites)) else { continue };
             starts.extend(steps.iter().flat_map(|step| step.op.targets()).filter(|&to| to <= 0).map(|to| pc.wrapping_add_signed(to as isize)));
         }
-        starts.into_iter().filter_map(|start| Region::of(self, &self.sites, start)).chain(self.function_regions()).collect()
+        starts.into_iter().filter_map(|start| Region::of(self, sites, start)).chain(self.function_regions(sites, first)).collect()
     }
 }
 

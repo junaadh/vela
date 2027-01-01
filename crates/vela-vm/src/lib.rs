@@ -1148,6 +1148,19 @@ impl Program {
         }
     }
 
+    /// What the `StepNext` at `pc` does with the instructions after it, when they are those of a
+    /// `for...of`: where the value is read, and where it goes on after the last.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    #[inline(always)]
+    pub(crate) fn steps_over(&self, pc: usize) -> Option<(usize, usize)> {
+        let at = |pc: usize| self.code.get(pc).map(Cell::get);
+        let (Insn::CallThis { .. }, Insn::GetPropBranch { .. }) = (at(pc + 1)?, at(pc + 3)?) else { return None };
+        let Insn::Branch { on_true, on_false, .. } = at(pc + 4)? else { return None };
+        let (done, read) = (load::target(pc + 4, on_true.into()), load::target(pc + 4, on_false.into()));
+        // A branch backwards runs by itself: it spends a step.
+        (matches!(at(read)?, Insn::GetProp { .. } | Insn::GetPropGet { .. }) && done > pc && read > pc).then_some((read, done))
+    }
+
     /// The function holding `pc`, by its place in `funcs`.
     fn func_at(&self, pc: usize) -> Option<u32> {
         if self.each_at_pc(pc).is_some() || self.is_promise_pc(pc) || self.is_iter_catch_pc(pc) || self.is_group_catch_pc(pc) {
@@ -2295,6 +2308,7 @@ impl Vm {
         host: &impl Host,
         limits: Limits,
     ) -> Result<(), RunError> {
+        self.await_first_run(program, 0..program.funcs.len());
         let result = self.invoke(program, name, Params::Values(args), host, limits, true);
         // A job of the entry's can throw before the entry returns.
         self.heap.set_held(*result.as_ref().unwrap_or(&self.heap.intrinsic(heap::ENTRY_PROMISE)));

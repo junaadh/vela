@@ -1,0 +1,166 @@
+switch zero
+switch zero
+switch one
+switch two
+switch other
+switch other
+switch other
+switch other
+switch minus
+switch other
+switch other
+switch other
+switch other
+switch A
+switch zero
+switch zero
+switch one
+switch two
+switch other
+switch other
+switch other
+switch other
+switch minus
+switch other
+switch other
+switch other
+switch other
+switch A
+charswitch A
+charswitch other
+charswitch A
+charswitch other
+length 7
+length 9
+length 2
+length 3
+length undefined
+length 3
+length 2
+length 4
+length TypeError: Cannot read properties of null (reading 'length')
+length undefined
+length 3
+length 1
+length 51
+length 7
+length 9
+length 2
+length 3
+length undefined
+length 3
+length 2
+length 4
+length TypeError: Cannot read properties of null (reading 'length')
+length undefined
+length 3
+length 1
+length 51
+own 7
+own 9
+own 7
+own 9
+loose true false
+loose true false
+loose true false
+loose false true
+loose true false
+loose false true
+loose true false
+loose true false
+loose true false
+loose true false
+loose true false
+loose true false
+loose true false
+loose false true
+loose true false
+loose true false
+loose false true
+loose true false
+loose false true
+loose true false
+loose true false
+loose true false
+loose false true
+loose true false
+loose false true
+loose true false
+loose true false
+loose true false
+loose true false
+loose true false
+loose true false
+loose true false
+loose false true
+loose true false
+loose true false
+loose false true
+loose true false
+loose false true
+forin ab
+forin delc
+forin 012
+forin xup
+forin 01
+forin 
+forin ab
+forin delc
+forin 012
+forin xup
+forin 01
+forin 
+forof 1;b;3;
+forof 1,x;k,2;
+forof h;😀;i;
+forof 1;undefined;3;
+forof 1;k;
+forof 0;0;0;
+forof 1;b;3;
+forof 1,x;k,2;
+forof h;😀;i;
+forof 1;undefined;3;
+forof 
+forof 0;0;0;
+grow 8
+grow 8
+nodearray 1,2,1,2,3123
+nodearray mine,,minemine
+nodearray 1,,1,,31undefined3
+nodearray ,
+nodearray 1,2,1,2,3123
+nodearray mine,,minemine
+nodearray 1,,1,,31undefined3
+nodearray ,
+free numbertrue212
+free numbertrue212
+unbound ReferenceError: nothing is not defined
+unbound ReferenceError: nothing is not defined
+fnprop 2host0
+fnprop zzhost0
+fnprop 2host0
+fnprop zzhost0
+fnname TypeError: Cannot assign to read only property 'name' of function 'function host() {}'
+fnname TypeError: Cannot assign to read only property 'name' of function 'function host() {}'
+setindex []
+setindex {"1":2}
+setindex TypeError: Cannot assign to read only property '0' of object '[object Array]'
+setindex TypeError: Cannot add property a, object is not extensible
+setindex {"0":0,"1":44}
+setindex {"0":7,"1":0}
+setindex {"got":4}
+setindex TypeError: Cannot set properties of null (setting 'a')
+setindex [1]
+setindex []
+setindex {"1":2}
+setindex TypeError: Cannot assign to read only property '0' of object '[object Array]'
+setindex TypeError: Cannot add property a, object is not extensible
+setindex {"0":0,"1":44}
+setindex {"0":7,"1":0}
+setindex {"got":4}
+setindex TypeError: Cannot set properties of null (setting 'a')
+setindex [1]
+getter numbernumber1
+getter numbernumber1
+tdz ReferenceError: Cannot access 'late' before initialization
+tdz ReferenceError: Cannot access 'late' before initialization

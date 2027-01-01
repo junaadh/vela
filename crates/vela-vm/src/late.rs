@@ -143,16 +143,32 @@ impl Vm {
         }
     }
 
+    /// Compiles all functions left for later, and those they leave, of code loaded beside the main
+    /// program `main`. One that does not compile says so when it is called.
+    pub(crate) fn compile_all_late(&mut self, main: &Program, host: &dyn Host) {
+        while let Some(&func) = self.late.stubs.keys().next() {
+            let own = self.dynamic_programs.iter().find(|program| program.is_local_func(func).is_some());
+            let program: *const Program = own.filter(|_| main.is_local_func(func).is_none()).map_or(main, |program| &**program);
+            // SAFETY: the main program, or a `Box` in `dynamic_programs`, which stay where they are.
+            if self.compile_late_for(unsafe { &*program }, host, func).is_err() {
+                self.late.stubs.remove(&func);
+            }
+        }
+    }
+
     #[cold]
     #[inline(never)]
     fn compile_late(&mut self, program: &Program, func: u32) -> Result<u32, RunError> {
+        let host = self.active_host.ok_or(RunError::Fault(Fault::FunctionWithoutCode))?;
+        // SAFETY: `active_host` is set for the duration of the enclosing `run_any`.
+        self.compile_late_for(program, unsafe { &*host }, func)
+    }
+
+    fn compile_late_for(&mut self, program: &Program, host: &dyn Host, func: u32) -> Result<u32, RunError> {
         const MISSING: RunError = RunError::Fault(Fault::FunctionWithoutCode);
         if let Some(&moved) = self.late.moved.get(&func) {
             return Ok(moved);
         }
-        let host = self.active_host.ok_or(MISSING)?;
-        // SAFETY: `active_host` is set for the duration of the enclosing `run_any`.
-        let host: &dyn Host = unsafe { &*host };
         let mut main = self.late.main.as_mut().and_then(|main| main.take(func));
         if let Some(function) = main.take_if(|function| !function.blocks.is_empty()) {
             let mut file = File::of_main();
@@ -316,7 +332,13 @@ impl Vm {
                 &*self.dynamic_programs[self.dynamic_programs.len() - 1]
             }
         };
+        let first = program.funcs.len();
         program.add(added, own);
+        for which in [Some(first..program.funcs.len()), own.map(|own| own as usize..own as usize + 1)].into_iter().flatten() {
+            if self.tier.is_some() {
+                self.await_first_run(program, which);
+            }
+        }
         if own.is_some() {
             // The stub's stays: functions of it are out there.
             meta.pop();

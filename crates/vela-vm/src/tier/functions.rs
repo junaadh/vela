@@ -17,16 +17,18 @@ use crate::heap::targets::Target as Known;
 use crate::load::FuncInfo;
 use crate::switch;
 use crate::value::V;
-use crate::Limits;
+use crate::{Host, Limits, RunError};
 
 /// How many registers there are above every frame that code runs in: room for a call's arguments,
 /// so that they are put there before anything is asked.
-pub const ABOVE: usize = 256;
+pub const ABOVE: usize = 32;
 /// In the number of an `Insn::Loop`: it is the entry of a function's code.
 pub(crate) const ENTRY: u32 = 1 << 31;
 /// How many calls of compiled code are on the machine's stack at most: the interpreter's frames
 /// have no such limit, and code leaves when it is reached.
 const NESTED: usize = 512;
+/// The same, with [ENTRY]: at a function's first instruction, for when it first runs.
+pub(crate) const FIRST: u32 = 1 << 30;
 /// How often a function is seen where time goes before it is compiled.
 const WARM: u32 = 2;
 /// The steps between two looks at where the time goes, at least.
@@ -51,7 +53,7 @@ const ENTRIES: usize = 1 << 20;
 pub struct Way {
     pub code: u64,
     /// The function's constants: the slots of its frame, then where its property sites are among
-    /// the program's, in bytes, then the cells of its module variables.
+    /// the program's, in bytes, then the cells of its module variables, then its [Region::values].
     pub constants: *const u64,
 }
 
@@ -104,6 +106,10 @@ pub struct Helpers {
     pub length: Helper,
     /// Whether two values are `===`.
     pub same: Helper,
+    /// Whether they are `==`; [bits::HOLE] when one is an object to convert.
+    pub alike: Helper,
+    /// The value of the name a site is for; [bits::HOLE] when that takes more than a look.
+    pub free: Helper,
     pub truthy: Helper,
     /// Whether a value passes a test (see [crate::immediate]).
     pub is: Helper,
@@ -145,6 +151,17 @@ pub struct Helpers {
     /// `super.key` of a method whose home object is the first; [bits::HOLE] when that takes more
     /// than a look.
     pub super_property: Helper,
+    /// By [Ask]: the answer for up to three values, or [bits::HOLE].
+    pub asks: [Helper; Ask::COUNT],
+    /// Defines the third as the property a site is for; 0 when it did not.
+    pub define_property: Helper,
+    /// How far the case for a value is, by the program's table at the second.
+    pub find_case: Helper,
+    /// Begins a `try`: the instruction that catches, with the slot in the bits from 32 on and
+    /// whether it throws on in the 48th; the frame; and its slots.
+    pub try_enter: Helper,
+    /// Ends as many as the first says.
+    pub try_exit: Helper,
     /// Whether the first is surely an array to go through by index, or with the second a
     /// string; [bits::HOLE] when that takes more than a look.
     pub plain_array: Helper,
@@ -156,7 +173,11 @@ pub mod helpers {
     pub const AGAIN: u64 = FOUND + 1;
 }
 
-static HELPERS: Helpers = Helpers { unit_at, length, same, truthy, is, property, method, set_property, look_up, call_other, getter, construct_super, make, add, element, set_element, construct, constructed, super_property, plain_array };
+static HELPERS: Helpers = Helpers { unit_at, length, same, alike, free, truthy, is, property, method, set_property, look_up, call_other, getter, construct_super, make, add, element, set_element, construct, constructed, super_property, asks: ASKS, define_property, find_case, try_enter, try_exit, plain_array };
+
+/// In the order of [Ask].
+const ASKS: [Helper; Ask::COUNT] =
+    [type_of, instance_of, has, private_get, for_in_still, walk_next, walk_item, iterator_method, array_push, private_set, private_add];
 
 /// # Safety
 ///
@@ -197,6 +218,34 @@ extern "C" fn same(context: *mut Context, a: u64, b: u64, _: u64) -> u64 {
     // SAFETY: as in `unit_at`.
     let (heap, program) = unsafe { (heap(context), program(context)) };
     crate::value::strict_eq(program.pool(), heap, Val::from_raw(a), Val::from_raw(b)).into()
+}
+
+extern "C" fn alike(context: *mut Context, a: u64, b: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let (heap, program) = unsafe { (heap(context), program(context)) };
+    let (a, b) = (Val::from_raw(a), Val::from_raw(b));
+    if a.converts() != b.converts() && !a.is_nullish() && !b.is_nullish() {
+        return bits::HOLE;
+    }
+    crate::value::loose_eq(program.pool(), heap, a, b).map_or(bits::HOLE, u64::from)
+}
+
+extern "C" fn free(context: *mut Context, site: u64, _: u64, _: u64) -> u64 {
+    // SAFETY: as in `property`.
+    let (heap, program, site) = unsafe { (heap(context), program(context), &mut *(site as *mut Site)) };
+    // Compiled code runs in the main realm.
+    let realm = Val::UNDEFINED;
+    if let Some(value) = heap.free_cached(realm, site.ic) {
+        return value.raw_bits();
+    }
+    let found = heap.free_ic(program.pool(), realm, site.atom).and_then(|(_, ic)| {
+        let value = heap.free_cached(realm, ic)?;
+        site.ic = ic;
+        Some(value)
+    });
+    // SAFETY: as in `property`.
+    unsafe { made(context, heap) };
+    found.map_or(bits::HOLE, Val::raw_bits)
 }
 
 extern "C" fn truthy(_: *mut Context, value: u64, _: u64, _: u64) -> u64 {
@@ -262,9 +311,29 @@ extern "C" fn method(context: *mut Context, target: u64, site: u64, _: u64) -> u
     if let Some(value) = heap.value_cached(target, site.ic) {
         return value.raw_bits();
     }
-    let Some((value, ic)) = heap.get_shared(target, site.atom) else { return bits::HOLE };
-    site.ic = ic;
-    value.raw_bits()
+    if let Some((value, ic)) = heap.get_shared(target, site.atom) {
+        site.ic = ic;
+        return value.raw_bits();
+    }
+    if heap.proxy_id(target).is_some() {
+        return bits::HOLE;
+    }
+    // SAFETY: as in `unit_at`.
+    let pool = unsafe { program(context) }.pool();
+    if target.is_function()
+        && let Some(ic) = heap.site_ic(pool, target, site.atom)
+    {
+        site.ic = ic;
+    }
+    // SAFETY: the context is the running code's own.
+    unsafe { made(context, heap) };
+    if let Some(value) = heap.value_cached(target, site.ic) {
+        return value.raw_bits();
+    }
+    // A getter that only returns a captured variable, as compilers make for what a module exports.
+    let getter = heap.getter_cached(target, site.ic);
+    let value = getter.filter(|getter| look_up(context, getter.raw_bits(), 0, 0) == helpers::FOUND).and_then(|getter| heap.returned(heap.targets.find(getter)?));
+    value.map_or(bits::HOLE, Val::raw_bits)
 }
 
 extern "C" fn set_property(context: *mut Context, target: u64, site: u64, value: u64) -> u64 {
@@ -274,7 +343,7 @@ extern "C" fn set_property(context: *mut Context, target: u64, site: u64, value:
     if heap.set_cached(target, site.ic, value).is_some() {
         return 1;
     }
-    let set = if target.is_array() {
+    let set = if target.is_array() || target.is_function() && heap.proxy_id(target).is_none() {
         // SAFETY: as in `unit_at`.
         let set = heap.set(unsafe { program(context) }.pool(), target, site.atom, value);
         // As in `property`.
@@ -326,11 +395,17 @@ extern "C" fn element(context: *mut Context, target: u64, key: u64, _: u64) -> u
 
 extern "C" fn set_element(context: *mut Context, target: u64, key: u64, value: u64) -> u64 {
     // SAFETY: as in `unit_at`.
-    let heap = unsafe { heap(context) };
-    let set = heap.set_element_fast(Val::from_raw(target), Val::from_raw(key), Val::from_raw(value));
+    let (heap, program) = unsafe { (heap(context), program(context)) };
+    let (target, key, value) = (Val::from_raw(target), Val::from_raw(key), Val::from_raw(value));
+    let mut set = heap.set_element_fast(target, key, value).is_some();
+    if !set && !key.converts() && !target.is_nullish() && heap.proxy_id(target).is_none() {
+        set = heap.set_index(program.pool(), target, key, value).is_ok();
+        // As in `property`.
+        heap.pending = None;
+    }
     // SAFETY: as in `property`.
     unsafe { made(context, heap) };
-    set.is_some().into()
+    set.into()
 }
 
 /// The arguments at the address in the low 48 bits, as many as the rest says.
@@ -434,12 +509,171 @@ extern "C" fn super_property(context: *mut Context, home: u64, key: u64, _: u64)
     heap.quick_super_get(Val::from_raw(home), Val::from_raw(key)).map_or(bits::HOLE, Val::raw_bits)
 }
 
+extern "C" fn type_of(context: *mut Context, value: u64, _: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let name = crate::immediate::type_of(unsafe { heap(context) }, Val::from_raw(value)) as u32;
+    Val::str(crate::value::TYPE_NAME_IDS + name).raw_bits()
+}
+
+extern "C" fn instance_of(context: *mut Context, value: u64, class: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let (heap, program) = unsafe { (heap(context), program(context)) };
+    let found = heap.instance_of(program.pool(), Val::from_raw(value), Val::from_raw(class));
+    // A call of `Symbol.hasInstance`: the interpreter finds it again.
+    if found.is_err() {
+        heap.pending = None;
+    }
+    // SAFETY: as in `property`.
+    unsafe { made(context, heap) };
+    found.map_or(bits::HOLE, |found| Val::bool(found).raw_bits())
+}
+
+extern "C" fn has(context: *mut Context, key: u64, target: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let heap = unsafe { heap(context) };
+    let (key, target) = (Val::from_raw(key), Val::from_raw(target));
+    heap.has_index(target, key).or_else(|| heap.quick_has(target, key)).map_or(bits::HOLE, |found| Val::bool(found).raw_bits())
+}
+
+extern "C" fn private_get(context: *mut Context, target: u64, key: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    unsafe { heap(context) }.symbol_cached(Val::from_raw(target), Val::from_raw(key)).map_or(bits::HOLE, Val::raw_bits)
+}
+
+extern "C" fn for_in_still(context: *mut Context, target: u64, name: u64, deletions: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let (heap, program) = unsafe { (heap(context), program(context)) };
+    let (target, name, deletions) = (Val::from_raw(target), Val::from_raw(name), Val::from_raw(deletions));
+    if heap.for_in_still_fast(target, deletions) {
+        return bits::TRUE;
+    }
+    let Some(deletions) = deletions.as_num() else { return bits::HOLE };
+    let still = heap.for_in_still(program.pool(), target, name, deletions);
+    // A trap's call: the interpreter finds it again.
+    if still.is_err() {
+        heap.pending = None;
+    }
+    // SAFETY: as in `property`.
+    unsafe { made(context, heap) };
+    still.map_or(bits::HOLE, |still| Val::bool(still).raw_bits())
+}
+
+extern "C" fn walk_next(context: *mut Context, store: u64, at: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    unsafe { heap(context) }.walk_next(Val::from_raw(store), Val::from_raw(at)).map_or(bits::HOLE, Val::raw_bits)
+}
+
+extern "C" fn walk_item(context: *mut Context, store: u64, next: u64, pair: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let heap = unsafe { heap(context) };
+    let item = heap.walked_item(Val::from_raw(store), Val::from_raw(next), Val::from_raw(pair));
+    // SAFETY: as in `property`.
+    unsafe { made(context, heap) };
+    item.ok().flatten().map_or(bits::HOLE, Val::raw_bits)
+}
+
+extern "C" fn iterator_method(context: *mut Context, value: u64, _: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let heap = unsafe { heap(context) };
+    let method = heap.iterator_method(Val::from_raw(value));
+    // SAFETY: as in `property`.
+    unsafe { made(context, heap) };
+    method.raw_bits()
+}
+
+extern "C" fn array_push(context: *mut Context, array: u64, value: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let heap = unsafe { heap(context) };
+    let (target, value) = (Val::from_raw(array), Val::from_raw(value));
+    let pushed = heap.push_fast(target, value).is_some() || heap.append_elements(target, &[value]).is_ok();
+    // SAFETY: as in `property`.
+    unsafe { made(context, heap) };
+    if pushed { array } else { bits::HOLE }
+}
+
+fn put_private(context: *mut Context, target: u64, key: u64, value: u64, adds: bool) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let heap = unsafe { heap(context) };
+    let put = heap.private_put_cached(Val::from_raw(target), Val::from_raw(key), Val::from_raw(value), adds);
+    // SAFETY: as in `property`.
+    unsafe { made(context, heap) };
+    put.map_or(bits::HOLE, |_| bits::UNDEFINED)
+}
+
+extern "C" fn private_set(context: *mut Context, target: u64, key: u64, value: u64) -> u64 {
+    put_private(context, target, key, value, false)
+}
+
+extern "C" fn private_add(context: *mut Context, target: u64, key: u64, value: u64) -> u64 {
+    put_private(context, target, key, value, true)
+}
+
+extern "C" fn define_property(context: *mut Context, target: u64, site: u64, value: u64) -> u64 {
+    // SAFETY: as in `property`.
+    let (heap, program, site) = unsafe { (heap(context), program(context), &mut *(site as *mut Site)) };
+    let (target, value) = (Val::from_raw(target), Val::from_raw(value));
+    let mut done = heap.set_cached(target, site.ic, value).or_else(|| heap.set_growing(target, site.ic, value)).is_some();
+    if !done {
+        let defined = heap.define_data(program.pool(), target, site.atom, value);
+        if let Ok(Some(ic)) = defined {
+            site.ic = ic;
+        }
+        done = defined.is_ok();
+        // As in `instance_of`.
+        heap.pending = None;
+    }
+    // SAFETY: as in `property`.
+    unsafe { made(context, heap) };
+    done.into()
+}
+
+extern "C" fn find_case(context: *mut Context, value: u64, table: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let (heap, program) = unsafe { (heap(context), program(context)) };
+    u64::from(switch::find(program, heap, table as u32, Val::from_raw(value)) as u32)
+}
+
+extern "C" fn try_enter(context: *mut Context, at: u64, frame: u64, slots: u64) -> u64 {
+    // SAFETY: the context is the running code's own, and the handlers are the `Vm`'s.
+    let (context, handlers) = unsafe { (&*context, &mut *(*context).handlers.cast::<Vec<crate::Catch>>()) };
+    let base = (frame - context.regs as u64) as u32 / size_of::<Val>() as u32;
+    handlers.push(crate::Catch {
+        frames: context.depth as u32,
+        base,
+        top: base + slots as u32,
+        pc: at as u32,
+        slot: (at >> 32) as u16,
+        passes: at >> 48 != 0,
+    });
+    0
+}
+
+extern "C" fn try_exit(context: *mut Context, count: u64, _: u64, _: u64) -> u64 {
+    // SAFETY: as in `try_enter`.
+    let handlers = unsafe { &mut *(*context).handlers.cast::<Vec<crate::Catch>>() };
+    handlers.truncate(handlers.len().saturating_sub(count as usize));
+    0
+}
+
 extern "C" fn plain_array(context: *mut Context, value: u64, strings: u64, _: u64) -> u64 {
     // SAFETY: as in `unit_at`.
     let heap = unsafe { heap(context) };
     let value = Val::from_raw(value);
     if heap.surely_spreads_plainly(value) {
         return bits::TRUE;
+    }
+    // One with more than elements, as long as nothing of how it is iterated was changed.
+    if value.is_array() && !heap.reads_past_its_end(value) {
+        // SAFETY: as in `unit_at`.
+        let pool = unsafe { program(context) }.pool();
+        // A `for...of` reads holes as well; a spread that does is the interpreter's.
+        let plain = if strings != 0 { heap.iterates_plainly(pool, value) } else { heap.spreads_plainly(pool, value) };
+        if plain.is_err() {
+            heap.pending = None;
+        }
+        // SAFETY: as in `property`.
+        unsafe { made(context, heap) };
+        return if matches!(plain, Ok(true)) { bits::TRUE } else { bits::HOLE };
     }
     match value.is_array() || strings != 0 && matches!(value.unpack(), V::Str(_)) {
         true => bits::HOLE,
@@ -551,7 +785,7 @@ pub(super) fn op(program: &Program, insn: Insn, pc: usize, start: usize, names: 
         let count = operand(at)?;
         let slots = program.operands.get(at as usize + 1..)?.get(..count as usize)?;
         let first = names.lists.len() as u32;
-        if slots.len() >= ABOVE {
+        if slots.len() > ABOVE {
             return None;
         }
         for &slot in slots {
@@ -564,8 +798,8 @@ pub(super) fn op(program: &Program, insn: Insn, pc: usize, start: usize, names: 
         Insn::Callee { dst } => Op::Callee { dst },
         Insn::UnitAt { point, dst, text, at } => Op::UnitAt { point, dst, text, at },
         Insn::ShortStr { units, dst } => Op::Const { dst, bits: Val::short(crate::value::Short::from_padded(units)).raw_bits() },
-        Insn::Str { dst, value } => Op::Const { dst, bits: program.string_constant(value)?.raw_bits() },
-        Insn::Fn { dst, func } => Op::Const { dst, bits: Val::function(func).raw_bits() },
+        Insn::Str { dst, value } => Op::Given { dst, at: names.value(program.string_constant(value)?.raw_bits()) },
+        Insn::Fn { dst, func } => Op::Given { dst, at: names.value(Val::function(func).raw_bits()) },
         // The same as a call, to all but its handler: told apart as it is.
         Insn::Native { dst, args } if operand(args)? == crate::native::id::SUPER_GET_NAMED => {
             Op::SuperProperty { dst, home: slot(args + 2)?, key: slot(args + 3)? }
@@ -594,13 +828,14 @@ pub(super) fn op(program: &Program, insn: Insn, pc: usize, start: usize, names: 
         }
         Insn::Closure { dst, caps } => {
             let (args, count) = list(caps + 1)?;
-            Op::Make { dst, what: Make::Closure(operand(caps)?), args, count }
+            Op::Make { dst, what: Make::Closure(names.value(operand(caps)?.into())), args, count }
         }
         Insn::Return { src } => Op::Return { src },
         Insn::ReturnIs { value } => Op::ReturnIs { bits: value.val().raw_bits() },
         Insn::Call { dst, args } => {
-            let callee = Callee::Known(Val::function(operand(args)?).raw_bits());
+            let callee = Val::function(operand(args)?).raw_bits();
             let (args, count) = list(args + 1)?;
+            let callee = Callee::Known(names.value(callee));
             Op::Call { dst, callee, args, count }
         }
         Insn::CallValue { dst, args } => {
@@ -618,13 +853,37 @@ pub(super) fn op(program: &Program, insn: Insn, pc: usize, start: usize, names: 
             let (object, _, site) = names.site(operand(args)?)?;
             Op::Call { dst, callee: Callee::Method { object, site }, args: first, count }
         }
+        Insn::TypeOf { dst, src } => Op::Ask { what: Ask::TypeOf, dst, a: src, b: src, c: src },
+        Insn::InstanceOf { dst, value, class } => Op::Ask { what: Ask::InstanceOf, dst, a: value, b: class, c: class },
+        Insn::HasProp { dst, key, obj } => Op::Ask { what: Ask::Has, dst, a: key, b: obj, c: obj },
+        Insn::PrivateGet { dst, obj, key } => Op::Ask { what: Ask::PrivateGet, dst, a: obj, b: key, c: key },
+        Insn::PrivateSet { obj, key, src } => Op::Ask { what: Ask::PrivateSet, dst: 0, a: obj, b: key, c: src },
+        Insn::PrivateAdd { obj, key, src } => Op::Ask { what: Ask::PrivateAdd, dst: 0, a: obj, b: key, c: src },
+        Insn::ForInStill { dst, args } => Op::Ask { what: Ask::ForInStill, dst, a: slot(args)?, b: slot(args + 1)?, c: slot(args + 2)? },
+        Insn::WalkNext { dst, store, at } => Op::Ask { what: Ask::WalkNext, dst, a: store, b: at, c: at },
+        Insn::WalkItem { dst, args } => Op::Ask { what: Ask::WalkItem, dst, a: slot(args)?, b: slot(args + 1)?, c: slot(args + 2)? },
+        Insn::IteratorMethod { dst, src } => Op::Ask { what: Ask::IteratorMethod, dst, a: src, b: src, c: src },
+        Insn::GetFree { dst, args } => {
+            let (_, _, site) = names.site(operand(args)?)?;
+            Op::Free { dst, site }
+        }
+        Insn::ArrayPush { dst, array, value } => Op::Ask { what: Ask::ArrayPush, dst, a: array, b: value, c: value },
+        Insn::DefineProp { src, site } => {
+            let (object, _, site) = names.site(site)?;
+            Op::DefineProperty { object, site, src }
+        }
+        Insn::TryEnter { passes, slot, target } => Op::TryEnter { passes, slot, target: place(target as usize, start) },
+        Insn::TryExit { count } => Op::TryExit { count },
         Insn::Switch { src, table } => {
             let words = program.operands.get(table as usize..)?;
-            // Of strings: the interpreter's.
-            if words[0] != 0 {
-                return None;
-            }
             let to = |offset: u32| place(target(pc, offset as i32), start);
+            if words[0] != 0 {
+                let slots = switch::string_slots(words).chain(switch::number_slots(words));
+                let offsets: BTreeSet<u32> = slots.map(|at| words[at + switch::OFFSET]).collect();
+                let cases = offsets.into_iter().map(|offset| (offset as i32, to(offset))).collect();
+                names.switches.push(Cases { cases, default: to(words[switch::DEFAULT]) });
+                return Some(Op::SwitchText { src, table: names.switches.len() as u32 - 1, words: names.value(table.into()) });
+            }
             let mut cases = Vec::new();
             for at in switch::number_slots(words) {
                 let number = f64::from_bits(u64::from(words[at + 1]) << 32 | u64::from(words[at]));
@@ -656,8 +915,7 @@ fn read_by_getter(program: &Program, sites: &[Site], pc: usize, from: i32, names
 fn after_left(program: &Program, pc: usize) -> Option<Vec<usize>> {
     let to = |offset: i16| target(pc, offset.into());
     Some(match program.insn(pc)? {
-        // They run on a stack that comes and goes.
-        Insn::Suspend { .. } | Insn::Yield { .. } | Insn::ResumeMode { .. } | Insn::AsyncStep { .. } | Insn::Undecoded {} => return None,
+        Insn::Undecoded {} => return None,
         Insn::Throw { .. } | Insn::EachNext { .. } | Insn::PromiseDone { .. } => vec![],
         Insn::TryEnter { target, .. } => vec![pc + 1, target as usize],
         Insn::GuardOne { on_match, on_other, .. } => vec![to(on_match), to(on_other)],
@@ -672,6 +930,11 @@ fn after_left(program: &Program, pc: usize) -> Option<Vec<usize>> {
             slots.map(|at| words[at + switch::OFFSET]).chain([words[switch::DEFAULT]]).map(|offset| target(pc, offset as i32)).collect()
         }
         Insn::Branch { on_true, on_false, .. } => vec![to(on_true), to(on_false)],
+        // It looks at those after it, which stay as they are, and does them.
+        Insn::StepNext { .. } => match program.steps_over(pc) {
+            Some((read, done)) => vec![read + 1, done],
+            None => vec![pc + 1],
+        },
         Insn::Jump { target } => vec![target as usize],
         Insn::JumpIfNotLess { target, .. }
         | Insn::JumpIfNotGreater { target, .. }
@@ -688,8 +951,9 @@ fn after_left(program: &Program, pc: usize) -> Option<Vec<usize>> {
 }
 
 impl Region {
-    /// All of function `info`, but for what is `declined`: that is left to the interpreter.
-    pub(super) fn of_function(program: &Program, sites: &[Site], info: FuncInfo, declined: impl Fn(usize) -> bool) -> Option<Self> {
+    /// All of function `info`, but for what is declined: that is left to the interpreter. `declined` says
+    /// so of an instruction, or nothing when what the `sites` found is not to count either.
+    pub(super) fn of_function(program: &Program, sites: &[Site], info: FuncInfo, declined: impl Fn(usize) -> Option<bool>) -> Option<Self> {
         if info.rest && !info.counting || info.forwarding || info.entry == FuncInfo::LATER || info.frame > 1 << 12 {
             return None;
         }
@@ -708,8 +972,9 @@ impl Region {
             }
             let from = place(pc, start);
             // A property that is an accessor, as far as is known, is a call.
-            let gets = read_by_getter(program, sites, pc, from, &mut names);
-            let made = if gets.is_some() { gets } else if declined(pc) { None } else { steps(program, pc, start, &mut names) };
+            let known = declined(pc);
+            let gets = known.and_then(|_| read_by_getter(program, sites, pc, from, &mut names));
+            let made = if gets.is_some() { gets } else if known == Some(true) { None } else { steps(program, pc, start, &mut names) };
             let steps = match made {
                 Some(steps) => {
                     match steps.last()?.op {
@@ -723,7 +988,13 @@ impl Region {
                             entries.extend([pc + 2, pc + 3]);
                             next.extend([pc + 2, pc + 3]);
                         }
-                        Op::Switch { table, .. } => {
+                        // What catches is gone to from anywhere.
+                        Op::TryEnter { target: to, .. } => {
+                            let catches = start.wrapping_add_signed(to as isize);
+                            entries.insert(catches);
+                            next.extend([catches, pc + 1]);
+                        }
+                        Op::Switch { table, .. } | Op::SwitchText { table, .. } => {
                             let Cases { cases, default } = &names.switches[table as usize];
                             let all = cases.iter().map(|&(_, to)| to).chain([*default]);
                             next.extend(all.map(|to| start.wrapping_add_signed(to as isize)));
@@ -776,23 +1047,52 @@ impl Region {
             entries,
             lists: names.lists,
             switches: names.switches,
+            values: names.values,
         })
     }
 
-    /// Whether going into the code at `place` is worth the way: a few instructions, or a call.
+    /// Whether going into the code at `place` is worth the way, which is as long as a few
+    /// instructions of the interpreter's: some way on from there has a call, or more than those
+    /// before it leaves, also round a loop.
     fn worth(&self, place: i32) -> bool {
-        let Ok(at) = self.labels.binary_search_by_key(&place, |&(place, _)| place) else { return false };
-        let from = self.labels[at].1 as usize;
-        for (count, step) in self.steps[from..].iter().enumerate() {
+        const FEW: u32 = 16;
+        let label = |place: i32| self.labels.binary_search_by_key(&place, |&(place, _)| place).ok().map(|at| self.labels[at].1 as usize);
+        // Where there is more to look at, and how many steps that is on.
+        let mut next: Vec<(usize, u32)> = label(place).map(|at| (at, 0)).into_iter().collect();
+        let mut seen = BTreeSet::new();
+        while let Some((at, count)) = next.pop() {
+            let Some(step) = self.steps.get(at) else { continue };
             match step.op {
-                Op::Leave | Op::Return { .. } | Op::ReturnIs { .. } => return count >= 3,
-                op if op.ends() => return true,
-                _ if count >= 3 => return true,
+                Op::Leave | Op::Return { .. } | Op::ReturnIs { .. } => continue,
+                Op::Call { .. } | Op::New { .. } => return true,
+                _ if count == FEW => return true,
+                _ => {}
+            }
+            if !seen.insert((at, count)) {
+                continue;
+            }
+            next.extend(step.op.targets().filter_map(label).map(|at| (at, count + 1)));
+            match step.op {
+                // To more places than are worth looking at.
+                Op::Switch { .. } | Op::SwitchText { .. } => return true,
+                op if !op.ends() => next.push((at + 1, count + 1)),
                 _ => {}
             }
         }
         false
     }
+}
+
+/// What of a function compiled code leaves to the interpreter ([Program::left_out]).
+#[derive(Clone, Debug)]
+pub struct LeftOut {
+    /// Its name, or nothing.
+    pub function: String,
+    /// The file, line and column it begins at.
+    pub place: Option<(String, u32, u32)>,
+    /// Each instruction by its name, with its line and column; or `function` alone, when none of it
+    /// is compiled.
+    pub instructions: Vec<(String, Option<(u32, u32)>)>,
 }
 
 /// A function with code.
@@ -910,7 +1210,15 @@ impl Functions {
     }
 
     pub(super) fn original(&self, at: u32) -> Option<Insn> {
-        self.originals.get()?.as_ref()?.get(at as usize).copied()
+        self.originals.get()?.as_ref()?.get((at & !FIRST) as usize).copied()
+    }
+
+    /// Puts an `Insn::Loop` in place of the instruction in `cell`, with `kind`. False without room.
+    fn patch(&self, cell: &Cell<Insn>, kind: u32) -> bool {
+        let Some(originals) = self.originals.get_or_init(|| Table::with_room(ENTRIES)).as_ref().filter(|table| table.room() != 0) else { return false };
+        let insn = cell.replace(Insn::Loop { at: ENTRY | kind | originals.len() as u32 });
+        originals.push_all(vec![insn]);
+        true
     }
 
     /// How many functions have code.
@@ -921,7 +1229,6 @@ impl Functions {
     /// Gives the function at `asked` its code.
     fn install(&self, code: &[Cell<Insn>], asked: Asked, region: &Region, native: Native) {
         let Some(ways) = self.ways.get_or_init(|| no_ways(code.len())) else { return };
-        let Some(originals) = self.originals.get_or_init(|| Table::with_room(ENTRIES)) else { return };
         let (Some(frame), Some((stubs, body))) = (region.function, native.function()) else { return };
         if body as u64 >> ways::SHIFT != 0 {
             return;
@@ -930,7 +1237,8 @@ impl Functions {
         self.stubs.set(stubs);
         let start = asked.entry as usize;
         let sites = region.sites.iter().map(|&site| site as u64 * layout::SITE as u64);
-        let constants: Box<[u64]> = [u64::from(frame.slots)].into_iter().chain(sites).chain(region.globals.iter().map(|&cell| cell.into())).collect();
+        let globals = region.globals.iter().map(|&cell| cell.into());
+        let constants: Box<[u64]> = [u64::from(frame.slots)].into_iter().chain(sites).chain(globals).chain(region.values.iter().copied()).collect();
         let mut made = Made { _native: native, constants, patched: Vec::new(), ways: Vec::new() };
         let all = region.entries.iter().enumerate().map(|(at, &to)| (to, ways::ENTRIES + at as u64));
         // Its start last: that one is a call's, also when a jump goes there.
@@ -940,12 +1248,9 @@ impl Functions {
             slot.set(Way { code: body as u64 | way << ways::SHIFT, constants: made.constants.as_ptr() });
             made.ways.push(pc as u32);
             let insn = cell.get();
-            if matches!(insn, Insn::Loop { .. }) || !region.worth(to) || originals.room() == 0 {
-                continue;
+            if !matches!(insn, Insn::Loop { .. }) && region.worth(to) && self.patch(cell, 0) {
+                made.patched.push((pc as u32, insn));
             }
-            made.patched.push((pc as u32, insn));
-            cell.set(Insn::Loop { at: ENTRY | originals.len() as u32 });
-            originals.push_all(vec![insn]);
         }
         self.state.borrow_mut().made.insert(asked.entry, made);
     }
@@ -968,8 +1273,59 @@ impl Functions {
 
 impl Program {
     /// The functions of the program's code that can be compiled, for doing so ahead of time.
-    pub(super) fn function_regions(&self) -> Vec<Region> {
-        self.funcs.iter().filter_map(|info| Region::of_function(self, &self.sites, info.get(), |_| false)).collect()
+    pub(super) fn function_regions(&self, sites: &[Site], first: usize) -> Vec<Region> {
+        self.funcs.iter().skip(first).filter_map(|info| Region::of_function(self, sites, info.get(), |_| None)).collect()
+    }
+
+    /// What of each of the program's functions compiled code leaves to the interpreter, always: for
+    /// a program that is to run without one. Those with nothing are left out. What was not read or
+    /// lowered yet is not looked at, and an instruction that is compiled can still leave, for
+    /// operands it has no way for.
+    pub fn left_out(&self) -> Vec<LeftOut> {
+        let mut all = Vec::new();
+        for (func, info) in self.funcs.iter().enumerate() {
+            let info = info.get();
+            let entry = info.entry as usize;
+            if info.entry == FuncInfo::LATER || matches!(self.insn(entry), None | Some(Insn::Undecoded {})) {
+                continue;
+            }
+            let place = |pc: usize| self.frame(pc).map(|frame| (frame.file, frame.line, frame.column));
+            let instructions = match Region::of_function(self, &self.sites, info, |_| None) {
+                Some(region) => {
+                    let left = region.steps.iter().filter(|step| step.op == Op::Leave);
+                    let named = |step: &Step| {
+                        let pc = entry.wrapping_add_signed(step.from as isize);
+                        let insn = format!("{:?}", self.insn(pc)?);
+                        let name = insn.split(' ').next().unwrap_or_default().to_string();
+                        Some((name, place(pc).map(|(_, line, column)| (line, column))))
+                    };
+                    left.filter_map(named).collect()
+                }
+                None => vec![("function".to_string(), None)],
+            };
+            if !instructions.is_empty() {
+                let name = self.fn_meta.get(func).map(|meta| String::from_utf16_lossy(meta.name.units(self.pool().units))).unwrap_or_default();
+                all.push(LeftOut { function: name, place: place(entry), instructions });
+            }
+        }
+        all
+    }
+
+    /// Has the functions `which` ask for code made ahead of time when they first run.
+    fn await_first_run(&self, which: std::ops::Range<usize>) {
+        for info in &self.funcs[which] {
+            let entry = info.get().entry;
+            let Some(cell) = self.code.get(entry as usize).filter(|_| entry != FuncInfo::LATER) else { continue };
+            // Those that are read when they run, and those run by looking at them.
+            let stays = match cell.get() {
+                Insn::Undecoded {} | Insn::Loop { .. } => true,
+                Insn::This { stores, .. } => stores != crate::load::NO_INIT,
+                _ => false,
+            };
+            if !stays && !self.natives.functions.patch(cell, FIRST) {
+                return;
+            }
+        }
     }
 
     /// How many of its functions have been given machine code.
@@ -979,6 +1335,55 @@ impl Program {
 }
 
 impl Vm {
+    /// What can be compiled of a file that a program loads while it runs, as `require` does, with all
+    /// its functions: the arguments are those of [crate::api::Cx::load_ir_module]. It is loaded, and
+    /// not run, beside `program`, which this ran.
+    pub fn regions_of_loaded(
+        &mut self,
+        program: &Program,
+        host: &dyn Host,
+        module: vela_ir::Module,
+        prelude_globals: u32,
+        late: Option<Box<dyn vela_ir::FunctionSource>>,
+        shares: Option<vela_ir::Shares>,
+    ) -> Result<Vec<Region>, RunError> {
+        let sizes = |vm: &Self| -> Vec<(usize, usize)> { [program].into_iter().chain(vm.dynamic_programs.iter().map(|program| &**program)).map(|program| (program.filled.get(), program.funcs.len())).collect() };
+        let before = sizes(self);
+        self.load_dynamic_module(program, host, module, prelude_globals, late, shares)?;
+        self.compile_all_late(program, host);
+        let programs = [program].into_iter().chain(self.dynamic_programs.iter().map(|program| &**program));
+        let regions = programs.enumerate().flat_map(|(at, program)| {
+            let (code, funcs) = before.get(at).copied().unwrap_or_default();
+            program.regions_in(&self.sites, code..program.filled.get(), funcs)
+        });
+        Ok(regions.collect())
+    }
+
+    /// Functions `which` were added to `program`, or it is about to start.
+    pub(crate) fn await_first_run(&self, program: &Program, which: std::ops::Range<usize>) {
+        if self.tier.as_ref().is_some_and(|tier| tier.compiler.has_ahead()) {
+            program.await_first_run(which);
+        }
+    }
+
+    /// The function whose first instruction is at `pc` runs for the first time: it gets the code that
+    /// was made for it ahead of time.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn first_run(&mut self, program: &Program, pc: usize) {
+        let functions = &program.natives.functions;
+        program.code[pc].set(program.known(pc));
+        let Some(tier) = &mut self.tier else { return };
+        let Some(info) = program.func_at(pc).and_then(|func| program.funcs.get(func as usize)) else { return };
+        // As when it was made: nothing is known of what its sites find.
+        let Some(region) = Region::of_function(program, &self.sites, info.get(), |_| None) else { return };
+        if let Some(native) = tier.compiler.ahead(&region) {
+            let asked = Asked { program: functions.id(), entry: info.get().entry };
+            functions.state.borrow_mut().heat.insert(asked.entry, (WARM, 0));
+            functions.install(&program.code, asked, &region, native);
+        }
+    }
+
     /// A run at `pc` has just taken more steps: what was compiled since is put in place, and
     /// the functions it is in are counted.
     #[cold]
@@ -1133,6 +1538,7 @@ impl Vm {
             heap: (&raw mut self.heap).cast(),
             program: (&raw const *program).cast(),
             helpers: &HELPERS,
+            handlers: (&raw mut self.handlers).cast(),
             ..Context::NONE
         };
         // SAFETY: `Native::of_function`'s contract, as in what follows: where there is code there
@@ -1198,7 +1604,7 @@ impl Vm {
 /// Asks for the code of function `info`.
 fn ask(tier: &mut Tier, program: &Program, sites: &[Site], info: FuncInfo) {
     let functions = &program.natives.functions;
-    let declined = |pc: usize| functions.state.borrow().declined.contains_key(&(pc as u32));
+    let declined = |pc: usize| Some(functions.state.borrow().declined.contains_key(&(pc as u32)));
     let Some(region) = Region::of_function(program, sites, info, declined) else { return };
     tier.compiler.ask(Asked { program: functions.id(), entry: info.entry }, region, tier.when == When::Always);
 }

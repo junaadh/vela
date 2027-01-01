@@ -403,8 +403,30 @@ React `renderToString` of 150 rows went from 2.79 to 2.75 ms. A LOS login went f
    | TypeScript parses 3 MB, the first time | 620 | 525 | 127 |
    | the same, once warm | 601 | 373 | 74 |
 
-   - *What it does not have:* `try`, generators and `async`, spread, `forEach` and its kin, private fields, `instanceof`, string `switch`. Each is left to the interpreter. No function is put into another, which is most of what Node still has over this.
-5. **All of a program ahead of time.** The archive has functions, but they are put in place only when they are warm. Next: all at the start, and a count of the instructions that leave, down to none.
+   - *More of the language, the same day:* `try`, `for...in`, `for...of` over a `Set` or `Map`, private fields, `in`, `instanceof`, `typeof`, `==`, string `switch`, names nothing declares, and a `length` that is a property. Functions that are generators or `async` are compiled as well.
+   - *A call is one shared piece of code* but for the jump itself, which stays where the call is, so that the processor can tell where it returns. Code is a quarter shorter for it.
+   - *Going in and out costs about ten of the interpreter's instructions.* So code is entered only where a call, or sixteen steps, follow (`Region::worth`).
+
+   ms, the best of all repeats, all in one sitting (2027-01-01, Node 26.15.1; in a quieter one Babel's parser took 247 and acorn 288 with code):
+
+   | | Interpreter | With code | Node |
+   |---|---|---|---|
+   | TypeScript parses | 810 | 479 | 121 |
+   | acorn | 447 | 361 | 46 |
+   | Babel's parser | 360 | 315 | 42 |
+   | Prettier | 299 | 212 | 43 |
+   | PostCSS | 143 | 118 | 24 |
+   | React, to a string | 149 | 127 | 13 |
+   | Ajv | 132 | 104 | 15 |
+   | Papa Parse | 91 | 95 | 24 |
+   | a ray tracer | 244 | 182 | 9 |
+   | Richards | 189 | 84 | 6 |
+
+   - *What it does not have:* the step into a generator or an `await`, calls with a spread, `forEach` and its kin, `call`, `apply` and bound functions. Loops of the first two are 10 to 15% slower than in the interpreter, as they go in and out each time. No function is put into another, which is most of what Node still has over this.
+5. **All of a program ahead of time. Begun 2027-01-01:**
+   - Functions of the archive are in place from the first run of each, also those of files that `require` loads. What differs each time a program is loaded (strings, numbers of functions, tables) is not in the code: it gets them when it runs.
+   - An archive finds a function by 16 bytes of hash. TypeScript is 14,459 functions and loops in 72 MB, 5 KB each. It starts no sooner than one without, by more than the noise; its first parse is 6 to 28% shorter, later ones are about the same.
+   - `Program::left_out` counts the instructions of each function that always leave. Next: that down to none, and shorter code.
 
 ---
 

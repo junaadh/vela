@@ -10,5 +10,7 @@ description = "Vela's functions and hot loops as machine code, made while a prog
 cranelift-codegen = { version = "=0.139.1", default-features = false, features = ["std", "host-arch"] }
 cranelift-frontend = { version = "=0.139.1", default-features = false, features = ["std"] }
 cranelift-native = { version = "=0.139.1", default-features = false, features = ["std"] }
+# As in vela-vm: names the code made ahead of time.
+foldhash = "0.2"
 vela-sys = { path = "../vela-sys" }
 vela-vm = { path = "../vela-vm", default-features = false }

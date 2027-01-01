@@ -3359,6 +3359,7 @@ dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
  "cranelift-native",
+ "foldhash",
  "vela-sys",
  "vela-vm",
 ]

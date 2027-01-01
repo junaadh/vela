@@ -134,10 +134,18 @@ impl Kinds {
             | Op::Return { .. }
             | Op::ReturnIs { .. }
             | Op::Make { .. }
+            | Op::Given { .. }
+            | Op::Length { .. }
+            | Op::Free { .. }
             | Op::New { .. }
             | Op::Constructed { .. }
             | Op::SuperProperty { .. }
             | Op::PlainArray { .. }
+            | Op::Ask { .. }
+            | Op::DefineProperty { .. }
+            | Op::SwitchText { .. }
+            | Op::TryEnter { .. }
+            | Op::TryExit { .. }
             | Op::Leave => unreachable!("only whole functions have it"),
         }
     }

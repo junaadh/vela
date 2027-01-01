@@ -1,0 +1,30 @@
+'use strict';
+const out = [];
+const run = (name, f, ...sets) => { for (let r = 0; r < 4000; r++) for (const a of sets) { let v; try { v = f(...a); } catch (e) { v = e.name + ': ' + e.message; } if (r === 0 || r === 3999) out.push(name + ' ' + String(v)); } };
+function sw(x) { switch (x) { case 0: return 'zero'; case 1: return 'one'; case 2: return 'two'; case 3: return 'three'; case 65: return 'A'; case -1: return 'minus'; default: return 'other'; } }
+run('switch', sw, [0], [-0], [1.0], [4 / 2], [2.5], [NaN], [Infinity], [2 ** 32 + 1], [-1], ['1'], [null], [true], [1n], ['A'.charCodeAt(0)]);
+run('charswitch', (s, i) => sw(s.charCodeAt(i)), ['A', 0], ['A', 5]);
+class L { constructor() { this.length = 7; } get() { return this.length; } }
+class M { get length() { return 9; } get() { return this.length; } }
+const len = x => x.length;
+run('length', len, [new L()], [new M()], [[1, 2]], ['abc'], [{}], [Object.create({ length: 3 })], [function (a, b) {}], [new Uint8Array(4)], [null], [5], [[, , ,]], [new Proxy({ length: 1 }, {})], ['x'.repeat(50) + 'y']);
+run('own', o => o.get(), [new L()], [new M()]);
+const eq = (a, b) => (a == b) + ' ' + (a != b), o1 = {}, v = { valueOf() { return 3; } };
+run('loose', eq, ['a', 'a'], ['1', 1], [o1, o1], [o1, {}], [null, undefined], [null, 0], ['', 0], [true, 1], [true, '1'], [v, 3], [3, v], [1n, 1], ['1', 1n], [NaN, NaN], [Symbol.iterator, Symbol.iterator], [[1], 1], [eq, 'x'], [1.5, '1.5'], [o1, null]);
+const forin = o => { let s = ''; for (const k in o) { if (k === 'del') delete o.gone; s += k; } return s; };
+run('forin', o => forin(o()), [() => ({ a: 1, b: 2 })], [() => ({ del: 1, gone: 2, c: 3 })], [() => [1, 2, 3]], [() => Object.create({ up: 1 }, { x: { value: 1, enumerable: true } })], [() => 'ab'], [() => null]);
+const set = new Set([1, 'b', 3]), map = new Map([[1, 'x'], ['k', 2]]);
+run('forof', s => { let t = ''; for (const x of s) t += String(x) + ';'; return t; }, [set], [map], ['h\u{1F600}i'], [[1, , 3]], [map.keys()], [new Uint8Array(3)]);
+run('grow', () => { const s = new Set([1, 2]); let n = 0; for (const x of s) { if (n < 6) s.add(n + 10); s.delete(1); n++; } return n; }, []);
+const node = Object.assign([1, 2, 3], { pos: 1, end: 2 }), odd = Object.assign([1, 2], { [Symbol.iterator]: function* () { yield 'mine'; } });
+const spread = a => { const [x, y] = a; let n = ''; for (const e of a) n += e; return [x, y, ...a].join() + n; };
+run('nodearray', spread, [node], [odd], [[1, , 3]], [[]]);
+globalThis.loose = 1; run('free', () => { globalThis.loose++; return typeof loose + (loose > 0) + Math.max(1, 2) + parseInt('12'); }, []);
+run('unbound', () => nothing, []);
+function host() {} run('fnprop', (f, x) => { f.errors = x; f['two'] = x; return f.errors + f.two + f.name + f.length; }, [host, 1], [host, 'z']);
+run('fnname', f => { f.name = 'q'; return f.name; }, [host]);
+run('setindex', (a, k, x) => { a[k] = x; return JSON.stringify(a); }, [[], 'k', 1], [{}, 1, 2], [Object.freeze([1]), 0, 2], [Object.freeze({}), 'a', 1], [new Uint8Array(2), 1, 300], [new Uint8Array(2), 0, { valueOf() { return 7; } }], [{ set z(v) { this.got = v; } }, 'z', 4], [null, 'a', 1], [[1, 2], 'length', 1]);
+const exp = {}; let inner = 5; Object.defineProperty(exp, 'val', { enumerable: true, get: function () { return inner; } }); Object.defineProperty(exp, 'fn', { enumerable: true, get: function () { return host2; } }); function host2(a) { return a + inner; }
+run('getter', () => { inner++; return typeof exp.val + typeof exp.fn(1) + (exp.fn(1) - exp.val); }, []);
+run('tdz', () => { const e = {}; Object.defineProperty(e, 'late', { get: function () { return late; } }); const r = e.late; let late = 1; return r; }, []);
+console.log(out.join('\n'));
