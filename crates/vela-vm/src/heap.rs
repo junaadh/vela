@@ -265,6 +265,26 @@ pub(crate) struct Block {
 }
 
 const NO_PARENT: u32 = u32::MAX;
+
+/// Where compiled code finds a heap string's units, and whether a string's methods are as they
+/// were: offsets in a [Block] and in the [Heap] (see [crate::tier::layout]).
+pub mod text_at {
+    use super::{Block, Heap, Intrinsics, STRING_PROTO, Slab, Val};
+    use crate::heap::arena::Chunks;
+    use std::mem::offset_of;
+    use vela_sys::pages::Pages;
+
+    pub const BLOCK: usize = size_of::<Block>();
+    pub const BLOCK_START: usize = offset_of!(Block, start);
+    pub const BLOCK_SIZE: usize = offset_of!(Block, size);
+    pub const BLOCKS: usize = offset_of!(Heap, blocks) + offset_of!(Slab<Block>, items) + Pages::<Block>::START;
+    pub const BYTES: usize = offset_of!(Heap, bytes) + offset_of!(Chunks<u8>, data) + Pages::<u8>::START;
+    pub const UNITS: usize = offset_of!(Heap, units) + offset_of!(Chunks<u16>, data) + Pages::<u16>::START;
+    pub const PROTO: usize = offset_of!(Heap, intrinsics) + offset_of!(Intrinsics, 0) + STRING_PROTO * size_of::<Val>();
+    pub const SHAPE: usize = offset_of!(Heap, unit_shape.0);
+    pub const SLOTS: usize = offset_of!(Heap, unit_shape.1);
+    pub const METHODS: usize = offset_of!(Heap, unit_methods);
+}
 const NO_ATOM: u32 = u32::MAX;
 /// From this many units on, a string leaves room before it: text is often put in front of a
 /// long one (`"<script>" + json`), and then need not be copied.

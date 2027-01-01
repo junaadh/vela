@@ -504,7 +504,6 @@ impl<'a> Lower<'a> {
     pub(crate) fn length(&mut self, dst: u16, array: u16, site: Option<u32>, leave: Block) {
         let value = self.value(array);
         let (other, done) = (self.b.create_block(), self.b.create_block());
-        self.cold(other);
         let result = self.b.append_block_param(done, I64);
         let record = self.record_of(value, false, other);
         let len = self.field(record, layout::ARRAY_LEN);
@@ -516,6 +515,12 @@ impl<'a> Lower<'a> {
         let len = self.boxed(Side::Int(len));
         self.b.ins().jump(done, &[BlockArg::Value(len)]);
         self.b.switch_to_block(other);
+        let rare = self.b.create_block();
+        self.cold(rare);
+        let len = self.text_length(value, rare);
+        let len = self.boxed(Side::Int(len));
+        self.b.ins().jump(done, &[BlockArg::Value(len)]);
+        self.b.switch_to_block(rare);
         let mut none_to = leave;
         if let Some(site) = site {
             // An object's is a property, but a typed array's is the runtime's to say.
@@ -970,21 +975,45 @@ impl<'a> Lower<'a> {
 
     /// Does a call of `callee` here, and goes on at `to`, when it is the built-in `like` and its
     /// arguments are what that takes. Code goes on after for all else, which the call does.
-    fn built_in(&mut self, to: i32, dst: u16, like: Like, callee: Value, this: Value, args: usize) {
+    fn built_in(&mut self, to: i32, dst: u16, like: Like, callee: Value, this: Value, (args, count): (usize, u16)) {
         if matches!(like, Like::Floor | Like::Ceil | Like::Trunc) && !self.rounds {
             return;
         }
         let (other, known) = (self.b.create_block(), self.own().known.clone());
         let likes = self.field_of_context(offset_of!(Context, likes));
-        let it = self.load(likes, like as usize * 8);
+        let it = self.load(likes, like.code() * 8);
         let is_it = self.b.ins().icmp(IntCC::Equal, callee, it);
         self.go_on_if(is_it, other);
         // The call spends a step, as any does.
         let steps = self.load(self.given, offset_of!(Context, steps));
         self.go_on_if(steps, other);
         let region = self.own().region;
-        let first = self.numeric(Operand::Slot(region.lists[args]));
+        let given = &region.lists[args..args + usize::from(count)];
+        // A `DataView`'s and a string's arguments are as they are; `Math`'s are numbers.
+        let first = match like.of_view() || like.of_string() {
+            true => self.get(given[0]),
+            false => self.numeric(Operand::Slot(given[0])),
+        };
         let side = match (like, first) {
+            (Like::Get(_), offset) => {
+                let little = given.get(1).map(|&slot| self.get(slot));
+                self.view_access(like, this, offset, None, little, other)
+            }
+            (Like::Set(_), offset) => {
+                let stored = self.get(given[1]);
+                let little = given.get(2).map(|&slot| self.get(slot));
+                self.view_access(like, this, offset, Some(stored), little, other)
+            }
+            (Like::CharCodeAt | Like::CodePointAt, at) => {
+                // None: no string, no index or out of bounds, which the call answers.
+                let (at, point) = (self.boxed(at), self.b.ins().iconst(I64, i64::from(like == Like::CodePointAt)));
+                let unit = self.ask(Stub::Unit, this, at, point);
+                let none = self.is(unit, bits::HOLE);
+                let next = self.b.create_block();
+                self.b.ins().brif(none, other, &[], next, &[]);
+                self.b.switch_to_block(next);
+                Side::Int(self.b.ins().ireduce(I32, unit))
+            }
             (Like::Push, _) => {
                 let value = self.boxed(first);
                 let length = self.ask(Stub::Push, this, value, value);
@@ -995,9 +1024,9 @@ impl<'a> Lower<'a> {
                 Side::Boxed(length)
             }
             _ => {
-                let second = match like.takes() {
-                    2 => self.numeric(Operand::Slot(region.lists[args + 1])),
-                    _ => first,
+                let second = match given.get(1) {
+                    Some(&slot) => self.numeric(Operand::Slot(slot)),
+                    None => first,
                 };
                 match self.built_in_of(like, first, second, other) {
                     // Mostly an index, or a count.
@@ -1088,7 +1117,7 @@ impl<'a> Lower<'a> {
                 let (text, at) = (self.value(text), self.value(at));
                 let point = self.b.ins().iconst(I64, i64::from(point));
                 let leave = self.exit(leaves(from));
-                let unit = self.ask(Stub::UnitAt, text, at, point);
+                let unit = self.ask(Stub::Unit, text, at, point);
                 let none = self.is(unit, bits::HOLE);
                 let next = self.b.create_block();
                 self.b.ins().brif(none, leave, &[], next, &[]);
@@ -1148,8 +1177,8 @@ impl<'a> Lower<'a> {
                         self.go_on_if(plain, leave);
                         let (callee, this) = (self.value(callee), self.value(this));
                         // Not `push`, which is done on what it is called on, and by the name.
-                        if let Some(like) = like.filter(|&like| like != Like::Push && like.takes() == count && !spread) {
-                            self.built_in(from + takes, dst, like, callee, this, args as usize);
+                        if let Some(like) = like.filter(|&like| like != Like::Push && like.takes(count.into()) && !spread) {
+                            self.built_in(from + takes, dst, like, callee, this, (args as usize, count));
                         }
                         (callee, this)
                     }
@@ -1165,8 +1194,8 @@ impl<'a> Lower<'a> {
                         let leave = self.planned(from);
                         let object = self.value(object);
                         let callee = self.find(object, site, Stub::Method, leave);
-                        if let Some(like) = like.filter(|like| like.takes() == count && !spread) {
-                            self.built_in(from + takes, dst, like, callee, object, args as usize);
+                        if let Some(like) = like.filter(|like| like.takes(count.into()) && !spread) {
+                            self.built_in(from + takes, dst, like, callee, object, (args as usize, count));
                         }
                         (callee, object)
                     }

@@ -6,6 +6,7 @@
 use std::borrow::Cow;
 use crate::{Fault, RunError};
 use crate::heap::Heap;
+use crate::heap::buffers::ElementKind;
 use crate::heap::bigint::Operand;
 use vela_ir::NumericOp;
 
@@ -62,7 +63,17 @@ pub(crate) const MAX: u32 = 28;
 pub(crate) const IMUL: u32 = 29;
 pub(crate) const FROUND: u32 = 30;
 pub(crate) const CLZ32: u32 = 31;
-pub(crate) const ATOM_NAMES: [&str; 32] = [
+/// The first of `DataView`'s get methods, its set methods after them (see [DATA_KINDS]).
+pub(crate) const DATA_GETS: u32 = 32;
+/// The element kinds of the methods from [DATA_GETS] on, in their order.
+pub(crate) const DATA_KINDS: [ElementKind; 8] = {
+    use ElementKind::{Float32, Float64, Int8, Int16, Int32, Uint8, Uint16, Uint32};
+    [Int8, Uint8, Int16, Uint16, Int32, Uint32, Float32, Float64]
+};
+/// Of the methods of strings that loops do by [crate::tier::Op::UnitAt].
+pub(crate) const CHAR_CODE_AT: u32 = 48;
+pub(crate) const CODE_POINT_AT: u32 = 49;
+pub(crate) const ATOM_NAMES: [&str; 50] = [
     "length",
     "push",
     "pop",
@@ -95,6 +106,24 @@ pub(crate) const ATOM_NAMES: [&str; 32] = [
     "imul",
     "fround",
     "clz32",
+    "getInt8",
+    "getUint8",
+    "getInt16",
+    "getUint16",
+    "getInt32",
+    "getUint32",
+    "getFloat32",
+    "getFloat64",
+    "setInt8",
+    "setUint8",
+    "setInt16",
+    "setUint16",
+    "setInt32",
+    "setUint32",
+    "setFloat32",
+    "setFloat64",
+    "charCodeAt",
+    "codePointAt",
 ];
 
 /// The largest number bits. Arithmetic on canonical NaNs only makes canonical NaNs (on

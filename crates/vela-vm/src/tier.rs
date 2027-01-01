@@ -38,7 +38,7 @@ use crate::heap::Heap;
 use crate::heap::buffers::ElementKind;
 use crate::load::{Insn, Site, order, target};
 use crate::table::Table;
-use crate::value::Val;
+use crate::value::{CHAR_CODE_AT, CODE_POINT_AT, DATA_GETS, DATA_KINDS, Val};
 use crate::{FastMap, Program, Vm};
 use vela_ir::Type;
 
@@ -64,6 +64,8 @@ pub mod bits {
     pub const SHORT_BIT: u64 = value::SHORT_BIT;
     pub const SHORT_LEN: i64 = 40;
     pub const HEAP_LEN: u64 = 0xFF_FFFF;
+    /// Where a heap string's bits have its block's number, which is as wide as the length.
+    pub const HEAP_BLOCK: i64 = 24;
     /// One more than `FALSE`.
     pub const TRUE: u64 = Val::TRUE.raw_bits();
     /// A variable before its declaration ran.
@@ -91,6 +93,7 @@ pub mod layout {
     use crate::load::Site;
     use std::mem::offset_of;
 
+    pub use crate::heap::text_at;
     /// A string constant's place in [Context::strs], and its length there.
     pub const STR: usize = size_of::<crate::value::Str>();
     pub const STR_LEN: usize = offset_of!(crate::value::Str, len);
@@ -158,8 +161,12 @@ pub mod layout {
     pub const VIEW_BASE: usize = offset_of!(Elements, base);
     pub const VIEW_LEN: usize = offset_of!(Elements, length);
     pub const VIEW_KIND: usize = offset_of!(Elements, kind);
+    /// The kind of a view that is a `DataView`.
+    pub const DATA_VIEW: u8 = crate::heap::buffers::DATA_VIEW;
     /// All of them, for what depends on them to say so.
-    pub const ALL: [usize; 35] = [
+    pub const ALL: [usize; 45] = [
+        text_at::BLOCK, text_at::BLOCK_START, text_at::BLOCK_SIZE, text_at::BLOCKS, text_at::BYTES, text_at::UNITS, text_at::PROTO,
+        text_at::SHAPE, text_at::SLOTS, text_at::METHODS,
         OBJECT_KINDS, OBJECT_LINK, HOST_ONLY as usize, VIEW_TOP as usize, VIEW, VIEW_BASE, VIEW_LEN, VIEW_KIND,
         ARRAY, ARRAY_START, ARRAY_LEN, ARRAY_CAPACITY, ARRAY_FLAGS, OBJECT, OBJECT_SHAPE, OBJECT_START, OBJECT_CAPACITY, SITE, SITE_SHAPE,
         SITE_SLOT, SITE_NEXT, SITE_HOLDER, SITE_CHAIN, SITE_COUNT, SITE_ATOM, OBJECT_WATCHED, ARRAY_PROPS, SHARED_AT, SHARED_SHIFT, ENTRY,
@@ -321,8 +328,9 @@ pub enum Op {
     Leave,
     // Only in loops:
     /// `callee`, a [Callee::Method] or a [Callee::Slot], called on `a` and, when it takes two, `b`:
-    /// done when it is the built-in `like`.
-    Math { like: Like, dst: u16, callee: Callee, a: u16, b: u16 },
+    /// done when it is the built-in `like`. `a` and `b` are its first two arguments, `a` twice
+    /// when there is one; `c`, of a `DataView`'s, the byte order when it was given.
+    Math { like: Like, dst: u16, callee: Callee, a: u16, b: u16, c: Option<u16> },
 }
 
 /// What [Op::Ask] asks. The last three give nothing for `dst`.
@@ -420,10 +428,38 @@ pub enum Like {
     Fround,
     Clz32,
     Push,
+    /// `DataView.prototype.get*` of numbers, by the kind it reads.
+    Get(ElementKind),
+    /// And `set*`.
+    Set(ElementKind),
+    /// Of a string, where whole functions do them; loops have [Op::UnitAt] for these.
+    CharCodeAt,
+    CodePointAt,
 }
 
 impl Like {
-    pub const COUNT: usize = Like::Push as usize + 1;
+    pub const COUNT: usize = 11 + 2 * 12 + 2;
+
+    /// As a number below [Like::COUNT].
+    pub fn code(self) -> usize {
+        match self {
+            Self::Sqrt => 0,
+            Self::Abs => 1,
+            Self::Floor => 2,
+            Self::Ceil => 3,
+            Self::Trunc => 4,
+            Self::Min => 5,
+            Self::Max => 6,
+            Self::Imul => 7,
+            Self::Fround => 8,
+            Self::Clz32 => 9,
+            Self::Push => 10,
+            Self::Get(kind) => 11 + kind as usize,
+            Self::Set(kind) => 23 + kind as usize,
+            Self::CharCodeAt => 35,
+            Self::CodePointAt => 36,
+        }
+    }
 
     /// The one that a method named by `atom` may be.
     fn named(atom: u32) -> Option<Self> {
@@ -440,13 +476,37 @@ impl Like {
             FROUND => Self::Fround,
             CLZ32 => Self::Clz32,
             PUSH => Self::Push,
-            _ => return None,
+            CHAR_CODE_AT => Self::CharCodeAt,
+            CODE_POINT_AT => Self::CodePointAt,
+            _ => {
+                let at = atom.checked_sub(DATA_GETS)? as usize;
+                match DATA_KINDS.get(at) {
+                    Some(&kind) => Self::Get(kind),
+                    None => Self::Set(*DATA_KINDS.get(at - DATA_KINDS.len())?),
+                }
+            }
         })
     }
 
-    /// How many arguments code does it with.
-    pub fn takes(self) -> u16 {
-        if matches!(self, Self::Min | Self::Max | Self::Imul) { 2 } else { 1 }
+    /// Whether code does it with `count` arguments. Those of a `DataView` may leave out the
+    /// byte order.
+    pub fn takes(self, count: u32) -> bool {
+        match self {
+            Self::Min | Self::Max | Self::Imul => count == 2,
+            Self::Get(_) => count == 1 || count == 2,
+            Self::Set(_) => count == 2 || count == 3,
+            _ => count == 1,
+        }
+    }
+
+    /// Whether it reads a unit of the string it is called on.
+    pub fn of_string(self) -> bool {
+        matches!(self, Self::CharCodeAt | Self::CodePointAt)
+    }
+
+    /// Whether it is a method of the object it is called on, which code then looks at.
+    pub fn of_view(self) -> bool {
+        matches!(self, Self::Get(_) | Self::Set(_))
     }
 }
 
@@ -590,7 +650,7 @@ impl Op {
             Variable::Captured(slot) => Some(slot),
             Variable::Global(_) => None,
         };
-        let mut third = None;
+        let (mut third, mut fourth, mut fifth) = (None, None, None);
         let (a, b) = match *self {
             Op::Const { .. }
             | Op::Jump { .. }
@@ -607,8 +667,12 @@ impl Op {
             | Op::Throw
             | Op::Leave => (None, None),
             Op::Length { object, .. } => (Some(object), None),
-            Op::Math { callee, a, b, .. } => {
+            Op::Math { callee, a, b, c, .. } => {
                 third = Some(b);
+                fourth = c;
+                if let Callee::On { this, .. } = callee {
+                    fifth = Some(this);
+                }
                 (callee.slot(), Some(a))
             }
             Op::Yield { dst, src } => (Some(src), Some(dst)),
@@ -650,7 +714,7 @@ impl Op {
             Op::Store { to, src, .. } => (Some(src), cell(to)),
             Op::Arith { a, b, .. } | Op::Bitwise { a, b, .. } | Op::Order { a, b, .. } | Op::JumpOrder { a, b, .. } => (slot(a), slot(b)),
         };
-        a.into_iter().chain(b).chain(third)
+        a.into_iter().chain(b).chain(third).chain(fourth).chain(fifth)
     }
 
     /// A loop's, with other slots: `read` for those it reads and `write` for the one it writes.
@@ -669,7 +733,6 @@ impl Op {
             Op::Const { .. } | Op::Jump { .. } | Op::Free { .. } => {}
             Op::JumpTest { .. }
             | Op::Switch { .. }
-            | Op::UnitAt { .. }
             | Op::This { .. }
             | Op::Callee { .. }
             | Op::Call { .. }
@@ -694,6 +757,7 @@ impl Op {
             | Op::Runtime { .. }
             | Op::Throw
             | Op::Leave => unreachable!("only whole functions have it"),
+            Op::UnitAt { text, at, .. } => (*text, *at) = (read(*text), read(*at)),
             Op::Move { src, .. }
             | Op::Read { src, .. }
             // The variable is one, before and after.
@@ -712,11 +776,13 @@ impl Op {
             Op::Element { array, key, .. } | Op::Within { array, key, .. } => (*array, *key) = (read(*array), read(*key)),
             Op::SetElement { array, key, src } => (*array, *key, *src) = (read(*array), read(*key), read(*src)),
             Op::ArrayLength { array: object, .. } | Op::Property { object, .. } => *object = read(*object),
-            Op::Math { callee, a, b, .. } => {
-                if let Callee::Method { object: slot, .. } | Callee::Slot(slot) = callee {
-                    *slot = read(*slot);
+            Op::Math { callee, a, b, c, .. } => {
+                match callee {
+                    Callee::Method { object: slot, .. } | Callee::Slot(slot) => *slot = read(*slot),
+                    Callee::On { callee, this, .. } => (*callee, *this) = (read(*callee), read(*this)),
+                    _ => {}
                 }
-                (*a, *b) = (read(*a), read(*b));
+                (*a, *b, *c) = (read(*a), read(*b), c.map(&read));
             }
             Op::SetProperty { object, src, .. } => (*object, *src) = (read(*object), read(*src)),
             Op::Arith { a, b, .. } | Op::Bitwise { a, b, .. } | Op::Order { a, b, .. } | Op::JumpOrder { a, b, .. } => {
@@ -740,6 +806,7 @@ impl Op {
             | Op::Order { dst, .. }
             | Op::Truthy { dst, .. }
             | Op::Free { dst, .. }
+            | Op::UnitAt { dst, .. }
             | Op::Math { dst, .. } => *dst = write(*dst),
             _ => {}
         }
@@ -790,8 +857,8 @@ impl Op {
                 let (kind, a, b) = match callee {
                     Callee::Known(at) => (28, at.into(), 0),
                     Callee::Slot(slot) => (29, slot.into(), 0),
-                    Callee::On { callee, this, like } => (30, callee.into(), u64::from(this) | like.map_or(0, |like| like as u64 + 1) << 32),
-                    Callee::Method { object, site, like } => (31, object.into(), u64::from(site) | like.map_or(0, |like| like as u64 + 1) << 32),
+                    Callee::On { callee, this, like } => (30, callee.into(), u64::from(this) | like.map_or(0, |like| like.code() as u64 + 1) << 32),
+                    Callee::Method { object, site, like } => (31, object.into(), u64::from(site) | like.map_or(0, |like| like.code() as u64 + 1) << 32),
                     Callee::Getter { object, site } => (39, object.into(), site.into()),
                     Callee::Super { class, this } => (40, class.into(), this.into()),
                 };
@@ -800,12 +867,14 @@ impl Op {
             Op::Return { src } => [32, src.into(), 0, 0, 0, 0],
             Op::ReturnIs { bits } => [33, bits, 0, 0, 0, 0],
             Op::Leave => [34, 0, 0, 0, 0, 0],
-            Op::Math { like, dst, callee, a, b } => {
+            Op::Math { like, dst, callee, a, b, c } => {
                 let (object, site) = match callee {
                     Callee::Method { object, site, .. } => (object, u64::from(site) + 1),
+                    Callee::On { callee, this, .. } => (callee, 1 << 32 | u64::from(this)),
                     _ => (callee.slot().unwrap_or(0), 0),
                 };
-                [56, u64::from(dst) << 32 | u64::from(object), site, like as u64, a.into(), b.into()]
+                let c = c.map_or(0, |c| u64::from(c) + 1);
+                [56, u64::from(dst) << 32 | u64::from(object), site, like.code() as u64, a.into(), u64::from(b) | c << 16]
             }
             Op::Mode { dst } => [50, dst.into(), 0, 0, 0, 0],
             Op::Cross { enters } => [51, enters.into(), 0, 0, 0, 0],
@@ -1210,6 +1279,10 @@ fn steps(program: &Program, pc: usize, start: usize, names: &mut Names) -> Optio
             ]);
         }
         insn if names.whole => functions::op(program, insn, pc, start, names)?,
+        // What scanners do with strings.
+        Insn::UnitAt { point, dst, text, at } => Op::UnitAt { point, dst, text, at },
+        Insn::ShortStr { units, dst } => Op::Const { dst, bits: Val::short(crate::value::Short::from_padded(units)).raw_bits() },
+        Insn::Str { dst, value } => Op::Const { dst, bits: program.string_constant(value)?.raw_bits() },
         // A global of the language, as `Math` is.
         Insn::GetFree { dst, args } => {
             let (_, _, site) = names.site(*program.operands.get(args as usize)?)?;
@@ -1221,13 +1294,23 @@ fn steps(program: &Program, pc: usize, start: usize, names: &mut Names) -> Optio
         Insn::CallMethod { dst, args } => {
             let words = program.operands.get(args as usize..)?;
             let (object, atom, site) = names.site(*words.first()?)?;
+            // A unit of a string, which the runtime says with no call being made.
+            if matches!(atom, CHAR_CODE_AT | CODE_POINT_AT) && words.get(1) == Some(&1) {
+                let op = Op::UnitAt { point: atom == CODE_POINT_AT, dst, text: object, at: u16::try_from(*words.get(2)?).ok()? };
+                return Some(vec![Step { from, leave: from, op }]);
+            }
             let like = Like::named(atom)?;
             math(like, dst, Callee::Method { object, site, like: Some(like) }, words.get(1..)?)?
         }
         Insn::CallThis { dst, args } => {
             let words = program.operands.get(args as usize..)?;
             let callee = u16::try_from(*words.first()?).ok()?;
-            math(named_before(program, names.sites, pc, callee)?, dst, Callee::Slot(callee), words.get(2..)?)?
+            let like = named_before(program, names.sites, pc, callee)?;
+            let called = match like.of_view() {
+                true => Callee::On { callee, this: u16::try_from(*words.get(1)?).ok()?, like: Some(like) },
+                false => Callee::Slot(callee),
+            };
+            math(like, dst, called, words.get(2..)?)?
         }
         _ => return None,
     };
@@ -1238,13 +1321,17 @@ fn steps(program: &Program, pc: usize, start: usize, names: &mut Names) -> Optio
 /// takes.
 fn math(like: Like, dst: u16, callee: Callee, words: &[u32]) -> Option<Op> {
     let (&count, slots) = words.split_first()?;
-    if like == Like::Push || u32::from(like.takes()) != count {
+    if like == Like::Push || like.of_string() || !like.takes(count) {
         return None;
     }
     let slot = |at: usize| slots.get(at).and_then(|&slot| u16::try_from(slot).ok());
     let a = slot(0)?;
-    let b = if count == 2 { slot(1)? } else { a };
-    Some(Op::Math { like, dst, callee, a, b })
+    let (b, c) = match like {
+        Like::Get(_) => (a, if count == 2 { Some(slot(1)?) } else { None }),
+        Like::Set(_) => (slot(1)?, if count == 3 { Some(slot(2)?) } else { None }),
+        _ => (if count == 2 { slot(1)? } else { a }, None),
+    };
+    Some(Op::Math { like, dst, callee, a, b, c })
 }
 
 /// The built-in that by its name `callee` may be, which the call at `pc` reads from there: by the
@@ -1569,6 +1656,8 @@ impl Natives {
             heap: (&raw mut *heap).cast(),
             program: (&raw const *program).cast(),
             helpers: &functions::HELPERS,
+            // A constant's length is there.
+            strs: program.pool().strs.as_ptr().cast(),
             ..Context::NONE
         };
         // SAFETY: `Native::new`'s contract. The frame has the slots, a `Val` is a `u64`, and the

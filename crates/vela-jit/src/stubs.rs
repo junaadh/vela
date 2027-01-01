@@ -42,6 +42,8 @@ pub(crate) enum Stub {
     TypedRead,
     /// Writes one, and anything else as [Helpers::set_element] does.
     TypedWrite,
+    /// One unit of a string, which asks [Helpers::unit_at] for all that is not usual.
+    Unit,
     // The runtime's, as [Helpers] says:
     LookUp,
     CallOther,
@@ -84,13 +86,13 @@ pub(crate) enum Stub {
 }
 
 /// Those that are written here, in order.
-pub(crate) const WRITTEN: [Stub; 10] = [Stub::Shim, Stub::Read, Stub::Write, Stub::Define, Stub::Low, Stub::Enter, Stub::EnterOther, Stub::Same, Stub::TypedRead, Stub::TypedWrite];
+pub(crate) const WRITTEN: [Stub; 11] = [Stub::Shim, Stub::Read, Stub::Write, Stub::Define, Stub::Low, Stub::Enter, Stub::EnterOther, Stub::Same, Stub::TypedRead, Stub::TypedWrite, Stub::Unit];
 
 impl Stub {
     /// Where [Helpers] has it, when it is one of the runtime's.
     pub(crate) fn of_runtime(self) -> Option<usize> {
         Some(match self {
-            Self::Shim | Self::Read | Self::Write | Self::Define | Self::Low | Self::Enter | Self::EnterOther | Self::Same | Self::TypedRead | Self::TypedWrite => return None,
+            Self::Shim | Self::Read | Self::Write | Self::Define | Self::Low | Self::Enter | Self::EnterOther | Self::Same | Self::TypedRead | Self::TypedWrite | Self::Unit => return None,
             Self::LookUp => offset_of!(Helpers, look_up),
             Self::CallOther => offset_of!(Helpers, call_other),
             Self::Getter => offset_of!(Helpers, getter),
@@ -233,6 +235,7 @@ pub(crate) fn write(stub: Stub, isa: &dyn TargetIsa, func: &mut Function, contex
         Stub::Same => lower.stub_same(&args),
         Stub::TypedRead => lower.stub_typed_read(&args),
         Stub::TypedWrite => lower.stub_typed_write(&args),
+        Stub::Unit => lower.stub_unit(&args),
         Stub::Low => {
             let none = lower.b.create_block();
             let low = lower.to_int32(Side::Boxed(args[1]), none);
@@ -670,9 +673,45 @@ impl Lower<'_> {
             let element = self.boxed(element);
             self.gives(element);
         }
+        // One unit of a string, where that is a byte's.
         self.b.switch_to_block(other);
+        let asks = self.b.create_block();
+        let index = self.whole(Side::Boxed(key), asks);
+        let index = self.b.ins().uextend(I64, index);
+        let text = self.one_unit_string(target, index, asks);
+        self.gives(text);
+        self.b.switch_to_block(asks);
         let element = self.ask(Stub::Element, target, key, key);
         self.gives(element);
+    }
+
+    /// Of [Stub::Unit]: the context, the value, the index, and 1 for `codePointAt`.
+    fn stub_unit(&mut self, args: &[Value]) {
+        let &[_, text, at, point] = args else { return };
+        let other = self.b.create_block();
+        self.b.set_cold_block(other);
+        self.unit_method_is_plain(point, other);
+        let index = self.whole(Side::Boxed(at), other);
+        let index = self.b.ins().uextend(I64, index);
+        let unit = self.unit_of_string(text, index, other);
+        self.gives_unit(unit, point, other);
+        self.b.switch_to_block(other);
+        let unit = self.ask(Stub::UnitAt, text, at, point);
+        self.gives(unit);
+    }
+
+    /// Answers with the number `unit`, but for the first half of a pair with `point`, which is
+    /// read with the second.
+    fn gives_unit(&mut self, unit: Value, point: Value, other: Block) {
+        let half = self.b.ins().band_imm_u(unit, 0xfc00);
+        let first = self.b.ins().icmp_imm_u(IntCC::Equal, half, 0xd800);
+        let wanted = self.b.ins().icmp_imm_u(IntCC::NotEqual, point, 0);
+        let pair = self.b.ins().band(first, wanted);
+        let whole = self.b.ins().icmp_imm_u(IntCC::Equal, pair, 0);
+        self.go_on_if(whole, other);
+        let top = self.bits(bits::INT_TOP << bits::INT_SHIFT);
+        let number = self.b.ins().bor(unit, top);
+        self.gives(number);
     }
 
     /// Of [Stub::TypedWrite]: the context, the value written to, the key, and the value.
@@ -758,7 +797,7 @@ impl Lower<'_> {
     }
 
     /// Whether `value` is a string, and whether one of the heap's.
-    fn string_tag(&mut self, value: Value) -> (Value, Value) {
+    pub(crate) fn string_tag(&mut self, value: Value) -> (Value, Value) {
         let tag = self.b.ins().ushr_imm_u(value, bits::STR_SHIFT);
         let constant = self.b.ins().icmp_imm_u(IntCC::Equal, tag, bits::STR_TOP as i64);
         let heap = self.b.ins().icmp_imm_u(IntCC::Equal, tag, bits::HEAP_STR_TOP as i64);
@@ -767,7 +806,7 @@ impl Lower<'_> {
 
     /// The length of the string `value`, which is one of the heap's when `heap`; the longest
     /// are all [bits::LONG_STR].
-    fn string_len(&mut self, value: Value, heap: Value) -> Value {
+    pub(crate) fn string_len(&mut self, value: Value, heap: Value) -> Value {
         let [of_heap, other, short, constant, done] = [(); 5].map(|()| self.b.create_block());
         let len = self.b.append_block_param(done, I64);
         self.b.ins().brif(heap, of_heap, &[], other, &[]);

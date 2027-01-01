@@ -53,7 +53,7 @@ const MAX_BYTES: usize = 1 << 31;
 const _: () = assert!(MAX_BYTES <= u32::MAX as usize);
 
 /// Element kinds, by the code the prelude uses: `Int8Array` is 0.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum ElementKind {
     Int8,
     Uint8,
@@ -1347,39 +1347,62 @@ impl Heap {
         self.has_plain_getter(value, crate::value::LENGTH, super::direct::Direct::TypedLength).then_some(view.length)
     }
 
-    /// Whether the property `atom` of object `value` is the accessor whose getter the VM does
-    /// itself as `direct`.
-    fn has_plain_getter(&mut self, value: Val, atom: u32, direct: super::direct::Direct) -> bool {
+    /// The property `atom` that object `value` has or inherits: its flags and what its slot holds.
+    /// Nothing of the program's runs; `None` also where that takes a proxy's trap.
+    fn found_on(&mut self, value: Val, atom: u32) -> Option<(u8, Val)> {
         let V::Object(mut holder) = value.unpack() else {
-            return false;
+            return None;
         };
         while holder != crate::shape::NO_PROTO {
-            let Some(rec) = self.objects.get(holder).copied() else {
-                return false;
-            };
+            let rec = self.objects.get(holder).copied()?;
             if rec.is_proxy() {
-                return false;
+                return None;
             }
             if let Some((slot, flags)) = self.shapes.property(rec.shape, atom) {
-                if flags & crate::shape::ACCESSOR == 0 || flags & crate::shape::EXPORT != 0 {
-                    return false;
+                if flags & crate::shape::EXPORT != 0 {
+                    return None;
                 }
-                let V::Array(pair) = self.slots.data[(rec.start + slot) as usize].unpack() else {
-                    return false;
-                };
-                let func = match self.elements(pair).first().map(|getter| getter.unpack()) {
-                    Some(V::Fn(func)) => func,
-                    Some(V::Closure(index)) => match self.closure(index) {
-                        Some(rec) => rec.func,
-                        None => return false,
-                    },
-                    _ => return false,
-                };
-                return self.direct(func).is_some_and(|entry| entry.direct == direct);
+                return Some((flags, self.slots.data[(rec.start + slot) as usize]));
             }
             holder = self.shapes.proto(rec.shape);
         }
-        false
+        None
+    }
+
+    /// Whether the method of `view` that `like` is named for is the built-in.
+    pub(crate) fn has_plain_method(&mut self, view: Val, like: usize) -> bool {
+        let gets = crate::value::DATA_KINDS.iter().map(|&kind| crate::tier::Like::Get(kind));
+        let sets = crate::value::DATA_KINDS.iter().map(|&kind| crate::tier::Like::Set(kind));
+        let Some(at) = gets.chain(sets).position(|of| of.code() == like) else { return false };
+        let Some((flags, method)) = self.found_on(view, crate::value::DATA_GETS + at as u32) else { return false };
+        let func = match method.unpack() {
+            V::Fn(func) => Some(func),
+            V::Closure(index) => self.closure(index).map(|rec| rec.func),
+            _ => None,
+        };
+        let found = func.and_then(|func| self.direct(func)).and_then(|entry| super::targets::like_of(entry.direct));
+        flags & crate::shape::ACCESSOR == 0 && found.is_some_and(|found| found.code() == like)
+    }
+
+    /// Whether the property `atom` of object `value` is the accessor whose getter the VM does
+    /// itself as `direct`.
+    fn has_plain_getter(&mut self, value: Val, atom: u32, direct: super::direct::Direct) -> bool {
+        let Some((flags, found)) = self.found_on(value, atom) else { return false };
+        if flags & crate::shape::ACCESSOR == 0 {
+            return false;
+        }
+        let V::Array(pair) = found.unpack() else {
+            return false;
+        };
+        let func = match self.elements(pair).first().map(|getter| getter.unpack()) {
+            Some(V::Fn(func)) => func,
+            Some(V::Closure(index)) => match self.closure(index) {
+                Some(rec) => rec.func,
+                None => return false,
+            },
+            _ => return false,
+        };
+        self.direct(func).is_some_and(|entry| entry.direct == direct)
     }
 
     /// Element `i` of typed array `value`, if it is one and `i` is in range. `None` too

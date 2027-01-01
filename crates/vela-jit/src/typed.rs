@@ -8,12 +8,13 @@
 
 use crate::lower::{Lower, Side};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
-use cranelift_codegen::ir::types::{F32, F64, I32, I64};
+use cranelift_codegen::ir::types::{F32, F64, I8, I16, I32, I64};
 use cranelift_codegen::ir::{Block, BlockArg, InstBuilder, MemFlagsData, Value};
 use cranelift_frontend::Variable as Var;
 use std::mem::offset_of;
 use vela_vm::ElementKind;
-use vela_vm::tier::{Callee, Context, Helpers, Like, Op, Operand, bits, layout};
+use vela_vm::tier::layout::text_at;
+use vela_vm::tier::{Callee, Context, Helpers, Like, Op, Operand, bits, layout, orders};
 
 /// What a step saw last: the value, where its elements are, and how many.
 #[derive(Clone, Copy)]
@@ -32,7 +33,7 @@ impl Lower<'_> {
         for (at, step) in self.webs.region.steps.iter().enumerate() {
             let none = match step.op {
                 Op::Element { .. } | Op::SetElement { .. } | Op::Within { .. } | Op::ArrayLength { .. } if self.kinds.typed(at).is_some() => NO_OBJECT,
-                Op::Math { .. } => NO_OBJECT,
+                Op::Math { .. } | Op::Property { .. } => NO_OBJECT,
                 Op::Free { .. } => bits::HOLE,
                 _ => continue,
             };
@@ -48,11 +49,55 @@ impl Lower<'_> {
 
     /// What the helper at `at` of [Helpers] says of `value`, which it only looks at.
     fn looked(&mut self, at: usize, value: Value) -> Value {
+        self.looked_with(at, value, value)
+    }
+
+    /// The same of `value` and `other`.
+    fn looked_with(&mut self, at: usize, value: Value, other: Value) -> Value {
         let table = self.field_of_context(offset_of!(Context, helpers));
         let code = self.b.ins().load(I64, MemFlagsData::trusted().with_readonly(true), table, at as i32);
         let signature = self.looks.expect("a loop's code");
-        let call = self.b.ins().call_indirect(signature, code, &[self.given, value, value, value]);
+        let call = self.b.ins().call_indirect(signature, code, &[self.given, value, other, other]);
         self.b.inst_results(call)[0]
+    }
+
+    /// A property that a loop reads: the object's own where the cache of `site` finds it, and
+    /// one it inherits, as a method mostly is, as the runtime finds it.
+    pub(crate) fn loop_property(&mut self, dst: u16, object: u16, site: u32, leave: Block) {
+        let value = self.get(object);
+        let value = self.boxed(value);
+        let (asks, done) = (self.b.create_block(), self.b.create_block());
+        let found = self.b.append_block_param(done, I64);
+        let record = self.record_of(value, true, leave);
+        let site = self.site(site);
+        let shape = self.field(record, layout::OBJECT_SHAPE);
+        let known = self.field(site, layout::SITE_SHAPE);
+        let same = self.b.ins().icmp(IntCC::Equal, shape, known);
+        self.go_on_if(same, asks);
+        let holder = self.field(site, layout::SITE_HOLDER);
+        let own = self.b.ins().icmp_imm_u(IntCC::Equal, holder, i64::from(layout::OWN));
+        self.go_on_if(own, asks);
+        let at = self.field(site, layout::SITE_SLOT);
+        let start = self.field(record, layout::OBJECT_START);
+        let place = self.value_at(start, at);
+        let property = self.load(place, 0);
+        self.b.ins().jump(done, &[BlockArg::Value(property)]);
+        self.b.switch_to_block(asks);
+        // Asked once for each receiver: the loop forgets it when it writes a property.
+        let cached = self.last_seen(value, |this, cached| {
+            let property = this.looked_with(offset_of!(Helpers, property), value, site);
+            this.b.def_var(cached.len, property);
+        });
+        let property = self.b.use_var(cached.len);
+        self.b.ins().jump(done, &[BlockArg::Value(property)]);
+        self.b.switch_to_block(done);
+        // A hole is what either has for none.
+        let none = self.is(found, bits::HOLE);
+        let next = self.b.create_block();
+        self.b.ins().brif(none, leave, &[], next, &[]);
+        self.b.switch_to_block(next);
+        let found = self.open(found, self.kinds.get(dst), leave);
+        self.set(dst, found);
     }
 
     /// Goes on with `value` as what the step saw last; when it was another, `look` says first what
@@ -177,13 +222,11 @@ impl Lower<'_> {
     /// these steps.
     pub(crate) fn element_of(&mut self, kind: ElementKind, side: Side, other: Block) -> Value {
         match kind {
-            ElementKind::Float64 => {
-                let number = self.float_of(side, other);
-                self.canonical(number)
-            }
+            // A NaN keeps its sign and payload, as the interpreter's store does and Node's: every
+            // number held is one the interpreter could hold.
+            ElementKind::Float64 => self.float_of(side, other),
             ElementKind::Float32 => {
                 let number = self.float_of(side, other);
-                let number = self.canonical(number);
                 self.b.ins().fdemote(F32, number)
             }
             // The nearest of 0 to 255, the even one of two as near; 0 for NaN.
@@ -322,23 +365,28 @@ impl Lower<'_> {
         self.set(dst, Side::Boxed(value));
     }
 
-    /// A property was written, which may be a global's.
+    /// A property was written, which may be a global's, or a method that a step calls.
     pub(crate) fn forget_globals(&mut self) {
-        let globals: Vec<Var> = self.cached.iter().filter(|&(&at, _)| matches!(self.webs.region.steps[at].op, Op::Free { .. })).map(|(_, cached)| cached.seen).collect();
-        for seen in globals {
+        let kept = |op| matches!(op, Op::Free { .. } | Op::Property { .. }) || matches!(op, Op::Math { like, .. } if like.of_view());
+        let forgotten: Vec<Var> = self.cached.iter().filter(|&(&at, _)| kept(self.webs.region.steps[at].op)).map(|(_, cached)| cached.seen).collect();
+        for seen in forgotten {
             let none = self.bits(bits::HOLE);
             self.b.def_var(seen, none);
         }
     }
 
     /// [Op::Math].
-    pub(crate) fn math(&mut self, like: Like, dst: u16, callee: Callee, [a, b]: [u16; 2], leave: Block) {
+    pub(crate) fn math(&mut self, like: Like, dst: u16, callee: Callee, [a, b]: [u16; 2], c: Option<u16>, leave: Block) {
+        if let (true, Callee::Method { object, .. }) = (like.of_view(), callee) {
+            return self.view_call(like, dst, object, [a, b], c, leave);
+        }
+        let spelled = callee;
         let callee = match callee {
             Callee::Method { object, site, .. } => {
                 let place = self.property(object, site, false, leave);
                 self.load(place, 0)
             }
-            Callee::Slot(slot) => {
+            Callee::Slot(slot) | Callee::On { callee: slot, .. } => {
                 let value = self.get(slot);
                 self.boxed(value)
             }
@@ -346,9 +394,12 @@ impl Lower<'_> {
         };
         self.last_seen(callee, |this, _| {
             let found = this.looked(offset_of!(Helpers, like_of), callee);
-            let right = this.b.ins().icmp_imm_u(IntCC::Equal, found, like as i64);
+            let right = this.b.ins().icmp_imm_u(IntCC::Equal, found, like.code() as i64);
             this.go_on_if(right, leave);
         });
+        if let Callee::On { this, .. } = spelled {
+            return self.view_called(like, dst, this, [a, b], c, leave);
+        }
         // A call spends a step, as any does.
         let left = self.b.use_var(self.steps);
         self.go_on_if(left, leave);
@@ -359,6 +410,321 @@ impl Lower<'_> {
         let left = self.b.ins().iadd_imm_s(left, -1);
         self.b.def_var(self.steps, left);
         self.set(dst, result);
+    }
+
+    /// Goes to `other` unless `charCodeAt`, or with `point` (0 or 1) `codePointAt`, of strings is
+    /// the built-in method, as the heap last saw it ([Helpers::unit_at] looks again).
+    pub(crate) fn unit_method_is_plain(&mut self, point: Value, other: Block) {
+        let heap = self.field_of_context(offset_of!(Context, heap));
+        let proto = self.load(heap, text_at::PROTO);
+        let record = self.record_at(proto, offset_of!(Context, objects), layout::OBJECT);
+        let shape = self.field(record, layout::OBJECT_SHAPE);
+        let known = self.field(heap, text_at::SHAPE);
+        let same = self.b.ins().icmp(IntCC::Equal, shape, known);
+        self.go_on_if(same, other);
+        let at = self.item(heap, point, size_of::<u32>());
+        let slot = self.field(at, text_at::SLOTS);
+        let start = self.field(record, layout::OBJECT_START);
+        let place = self.value_at(start, slot);
+        let method = self.load(place, 0);
+        let at = self.item(heap, point, size_of::<u64>());
+        let expected = self.load(at, text_at::METHODS);
+        let same = self.b.ins().icmp(IntCC::Equal, method, expected);
+        self.go_on_if(same, other);
+    }
+
+    /// The unit at `index` (64 bits; a negative one is past every end) of the string `text`: from
+    /// a short one's own bits, or from the block of the heap's, where it has a byte or two. Goes
+    /// to `other` for all else: a constant, out of range, or no string.
+    pub(crate) fn unit_of_string(&mut self, text: Value, index: Value, other: Block) -> Value {
+        let [heap, short, wide, narrow, done] = [(); 5].map(|()| self.b.create_block());
+        let unit = self.b.append_block_param(done, I64);
+        let tag = self.b.ins().ushr_imm_u(text, bits::STR_SHIFT);
+        let is_heap = self.b.ins().icmp_imm_u(IntCC::Equal, tag, bits::HEAP_STR_TOP as i64);
+        self.b.ins().brif(is_heap, heap, &[], short, &[]);
+
+        self.b.switch_to_block(short);
+        // The tag and `SHORT_BIT` below it.
+        let top = self.b.ins().ushr_imm_u(text, bits::STR_SHIFT - 1);
+        let is_short = self.b.ins().icmp_imm_u(IntCC::Equal, top, (bits::STR_TOP << 1 | 1) as i64);
+        self.go_on_if(is_short, other);
+        let len = self.b.ins().ushr_imm_u(text, bits::SHORT_LEN);
+        let len = self.b.ins().band_imm_u(len, 0x7f);
+        let has = self.b.ins().icmp(IntCC::UnsignedLessThan, index, len);
+        self.go_on_if(has, other);
+        let shift = self.b.ins().ishl_imm_u(index, 3);
+        let found = self.b.ins().ushr(text, shift);
+        let found = self.b.ins().band_imm_u(found, 0xff);
+        self.b.ins().jump(done, &[BlockArg::Value(found)]);
+
+        // The longest say `LONG_STR`, which has no more than they have.
+        self.b.switch_to_block(heap);
+        let len = self.b.ins().band_imm_u(text, bits::HEAP_LEN as i64);
+        let has = self.b.ins().icmp(IntCC::UnsignedLessThan, index, len);
+        self.go_on_if(has, other);
+        let block = self.b.ins().ushr_imm_u(text, bits::HEAP_BLOCK);
+        let block = self.b.ins().band_imm_u(block, bits::HEAP_LEN as i64);
+        let heap = self.field_of_context(offset_of!(Context, heap));
+        let blocks = self.load(heap, text_at::BLOCKS);
+        let record = self.item(blocks, block, text_at::BLOCK);
+        let start = self.field(record, text_at::BLOCK_START);
+        let at = self.b.ins().iadd(start, index);
+        let size = self.field(record, text_at::BLOCK_SIZE);
+        let two = self.b.ins().ushr_imm_u(size, 31);
+        self.b.ins().brif(two, wide, &[], narrow, &[]);
+        self.b.switch_to_block(wide);
+        let units = self.load(heap, text_at::UNITS);
+        let place = self.item(units, at, size_of::<u16>());
+        let found = self.b.ins().uload16(I64, MemFlagsData::trusted(), place, 0);
+        self.b.ins().jump(done, &[BlockArg::Value(found)]);
+        self.b.switch_to_block(narrow);
+        let bytes = self.load(heap, text_at::BYTES);
+        let place = self.b.ins().iadd(bytes, at);
+        let found = self.b.ins().uload8(I64, MemFlagsData::trusted(), place, 0);
+        self.b.ins().jump(done, &[BlockArg::Value(found)]);
+        self.b.switch_to_block(done);
+        unit
+    }
+
+    /// The string of the unit at `index` of `text`, as [Self::unit_of_string] reads it, where that
+    /// is a byte's: such a string is its own bits.
+    pub(crate) fn one_unit_string(&mut self, text: Value, index: Value, other: Block) -> Value {
+        let unit = self.unit_of_string(text, index, other);
+        let narrow = self.b.ins().icmp_imm_u(IntCC::UnsignedLessThan, unit, 256);
+        self.go_on_if(narrow, other);
+        let one = self.bits(bits::STR_TOP << bits::STR_SHIFT | bits::SHORT_BIT | 1 << bits::SHORT_LEN);
+        self.b.ins().bor(unit, one)
+    }
+
+    /// [Op::UnitAt] of a loop. What these steps do not read the runtime says: none when the
+    /// method is not the built-in one, or there is none there, which the interpreter then sees.
+    pub(crate) fn loop_unit_at(&mut self, point: bool, dst: u16, text: u16, at: u16, leave: Block) {
+        let text = self.get(text);
+        let text = self.boxed(text);
+        let at = self.get(at);
+        let (asks, done) = (self.b.create_block(), self.b.create_block());
+        self.b.set_cold_block(asks);
+        let unit = self.b.append_block_param(done, I64);
+        let which = self.bits(point.into());
+        self.unit_method_is_plain(which, asks);
+        let index = self.whole(at, asks);
+        let index = self.b.ins().uextend(I64, index);
+        let found = self.unit_of_string(text, index, asks);
+        if point {
+            let half = self.b.ins().band_imm_u(found, 0xfc00);
+            let whole = self.b.ins().icmp_imm_u(IntCC::NotEqual, half, 0xd800);
+            self.go_on_if(whole, asks);
+        }
+        self.b.ins().jump(done, &[BlockArg::Value(found)]);
+        self.b.switch_to_block(asks);
+        let at = self.boxed(at);
+        let table = self.field_of_context(offset_of!(Context, helpers));
+        let code = self.b.ins().load(I64, MemFlagsData::trusted().with_readonly(true), table, offset_of!(Helpers, unit_at) as i32);
+        let signature = self.looks.expect("a loop's code");
+        let call = self.b.ins().call_indirect(signature, code, &[self.given, text, at, which]);
+        let asked = self.b.inst_results(call)[0];
+        let asked = self.or_leave(asked, leave);
+        self.b.ins().jump(done, &[BlockArg::Value(asked)]);
+        self.b.switch_to_block(done);
+        let unit = self.b.ins().ireduce(I32, unit);
+        self.set(dst, Side::Int(unit));
+    }
+
+    /// What a loop reads as `value[key]` of what is no array: one unit of a string.
+    pub(crate) fn loop_char(&mut self, dst: u16, value: Value, key: u16, leave: Block) {
+        let index = self.index(key, leave);
+        let (asks, done) = (self.b.create_block(), self.b.create_block());
+        self.b.set_cold_block(asks);
+        let found = self.b.append_block_param(done, I64);
+        let text = self.one_unit_string(value, index, asks);
+        self.b.ins().jump(done, &[BlockArg::Value(text)]);
+        self.b.switch_to_block(asks);
+        let asked = self.looked_with(offset_of!(Helpers, char_of), value, index);
+        let asked = self.or_leave(asked, leave);
+        self.b.ins().jump(done, &[BlockArg::Value(asked)]);
+        self.b.switch_to_block(done);
+        let found = self.open(found, self.kinds.get(dst), leave);
+        self.set(dst, found);
+    }
+
+    /// The `length` of a string, which its bits or its constant say. Goes on at `other` for what
+    /// is no string, and for the longest, whose bits do not hold it.
+    pub(crate) fn text_length(&mut self, value: Value, other: Block) -> Value {
+        let (is_string, heap) = self.string_tag(value);
+        self.go_on_if(is_string, other);
+        let len = self.string_len(value, heap);
+        let short = self.b.ins().icmp_imm_u(IntCC::UnsignedLessThan, len, bits::LONG_STR as i64);
+        self.go_on_if(short, other);
+        self.b.ins().ireduce(I32, len)
+    }
+
+    /// The `length` a loop reads of what is no array, as a string's is.
+    pub(crate) fn loop_text_length(&mut self, dst: u16, value: Value, leave: Block) {
+        let (asks, done) = (self.b.create_block(), self.b.create_block());
+        let len = self.text_length(value, asks);
+        self.set(dst, Side::Int(len));
+        self.b.ins().jump(done, &[]);
+        self.b.switch_to_block(asks);
+        let none = self.bits(0);
+        let len = self.looked_with(offset_of!(Helpers, length), value, none);
+        let len = self.or_leave(len, leave);
+        let len = self.int(Side::Boxed(len), leave);
+        self.set(dst, Side::Int(len));
+        self.b.ins().jump(done, &[]);
+        self.b.switch_to_block(done);
+    }
+
+    /// `value` of a helper, which leaves for [bits::HOLE].
+    fn or_leave(&mut self, value: Value, leave: Block) -> Value {
+        let none = self.is(value, bits::HOLE);
+        let next = self.b.create_block();
+        self.b.ins().brif(none, leave, &[], next, &[]);
+        self.b.switch_to_block(next);
+        value
+    }
+
+    /// Goes to `yes` or `no` when `x` and `y` are strings short enough to be their own bits, as
+    /// one unit of a string is, and to `other` when not: equal when their bits are, and of two of
+    /// one unit each the less has the less unit.
+    pub(crate) fn order_of_short(&mut self, orders: u8, x: Value, y: Value, other: Block, yes: Block, no: Block) {
+        let short = bits::STR_TOP << bits::STR_SHIFT | bits::SHORT_BIT;
+        let top = self.bits(!0 << (bits::STR_SHIFT - 1));
+        for value in [x, y] {
+            let kind = self.b.ins().band(value, top);
+            let is_short = self.b.ins().icmp_imm_u(IntCC::Equal, kind, short as i64);
+            self.go_on_if(is_short, other);
+        }
+        let holds = if orders == orders::EQUAL {
+            self.b.ins().icmp(IntCC::Equal, x, y)
+        } else {
+            let mut units = [x, y];
+            for value in &mut units {
+                let len = self.b.ins().ushr_imm_u(*value, bits::SHORT_LEN);
+                let len = self.b.ins().band_imm_u(len, 0x7f);
+                let one = self.b.ins().icmp_imm_u(IntCC::Equal, len, 1);
+                self.go_on_if(one, other);
+                *value = self.b.ins().band_imm_u(*value, 0xff);
+            }
+            self.b.ins().icmp(crate::lower::conditions(orders).0, units[0], units[1])
+        };
+        self.b.ins().brif(holds, yes, &[], no, &[]);
+    }
+
+    /// `view[like](a, b, c)` of a loop, on what has the method: that it is the built-in the
+    /// runtime looks, once for each receiver.
+    fn view_call(&mut self, like: Like, dst: u16, object: u16, args: [u16; 2], c: Option<u16>, leave: Block) {
+        let value = self.get(object);
+        let value = self.boxed(value);
+        self.last_seen(value, |this, _| {
+            let code = this.bits(like.code() as u64);
+            let found = this.looked_with(offset_of!(Helpers, view_method), value, code);
+            let none = this.is(found, bits::HOLE);
+            let next = this.b.create_block();
+            this.b.ins().brif(none, leave, &[], next, &[]);
+            this.b.switch_to_block(next);
+        });
+        self.view_called(like, dst, object, args, c, leave);
+    }
+
+    /// The call itself, once the method is known to be the built-in.
+    fn view_called(&mut self, like: Like, dst: u16, object: u16, [a, b]: [u16; 2], c: Option<u16>, leave: Block) {
+        // A call spends a step, as any does.
+        let left = self.b.use_var(self.steps);
+        self.go_on_if(left, leave);
+        let value = self.get(object);
+        let value = self.boxed(value);
+        let offset = self.get(a);
+        let stored = matches!(like, Like::Set(_)).then(|| self.get(b));
+        let little = c.map(|c| self.get(c));
+        let result = self.view_access(like, value, offset, stored, little, leave);
+        let left = self.b.use_var(self.steps);
+        let left = self.b.ins().iadd_imm_s(left, -1);
+        self.b.def_var(self.steps, left);
+        self.set(dst, result);
+    }
+
+    /// `view.getInt16(offset, little)` and the like, of a `DataView` that `like` was found to be
+    /// the method of; `stored` for a set. Goes on at `other`, with nothing done, for what takes
+    /// more: another receiver, an offset that is no index or out of bounds, as every one of a
+    /// detached view is, a value that is no number and a byte order that is no boolean.
+    pub(crate) fn view_access(&mut self, like: Like, view: Value, offset: Side, stored: Option<Side>, little: Option<Side>, other: Block) -> Side {
+        let (Like::Get(kind) | Like::Set(kind)) = like else { unreachable!("a `DataView`'s") };
+        let entry = self.view_of(view, other);
+        let found = self.field(entry, layout::VIEW_KIND);
+        let data = self.b.ins().icmp_imm_u(IntCC::Equal, found, i64::from(layout::DATA_VIEW));
+        self.go_on_if(data, other);
+        let index = self.whole(offset, other);
+        let index = self.b.ins().uextend(I64, index);
+        // Neither can be near the end of 64 bits; a negative offset is past every length.
+        let end = self.b.ins().iadd_imm_u(index, kind.size() as i64);
+        let len = self.field(entry, layout::VIEW_LEN);
+        let within = self.b.ins().icmp(IntCC::UnsignedLessThanOrEqual, end, len);
+        self.go_on_if(within, other);
+        let stored = stored.map(|side| self.element_of(kind, side, other));
+        let little = match little {
+            None => self.b.ins().iconst(I8, 0),
+            Some(Side::Bool(holds)) => holds,
+            Some(side) => {
+                let value = self.boxed(side);
+                let yes = self.b.ins().icmp_imm_u(IntCC::Equal, value, bits::TRUE as i64);
+                let no = self.b.ins().icmp_imm_u(IntCC::Equal, value, bits::FALSE as i64);
+                let either = self.b.ins().bor(yes, no);
+                self.go_on_if(either, other);
+                yes
+            }
+        };
+        let base = self.load(entry, layout::VIEW_BASE);
+        let place = self.b.ins().iadd(base, index);
+        // A `DataView`'s may start anywhere, so nothing is said of how they are aligned. The
+        // machines there is code for are little-endian.
+        let flags = MemFlagsData::new();
+        let raw = match kind.size() {
+            1 => I8,
+            2 => I16,
+            4 => I32,
+            _ => I64,
+        };
+        match stored {
+            Some(value) => {
+                let value = match kind {
+                    ElementKind::Float32 => self.b.ins().bitcast(I32, MemFlagsData::new(), value),
+                    ElementKind::Float64 => self.b.ins().bitcast(I64, MemFlagsData::new(), value),
+                    _ if raw == I32 => value,
+                    _ => self.b.ins().ireduce(raw, value),
+                };
+                let value = self.ordered(value, little);
+                self.b.ins().store(flags, value, place, 0);
+                Side::Boxed(self.bits(bits::UNDEFINED))
+            }
+            None => {
+                let value = self.b.ins().load(raw, flags, place, 0);
+                let value = self.ordered(value, little);
+                match kind {
+                    ElementKind::Int8 | ElementKind::Int16 => Side::Int(self.b.ins().sextend(I32, value)),
+                    ElementKind::Uint8 | ElementKind::Uint16 => Side::Int(self.b.ins().uextend(I32, value)),
+                    ElementKind::Int32 => Side::Int(value),
+                    ElementKind::Uint32 => Side::Float(self.b.ins().fcvt_from_uint(F64, value)),
+                    ElementKind::Float32 => {
+                        let number = self.b.ins().bitcast(F32, MemFlagsData::new(), value);
+                        let number = self.b.ins().fpromote(F64, number);
+                        Side::Float(self.canonical(number))
+                    }
+                    _ => {
+                        let number = self.b.ins().bitcast(F64, MemFlagsData::new(), value);
+                        Side::Float(self.canonical(number))
+                    }
+                }
+            }
+        }
+    }
+
+    /// `value`, whose bytes are as they are in memory, in the order that `little` says.
+    fn ordered(&mut self, value: Value, little: Value) -> Value {
+        if self.b.func.dfg.value_type(value) == I8 {
+            return value;
+        }
+        let swapped = self.b.ins().bswap(value);
+        self.b.ins().select(little, value, swapped)
     }
 
     /// What built-in `like` of `Math` gives; `second` only for one that takes two. Goes on at
@@ -399,7 +765,7 @@ impl Lower<'_> {
                         let y = self.real(second, other);
                         if like == Like::Min { self.b.ins().fmin(x, y) } else { self.b.ins().fmax(x, y) }
                     }
-                    Like::Imul | Like::Clz32 | Like::Push => unreachable!("done above, and by its own"),
+                    Like::Imul | Like::Clz32 | Like::Push | Like::Get(_) | Like::Set(_) | Like::CharCodeAt | Like::CodePointAt => unreachable!("done above, and by their own"),
                 };
                 Side::Float(self.canonical(number))
             }

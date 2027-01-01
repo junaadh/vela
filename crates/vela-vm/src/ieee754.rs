@@ -56,7 +56,9 @@ fn set_low(d: &mut f64, v: u32) {
 
 #[inline(always)]
 fn signaling_nan() -> f64 {
-    f64::from_bits(0x7ff0_0000_0000_0001)
+    // What `std::numeric_limits<double>::signaling_NaN()` is, which Node's `Math.log(-1)` gives and
+    // a store into bytes shows.
+    f64::from_bits(0x7ff4_0000_0000_0000)
 }
 
 #[inline(always)]

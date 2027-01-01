@@ -8,7 +8,8 @@ use super::ClosureRec;
 use super::direct::{Direct, Leaf};
 use crate::tier::Like;
 use crate::load::{FuncInfo, Insn};
-use crate::value::Val;
+use crate::value::{DATA_KINDS, Val};
+use super::buffers::ElementKind;
 
 /// The [Like] that a built-in done by `direct` is.
 pub(crate) fn like_of(direct: Direct) -> Option<Like> {
@@ -21,8 +22,12 @@ pub(crate) fn like_of(direct: Direct) -> Option<Like> {
         Direct::Math(id::TRUNC) => Like::Trunc,
         Direct::MathOfNumbers(id::MIN) => Like::Min,
         Direct::MathOfNumbers(id::MAX) => Like::Max,
+        Direct::CharCodeAt => Like::CharCodeAt,
+        Direct::CodePointAt => Like::CodePointAt,
         Direct::Math(id::IMUL) => Like::Imul,
         Direct::Math(id::FROUND) => Like::Fround,
+        Direct::DataViewGet(code) => Like::Get(ElementKind::from_code(code).filter(|kind| DATA_KINDS.contains(kind))?),
+        Direct::DataViewSet(code) => Like::Set(ElementKind::from_code(code).filter(|kind| DATA_KINDS.contains(kind))?),
         Direct::Math(id::CLZ32) => Like::Clz32,
         _ => return None,
     })
@@ -174,7 +179,7 @@ impl Targets {
 
     /// `callee` is the built-in `like`.
     pub(crate) fn is_like(&mut self, like: Like, callee: Val) {
-        self.likes[like as usize] = callee;
+        self.likes[like.code()] = callee;
     }
 
     pub(crate) fn clear(&mut self) {

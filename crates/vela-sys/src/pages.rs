@@ -37,6 +37,10 @@ mod mapped {
     }
 
     impl<T: AnyBitPattern> Pages<T> {
+        /// Where the address of the items is, for code that reads them. It is set once, by
+        /// [Pages::reserve].
+        pub const START: usize = std::mem::offset_of!(Self, start);
+
         /// Room for `most` items, or as much of it as the system allows, down to `least`.
         pub fn reserve(most: usize, least: usize) -> io::Result<Self> {
             let mut len = most;
@@ -144,6 +148,9 @@ mod owned {
     }
 
     impl<T: AnyBitPattern> Pages<T> {
+        /// As on other systems; no code is made that reads them here.
+        pub const START: usize = 0;
+
         /// Room for a few items: [Pages::grow] makes more.
         pub fn reserve(_most: usize, _least: usize) -> io::Result<Self> {
             let mut pages = Self::default();

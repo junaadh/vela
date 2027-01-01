@@ -29,6 +29,15 @@ fn join(a: Option<Kind>, b: Option<Kind>) -> Option<Kind> {
     }
 }
 
+/// What an element of `kind` that is a number is held as: one of 32 bits without a sign may be
+/// more than an `i32` has.
+fn of_element(kind: ElementKind) -> Kind {
+    match kind {
+        ElementKind::Uint32 | ElementKind::Float32 | ElementKind::Float64 => Kind::Float,
+        _ => Kind::Int,
+    }
+}
+
 impl Kinds {
     /// Nothing is known.
     pub(crate) fn none() -> Self {
@@ -106,13 +115,12 @@ impl Kinds {
             Op::Const { bits, .. } => Some(Kind::of(bits)),
             Op::Move { src, .. } | Op::Read { src, .. } | Op::Write { src, .. } => slot(src),
             // A typed array's are of its kind; that it is one, the code sees to.
-            Op::Element { .. } if self.typed(at).is_some() => Some(match self.typed(at)? {
-                ElementKind::Uint32 | ElementKind::Float32 | ElementKind::Float64 => Kind::Float,
-                _ => Kind::Int,
-            }),
+            Op::Element { .. } if self.typed(at).is_some() => Some(of_element(self.typed(at)?)),
             Op::Free { .. } => Some(Kind::Other),
             Op::Math { like, a, b, .. } => match like {
-                Like::Imul | Like::Clz32 => Some(Kind::Int),
+                Like::Get(kind) => Some(of_element(kind)),
+                Like::Set(_) => Some(Kind::Other),
+                Like::Imul | Like::Clz32 | Like::CharCodeAt | Like::CodePointAt => Some(Kind::Int),
                 Like::Floor | Like::Ceil | Like::Trunc | Like::Min | Like::Max => match (slot(a), slot(b)) {
                     (Some(Kind::Int), Some(Kind::Int)) => Some(Kind::Int),
                     (None, _) | (_, None) => None,
@@ -123,7 +131,7 @@ impl Kinds {
             Op::Load { .. } | Op::Element { .. } | Op::Property { .. } => {
                 Some(seen.filter(|_| !careful).and_then(|seen| seen.found[at]).unwrap_or(Kind::Other))
             }
-            Op::ArrayLength { .. } => Some(Kind::Int),
+            Op::ArrayLength { .. } | Op::UnitAt { .. } => Some(Kind::Int),
             Op::Arith { op: Arith::Div, .. } | Op::Negate { .. } => Some(Kind::Float),
             Op::Arith { op: Arith::Rem, .. } => Some(Kind::Int),
             Op::Arith { a, b, .. } => match (operand(a), operand(b)) {
@@ -151,7 +159,6 @@ impl Kinds {
             | Op::JumpIs { .. } => None,
             Op::JumpTest { .. }
             | Op::Switch { .. }
-            | Op::UnitAt { .. }
             | Op::This { .. }
             | Op::Callee { .. }
             | Op::Call { .. }

@@ -124,6 +124,12 @@ pub struct Helpers {
     pub typed_length: Helper,
     /// Which [Like] a function is; [bits::HOLE] when none.
     pub like_of: Helper,
+    /// Whether the method of a view that the [Like] of the third is named for is the built-in:
+    /// 1, or [bits::HOLE].
+    pub view_method: Helper,
+    /// The string of the one unit of a string at an index (the second, no value), where that
+    /// is a byte's; [bits::HOLE] for all else.
+    pub char_of: Helper,
     /// The unit of a string at an index, or with the third the code point; [bits::HOLE] when
     /// the interpreter has to look.
     pub unit_at: Helper,
@@ -240,7 +246,7 @@ pub mod helpers {
     pub const STEPS: u64 = 3;
 }
 
-pub(super) static HELPERS: Helpers = Helpers { global, typed_length, like_of, unit_at, length, same, alike, free, truthy, is, property, method, set_property, look_up, call_other, push, getter, construct_super, make, add, rest, element, set_element, construct, constructed, super_property, asks: ASKS, define_property, find_case, try_enter, try_exit, plain_array, spread, step_into, step_over, step_back, step_left, native, host, copy_properties, body, refuel, collect };
+pub(super) static HELPERS: Helpers = Helpers { global, typed_length, like_of, view_method, char_of, unit_at, length, same, alike, free, truthy, is, property, method, set_property, look_up, call_other, push, getter, construct_super, make, add, rest, element, set_element, construct, constructed, super_property, asks: ASKS, define_property, find_case, try_enter, try_exit, plain_array, spread, step_into, step_over, step_back, step_left, native, host, copy_properties, body, refuel, collect };
 
 /// In the order of [Ask].
 const ASKS: [Helper; Ask::COUNT] =
@@ -283,14 +289,36 @@ extern "C" fn like_of(context: *mut Context, callee: u64, _: u64, _: u64) -> u64
         _ => None,
     };
     let like = func.and_then(|func| heap.direct(func)).and_then(|entry| crate::heap::targets::like_of(entry.direct));
-    like.map_or(bits::HOLE, |like| like as u64)
+    like.map_or(bits::HOLE, |like| like.code() as u64)
+}
+
+extern "C" fn view_method(context: *mut Context, view: u64, like: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let heap = unsafe { heap(context) };
+    if heap.has_plain_method(Val::from_raw(view), like as usize) { 1 } else { bits::HOLE }
+}
+
+extern "C" fn char_of(context: *mut Context, text: u64, at: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let (heap, program) = unsafe { (heap(context), program(context)) };
+    let V::Str(text) = Val::from_raw(text).unpack() else { return bits::HOLE };
+    // One of a byte is its own bits, so this makes nothing.
+    let unit = crate::value::units(program.pool(), heap, text).get(at as usize);
+    unit.and_then(|unit| crate::value::Short::narrowed(&[unit])).map_or(bits::HOLE, |text| Val::short(text).raw_bits())
 }
 
 extern "C" fn unit_at(context: *mut Context, text: u64, at: u64, point: u64) -> u64 {
     // SAFETY: compiled code passes on its context.
     let heap = unsafe { heap(context) };
     let Some(at) = Val::from_raw(at).as_int() else { return bits::HOLE };
-    heap.unit_at_quick(Val::from_raw(text), at, point != 0).map_or(bits::HOLE, |unit| Val::int(unit.into()).raw_bits())
+    let (text, point) = (Val::from_raw(text), point != 0);
+    if let Some(unit) = heap.unit_at_quick(text, at, point) {
+        return Val::int(unit.into()).raw_bits();
+    }
+    // A string that is not of the heap's, or the first time the method is looked for.
+    // SAFETY: as above.
+    let pool = unsafe { program(context) }.pool();
+    heap.unit_at(pool, text, Val::int(at), point).map_or(bits::HOLE, |unit| Val::num_compact(unit).raw_bits())
 }
 
 extern "C" fn length(context: *mut Context, text: u64, _: u64, _: u64) -> u64 {

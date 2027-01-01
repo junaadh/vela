@@ -815,6 +815,11 @@ impl Lower<'_> {
             self.b.ins().brif(holds, yes, &[], no, &[]);
             self.b.switch_to_block(others);
         }
+        if let (Side::Boxed(x), Side::Boxed(y)) = (a, c) {
+            let others = self.b.create_block();
+            self.order_of_short(orders, x, y, others, yes, no);
+            self.b.switch_to_block(others);
+        }
         let (x, y) = (self.float(a, leave), self.float(c, leave));
         let holds = self.b.ins().fcmp(reals, x, y);
         self.b.ins().brif(holds, yes, &[], no, &[]);
@@ -896,7 +901,10 @@ impl Lower<'_> {
             Op::Element { dst, array, key } if self.whole.is_some() => self.element(dst, array, key, leave),
             Op::Element { dst, array, key } if let Some(kind) = self.kinds.typed(self.at) => self.typed_element(dst, array, key, kind, leave),
             Op::Element { dst, array, key } => {
-                let record = self.record(array, false, leave);
+                let value = self.get(array);
+                let value = self.boxed(value);
+                let (other, done) = (self.b.create_block(), self.b.create_block());
+                let record = self.record_of(value, false, other);
                 let index = self.index(key, leave);
                 let len = self.field(record, layout::ARRAY_LEN);
                 let has = self.b.ins().icmp(IntCC::UnsignedLessThan, index, len);
@@ -904,7 +912,13 @@ impl Lower<'_> {
                 let start = self.field(record, layout::ARRAY_START);
                 let place = self.value_at(start, index);
                 self.read(dst, place, bits::HOLE, leave);
+                self.b.ins().jump(done, &[]);
+                self.b.switch_to_block(other);
+                self.loop_char(dst, value, key, leave);
+                self.b.ins().jump(done, &[]);
+                self.b.switch_to_block(done);
             }
+            Op::UnitAt { point, dst, text, at } if self.whole.is_none() => self.loop_unit_at(point, dst, text, at, leave),
             Op::SetElement { array, key, src } if self.whole.is_some() => self.put_element(array, key, src, leave),
             Op::SetElement { array, key, src } if let Some(kind) = self.kinds.typed(self.at) => self.typed_set_element(array, key, src, kind, leave),
             Op::SetElement { array, key, src } => self.set_element(array, key, src, leave),
@@ -934,7 +948,10 @@ impl Lower<'_> {
             Op::ArrayLength { dst, array } if self.whole.is_some() => self.length(dst, array, None, leave),
             Op::ArrayLength { dst, array } if self.kinds.typed(self.at).is_some() => self.typed_array_length(dst, array, leave),
             Op::ArrayLength { dst, array } => {
-                let record = self.record(array, false, leave);
+                let value = self.get(array);
+                let value = self.boxed(value);
+                let (other, done) = (self.b.create_block(), self.b.create_block());
+                let record = self.record_of(value, false, other);
                 let len = self.field(record, layout::ARRAY_LEN);
                 // None: it may be sparse. More than an `i32` has: no fast way.
                 let less = self.b.ins().iadd_imm_s(len, -1);
@@ -942,6 +959,11 @@ impl Lower<'_> {
                 self.go_on_if(usual, leave);
                 let len = self.b.ins().ireduce(I32, len);
                 self.set(dst, Side::Int(len));
+                self.b.ins().jump(done, &[]);
+                self.b.switch_to_block(other);
+                self.loop_text_length(dst, value, leave);
+                self.b.ins().jump(done, &[]);
+                self.b.switch_to_block(done);
             }
             Op::Property { dst, object, site } if self.whole.is_some() => {
                 let object = self.get(object);
@@ -950,17 +972,14 @@ impl Lower<'_> {
                 self.set(dst, Side::Boxed(value));
             }
             Op::SetProperty { object, site, src } if self.whole.is_some() => self.put(object, site, src, crate::stubs::Stub::Write, leave),
-            Op::Property { dst, object, site } => {
-                let place = self.property(object, site, false, leave);
-                self.read(dst, place, bits::HOLE, leave);
-            }
+            Op::Property { dst, object, site } => self.loop_property(dst, object, site, leave),
             Op::SetProperty { object, site, src } => {
                 let place = self.property(object, site, true, leave);
                 self.write(place, src);
                 self.forget_globals();
             }
             Op::Free { dst, site } if self.whole.is_none() => self.global(dst, site, leave),
-            Op::Math { like, dst, callee, a, b } => self.math(like, dst, callee, [a, b], leave),
+            Op::Math { like, dst, callee, a, b, c } => self.math(like, dst, callee, [a, b], c, leave),
             Op::Store { first, to, src } => {
                 let at = self.variable(to, leave);
                 let old = Side::Boxed(self.b.ins().load(I64, MemFlagsData::trusted(), at, 0));
