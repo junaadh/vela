@@ -21,6 +21,8 @@ pub mod executable;
 #[cfg(not(target_family = "wasm"))]
 pub mod fs;
 #[cfg(not(target_family = "wasm"))]
+pub mod library;
+#[cfg(not(target_family = "wasm"))]
 mod os;
 #[cfg(not(target_family = "wasm"))]
 pub mod math;

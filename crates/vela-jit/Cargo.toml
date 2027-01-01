@@ -12,5 +12,6 @@ cranelift-frontend = { version = "=0.139.1", default-features = false, features 
 cranelift-native = { version = "=0.139.1", default-features = false, features = ["std"] }
 # As in vela-vm: names the code made ahead of time.
 foldhash = "0.2"
+vela-ir = { path = "../vela-ir" }
 vela-sys = { path = "../vela-sys" }
 vela-vm = { path = "../vela-vm", default-features = false }

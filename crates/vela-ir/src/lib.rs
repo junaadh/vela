@@ -3,6 +3,7 @@
 //! Registers are local to a basic block. Values cross block boundaries only as
 //! block arguments, so the verifier needs no global dominance analysis.
 
+pub mod ffi;
 pub mod json;
 
 use rustc_hash::FxHashMap as HashMap;

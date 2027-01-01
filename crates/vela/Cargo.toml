@@ -20,7 +20,7 @@ name = "test262"
 required-features = ["cli", "node"]
 
 [features]
-default = ["threaded", "cli", "napi", "node", "jit"]
+default = ["threaded", "cli", "napi", "node", "jit", "ffi"]
 threaded = ["vela-vm/threaded"]
 # Machine code for hot loops, while a program runs or ahead of time. The interpreter runs
 # everything else, and all of it without this.
@@ -31,6 +31,8 @@ pairs = ["vela-vm/pairs"]
 cli = ["dep:serde", "dep:serde_json", "dep:tempfile", "dep:clap", "dep:clap_complete", "vela-front/clap"]
 # Native addons (`.node` files) through Node-API.
 napi = ["dep:vela-napi"]
+# C functions called without an addon, as a package's build file declares them.
+ffi = ["jit", "dep:serde_json"]
 # Node's built-in modules (`node:path`, ...), ported from Node's own library.
 node = ["dep:vela-node", "dep:vela-sys"]
 

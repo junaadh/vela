@@ -26,6 +26,8 @@ pub use vela_vm::Value;
 #[doc(hidden)]
 pub mod cli;
 pub mod diagnostic;
+#[cfg(feature = "ffi")]
+mod foreign;
 #[cfg(feature = "cli")]
 pub mod session;
 
@@ -691,6 +693,8 @@ impl Rt {
         };
         #[cfg(feature = "napi")]
         rt.register_addons();
+        #[cfg(feature = "ffi")]
+        foreign::register(&mut rt.host);
         #[cfg(feature = "node")]
         vela_node::install(&mut rt.host);
         rt.register_eval();

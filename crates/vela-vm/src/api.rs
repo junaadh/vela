@@ -509,7 +509,7 @@ impl<'a> Cx<'a> {
         body: impl Fn(&mut Cx<'_>, Invocation) -> Result<JsValue, Throw> + 'static,
     ) -> Result<Function, Throw> {
         let nothing = self.undefined();
-        self.native_function(crate::NATIVE, name, length, nothing, std::rc::Rc::new(body))
+        self.native_function(crate::NATIVE, name, length, nothing, std::rc::Rc::new(body), None)
     }
 
     /// [Cx::new_function] that keeps `held`, for its body to find in [Invocation::held]. A
@@ -521,7 +521,7 @@ impl<'a> Cx<'a> {
         held: JsValue,
         body: impl Fn(&mut Cx<'_>, Invocation) -> Result<JsValue, Throw> + 'static,
     ) -> Result<Function, Throw> {
-        self.native_function(crate::NATIVE, name, length, held, std::rc::Rc::new(body))
+        self.native_function(crate::NATIVE, name, length, held, std::rc::Rc::new(body), None)
     }
 
     /// [Cx::new_function], but `new` refuses it, as it does a method: it has no `prototype`.
@@ -532,7 +532,19 @@ impl<'a> Cx<'a> {
         body: impl Fn(&mut Cx<'_>, Invocation) -> Result<JsValue, Throw> + 'static,
     ) -> Result<Function, Throw> {
         let nothing = self.undefined();
-        self.native_function(crate::NATIVE_METHOD, name, length, nothing, std::rc::Rc::new(body))
+        self.native_function(crate::NATIVE_METHOD, name, length, nothing, std::rc::Rc::new(body), None)
+    }
+
+    /// [Cx::new_method], with code that is tried before `body`.
+    pub fn new_quick_method(
+        &mut self,
+        name: &str,
+        length: u32,
+        quick: Option<crate::Quick>,
+        body: impl Fn(&mut Cx<'_>, Invocation) -> Result<JsValue, Throw> + 'static,
+    ) -> Result<Function, Throw> {
+        let nothing = self.undefined();
+        self.native_function(crate::NATIVE_METHOD, name, length, nothing, std::rc::Rc::new(body), quick)
     }
 
     fn native_function(
@@ -542,6 +554,7 @@ impl<'a> Cx<'a> {
         length: u32,
         held: JsValue,
         body: crate::NativeFn,
+        quick: Option<crate::Quick>,
     ) -> Result<Function, Throw> {
         let held = self.val(held)?;
         let pool = self.program.pool();
@@ -555,7 +568,7 @@ impl<'a> Cx<'a> {
         let entry = crate::heap::direct::Entry { direct: crate::heap::direct::Direct::Body, leaf: None };
         heap.make_direct(func, entry);
         let carrier = heap.new_object(0)?;
-        heap.attach_body(carrier, body);
+        heap.attach_body(carrier, body, quick);
         let cells = [carrier, held].map(|value| {
             let V::Cell(cell) = heap.new_cell().unpack() else {
                 unreachable!("new_cell makes a cell")

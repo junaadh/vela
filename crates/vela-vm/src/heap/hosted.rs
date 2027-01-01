@@ -7,6 +7,7 @@
 use super::serialize::Serial;
 use super::{Heap, Kind, V, Val};
 use crate::api::NativeFn;
+use crate::quick::Quick;
 use std::any::{Any, TypeId};
 
 /// The slots of host values.
@@ -25,8 +26,8 @@ enum Slot {
     /// Taken out by a host call in progress, of the type given.
     Taken(TypeId),
     Value(Box<dyn Any>),
-    /// The body of a native function.
-    Body(NativeFn),
+    /// The body of a native function, and the code that is tried first.
+    Body(NativeFn, Option<Quick>),
     /// What a `Serializer` or `Deserializer` is at; the only one that refers to the heap.
     Serial(Box<Serial>),
     /// Fast getter reading a primitive field from a hosted receiver without entering JS.
@@ -145,9 +146,9 @@ impl Heap {
     }
 
     /// Gives `object` the body of a native function to carry, as [Heap::attach] does.
-    pub(crate) fn attach_body(&mut self, object: Val, body: NativeFn) -> bool {
+    pub(crate) fn attach_body(&mut self, object: Val, body: NativeFn, quick: Option<Quick>) -> bool {
         let size = std::mem::size_of_val(&*body);
-        self.attach_slot(object, Slot::Body(body), size)
+        self.attach_slot(object, Slot::Body(body, quick), size)
     }
 
     /// Attaches a fast getter to a JS getter function, bypassing the JS body on hit.
@@ -234,7 +235,16 @@ impl Heap {
     #[inline(always)]
     pub(crate) fn body(&self, object: Val) -> Option<&NativeFn> {
         match self.hosted.slots.get(self.host_slot(object)? as usize)? {
-            Slot::Body(body) => Some(body),
+            Slot::Body(body, _) => Some(body),
+            _ => None,
+        }
+    }
+
+    /// The code that is tried before the body `object` carries.
+    #[inline(always)]
+    pub(crate) fn quick(&self, object: Val) -> Option<Quick> {
+        match self.hosted.slots.get(self.host_slot(object)? as usize)? {
+            Slot::Body(_, quick) => *quick,
             _ => None,
         }
     }
@@ -277,7 +287,7 @@ impl Heap {
         self.host_slot(object).is_some_and(|slot| match &self.hosted.slots[slot as usize] {
             Slot::Value(value) => value.is::<T>(),
             Slot::Taken(id) => *id == TypeId::of::<T>(),
-            Slot::Free | Slot::Body(_) | Slot::Getter(_) | Slot::Serial(_) => false,
+            Slot::Free | Slot::Body(..) | Slot::Getter(_) | Slot::Serial(_) => false,
         })
     }
 
@@ -287,7 +297,7 @@ impl Heap {
         match &self.hosted.slots[slot as usize] {
             Slot::Value(value) => Some((**value).type_id()),
             Slot::Taken(id) => Some(*id),
-            Slot::Free | Slot::Body(_) | Slot::Getter(_) | Slot::Serial(_) => None,
+            Slot::Free | Slot::Body(..) | Slot::Getter(_) | Slot::Serial(_) => None,
         }
     }
 

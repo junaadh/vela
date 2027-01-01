@@ -6,6 +6,7 @@
 //! of time, until it does.
 
 mod archive;
+mod foreign;
 mod kinds;
 mod functions;
 mod lower;
@@ -14,6 +15,7 @@ mod worker;
 mod webs;
 
 pub use archive::{Archive, name_of, stamp};
+pub use foreign::Functions;
 
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_codegen::{Context, control::ControlPlane, isa::OwnedTargetIsa};

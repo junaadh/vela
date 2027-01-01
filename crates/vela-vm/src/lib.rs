@@ -36,6 +36,7 @@ mod table;
 pub mod tier;
 mod names;
 mod native;
+mod quick;
 mod random;
 #[cfg(feature = "threaded")]
 mod threaded;
@@ -78,6 +79,7 @@ pub fn number_text(n: f64) -> String {
     number_units(n, &mut units);
     String::from_utf16_lossy(&units)
 }
+pub use quick::{Code as QuickCode, Quick};
 pub use api::{
     Arguments, Array, ArrayBuffer, Cx, Element, ElementKind, FastGet, FastGetter, Function, Handle, Invocation, JsString, JsValue, Key, Kind, Loaded, NativeFn,
     Object, Root, Throw, TypedArray, Unhosted, ViewInfo, WeakRoot, with_utf8,
@@ -4741,8 +4743,20 @@ impl Vm {
         let Some(rec) = captures.filter(|_| !self.heap.construct_call) else {
             return Ok(None);
         };
+        if let Some(quick) = self.quick(rec)
+            && let Some(value) = quick.call(&self.regs[top..top + argc])?
+        {
+            return Ok(Some(value));
+        }
         self.hand_over(this, argc, top);
         self.finish_body(program, host, limits, callee, rec, this, argc, top)
+    }
+
+    /// The code to try before the body of the native function whose closure is `rec`.
+    #[inline(always)]
+    fn quick(&self, rec: ClosureRec) -> Option<Quick> {
+        let &[carrier, _] = self.heap.captures(rec)? else { return None };
+        self.heap.quick(*self.heap.cells.get(carrier)?)
     }
 
     /// [`call_body`](Self::call_body) for a call an instruction makes, whose operand list
@@ -4763,6 +4777,12 @@ impl Vm {
         let Some((_, Some(rec))) = self.function(callee).filter(|_| !self.heap.construct_call) else {
             return Ok(None);
         };
+        if let Some(quick) = self.quick(rec) {
+            let argc = self.pass_args(program, args, base, top);
+            if let Some(value) = quick.call(&self.regs[top..top + argc])? {
+                return Ok(Some(value));
+            }
+        }
         let slots = &program.operands[args as usize + 1..][..program.operands[args as usize] as usize];
         self.heap.handles.push(this);
         for &slot in slots {
