@@ -252,10 +252,11 @@ fn random_programs_give_what_node_gives() {
         ("tests/fixtures/jit_host_runs.cjs", include_str!("fixtures/jit_host_runs.txt")),
         ("tests/fixtures/jit_tight.cjs", include_str!("fixtures/jit_tight.txt")),
         ("tests/fixtures/jit_typed.cjs", include_str!("fixtures/jit_typed.txt")),
+        ("tests/fixtures/jit_classes.cjs", include_str!("fixtures/jit_classes.txt")),
     ];
     for (fixture, expected) in fixtures {
         // Programs of functions do more each.
-        let count = if fixture.contains("calls") { "160" } else { "400" };
+        let count = if fixture.contains("classes") { "40" } else if fixture.contains("calls") { "160" } else { "400" };
         // The last: without the dispatch loop, which ends the process where that is needed.
         for mode in ["0", "hot", "always", "only-strict"] {
             let mut vela = std::process::Command::new(env!("CARGO_BIN_EXE_vela"));

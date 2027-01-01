@@ -107,3 +107,7 @@ holder.f = x => -x; run('nested', viaSlot, i => [i]);
 const isText = x => x.constructor === String;
 const named = x => (x === undefined ? Number : isText(x)) ? Array.of(x, Object) : Math.PI;
 run('builtins', x => { const a = named(x); return [typeof a, Array.isArray(a), JSON.stringify(a)]; }, i => [i & 1 ? 'a' : 5], [undefined], [{}]);
+// What wide code's step left in a slot is not the index that the slot has later.
+const words = ['zero', 'one', 'two', 'three'];
+const quotient = (a, v) => { let k = v[0] / v[1]; const first = k; k = 1; return a[k] + first; };
+run('quotient', quotient, () => [words, [6, 2]], [words, ['6', 2]], [words, [6, '2']], [words, [9, 3]], [words, ['9', '3']]);

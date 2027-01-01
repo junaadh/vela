@@ -78,8 +78,11 @@ const HOT: u32 = 32;
 /// And so much more for each of its steps: the larger it is the longer that takes, and the later its
 /// time is won back.
 const HOT_A_STEP: u32 = 16;
-/// The most calls that stay calls in a function that gets it.
-const CALLS: usize = 3;
+/// What the second code of a function gains, in steps: for a call that is done where it stands. And
+/// what it costs: for coming into it, and for each call that stays one.
+const CALLED: u32 = 8;
+const ENTRY: u32 = 2;
+const KEPT: u32 = 3;
 /// The most steps of a function that is put where it is called, and how deep that goes.
 const SMALL: usize = 40;
 const DEEP: u32 = 3;
@@ -304,14 +307,14 @@ impl Vm {
         };
         let (func, rec) = self.function(callee)?;
         let info = program.funcs.get(program.is_local_func(func)? as usize)?.get();
+        if !self.met(program, info) {
+            return None;
+        }
         let captures = rec.map_or_else(Vec::new, |rec| {
             let cells = self.heap.captured.data.get(rec.caps_start as usize..).unwrap_or_default();
             let cells = cells.iter().take(rec.caps_len as usize);
             cells.map(|&cell| Val::from_raw(bits::CELL_TOP << bits::CELL_SHIFT | u64::from(cell))).collect()
         });
-        if !self.met(program, info) {
-            return None;
-        }
         let slot = |slot: u32| self.regs.get(base + slot as usize).copied();
         let count = operand(list)? as usize;
         let slots = program.operands.get(list as usize + 1..)?.get(..count)?;
@@ -347,10 +350,16 @@ impl Vm {
         // Its own, then those of what is put in it.
         let mut globals = region.globals.clone();
         let guesses = self.guesses(program, &region, &example, Walk { wrong, depth: 0, globals: &mut globals });
-        // A call that stays one costs more in this code than in wide code, which has everything
-        // in the frame already: with many of them, and their compile time, nothing is gained.
-        let calls = region.steps.iter().zip(&guesses.0.steps).filter(|(step, guess)| matches!(step.op, Op::Call { .. } | Op::New { .. }) && guess.inline.is_none()).count();
-        if calls > CALLS && !always {
+        // What is known saves a little each time, and a call that is done here much. One that stays
+        // costs more than in wide code, which has everything in the frame already, as does coming in.
+        let (gains, costs) = region.steps.iter().zip(&guesses.0.steps).fold((0, ENTRY), |(gains, costs), (step, guess)| match step.op {
+            Op::Call { .. } if guess.inline.is_some() => (gains + CALLED, costs),
+            Op::Call { .. } | Op::New { .. } => (gains, costs + KEPT),
+            Op::Arith { .. } | Op::Bitwise { .. } | Op::Negate { .. } | Op::Order { .. } | Op::JumpOrder { .. } if guess.operands.is_some() => (gains + 1, costs),
+            Op::Property { .. } | Op::SetProperty { .. } if guess.found.is_some() => (gains + 1, costs),
+            _ => (gains, costs),
+        });
+        if gains <= costs && !always {
             return;
         }
         region.globals = globals;

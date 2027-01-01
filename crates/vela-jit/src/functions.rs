@@ -721,7 +721,7 @@ impl<'a> Lower<'a> {
         let (value, at) = (self.value(target), self.value(key));
         let record = self.record_of(value, false, slow);
         // A quotient is a float even when it is whole, as `a[n / 2]` is.
-        let index = match self.known(key) {
+        let index = match self.get(key) {
             side @ Side::Float(_) => self.whole(side, slow),
             _ => self.int(Side::Boxed(at), slow),
         };
