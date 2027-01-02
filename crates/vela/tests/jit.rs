@@ -263,6 +263,7 @@ fn random_programs_give_what_node_gives() {
         ("tests/fixtures/jit_goes_over.cjs", include_str!("fixtures/jit_goes_over.txt")),
         ("tests/fixtures/jit_module_loops.cjs", include_str!("fixtures/jit_module_loops.txt")),
         ("tests/fixtures/jit_plain_arrays.cjs", include_str!("fixtures/jit_plain_arrays.txt")),
+        ("tests/fixtures/jit_property_loops.cjs", include_str!("fixtures/jit_property_loops.txt")),
         ("tests/fixtures/jit_classes.cjs", include_str!("fixtures/jit_classes.txt")),
         ("tests/fixtures/jit_inline.cjs", include_str!("fixtures/jit_inline.txt")),
         ("tests/fixtures/jit_views.cjs", include_str!("fixtures/jit_views.txt")),

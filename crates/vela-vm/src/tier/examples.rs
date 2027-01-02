@@ -543,10 +543,11 @@ impl Vm {
         if example.over.is_some() && !always {
             let of_loops = || region.steps.iter().zip(&guesses.0.steps).filter(|(step, _)| region.written(step.from));
             let typed = of_loops().any(|(_, guess)| guess.typed.is_some());
-            // And for properties and what calls come to, which it does in place.
+            // And for properties where there are calls too, which it does in place.
             let properties = of_loops().any(|(step, _)| matches!(step.op, Op::Property { .. } | Op::SetProperty { .. }));
             let fractions = of_loops().any(|(step, guess)| matches!(step.op, Op::Arith { .. }) && guess.operands == Some(Hint::Number));
-            if (fractions || properties) && !typed {
+            let calls = of_loops().any(|(step, _)| matches!(step.op, Op::Call { .. } | Op::New { .. }));
+            if (fractions || properties && calls) && !typed {
                 return;
             }
         }
