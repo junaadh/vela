@@ -9,23 +9,23 @@ MINE#1
 after MINE#1 MINE#1
 init FSREQCALLBACK#3 by 1
 init Timeout#4 by 1
-init Timeout#5 by 1
 before FSREQCALLBACK#3 FSREQCALLBACK#3 1
 stat FSREQCALLBACK#3
 uncaught in stat FSREQCALLBACK#3
-init Immediate#6 by FSREQCALLBACK#3
+init Immediate#5 by FSREQCALLBACK#3
 after FSREQCALLBACK#3 FSREQCALLBACK#3
-before Immediate#6 Immediate#6 FSREQCALLBACK#3
-after Immediate#6 Immediate#6
+before Immediate#5 Immediate#5 FSREQCALLBACK#3
+after Immediate#5 Immediate#5
 before Timeout#4 Timeout#4 1
 at rest Timeout#4
-init FSREQCALLBACK#7 by Timeout#4
+init FSREQCALLBACK#6 by Timeout#4
 after Timeout#4 Timeout#4
-before FSREQCALLBACK#7 FSREQCALLBACK#7 Timeout#4
-second FSREQCALLBACK#7
-after FSREQCALLBACK#7 FSREQCALLBACK#7
-before Timeout#5 Timeout#5 1
+before FSREQCALLBACK#6 FSREQCALLBACK#6 Timeout#4
+second FSREQCALLBACK#6
+init Timeout#7 by FSREQCALLBACK#6
+after FSREQCALLBACK#6 FSREQCALLBACK#6
+before Timeout#7 Timeout#7 FSREQCALLBACK#6
 before MINE#1 MINE#1 1
 after MINE#1 MINE#1
-caught Timeout#5
-after Timeout#5 Timeout#5
+caught Timeout#7
+after Timeout#7 Timeout#7
