@@ -102,6 +102,9 @@ pub struct Inline {
 pub struct Guesses {
     /// The heap whose structures these are.
     pub world: u64,
+    /// The code is for a function that runs: it is come into at its loops, and not by calls. Apart
+    /// from the calls' code, which is slower with ways in into the middle of its loops.
+    pub over: bool,
     /// Of each parameter, as the frame has them.
     pub params: Vec<Option<Hint>>,
     /// Of each of [Region::steps].
@@ -137,12 +140,18 @@ const MADE: u32 = 8;
 /// its code takes the compiler long.
 const LONGEST: usize = 200;
 
+/// How often a function that is running a loop is met before it: what is left of that call is
+/// what there is to gain, and the code is made beside the program.
+const LOOPING: u32 = 128;
+
 /// The second code of a function, which calls of it go to.
 pub(super) struct Tight {
     _native: Native,
     _constants: Box<[u64]>,
     /// The way a call had before, which it has again without this.
     wide: Way,
+    /// The loops a running function comes into it at, with the ways they had.
+    heads: Vec<(u32, Way)>,
     /// It was made to guess wrong.
     wrong: bool,
 }
@@ -152,6 +161,9 @@ pub(super) struct Tight {
 pub(super) struct Hot {
     met: u32,
     pub(super) asked: bool,
+    /// The same of the code to go over into.
+    looping: u32,
+    pub(super) asked_over: bool,
     made: u32,
     /// Of the one asked for.
     wrong: bool,
@@ -245,6 +257,8 @@ pub fn moved(op: Op, by: u16) -> Option<Op> {
 
 /// A call's function and what is known of what it is given.
 struct Example {
+    /// What all slots of its frame have, for a function that runs: a loop of it may go over.
+    frame: Vec<Val>,
     /// What the slots of its captured variables have: the cells, where known.
     captures: Vec<Val>,
     info: FuncInfo,
@@ -295,32 +309,63 @@ impl Functions {
     /// Takes the second code of the function at `entry` away.
     pub(super) fn drop_tight(&self, entry: u32) {
         let mut state = self.state.borrow_mut();
-        let Some(tight) = state.made.get_mut(&entry).and_then(|made| made.tight.take()) else { return };
-        if let Some(Some(ways)) = self.ways.get() {
+        let Some(made) = state.made.get_mut(&entry) else { return };
+        let (tight, over) = (made.tight.take(), made.over.take());
+        let Some(Some(ways)) = self.ways.get() else { return };
+        if let Some(tight) = &tight {
             ways[entry as usize].set(tight.wide);
         }
+        over.iter().flat_map(|over| &over.heads).for_each(|&(pc, way)| ways[pc as usize].set(way));
         // Calls of it may be under way.
-        state.dropped.push(tight);
+        state.dropped.extend(tight.into_iter().chain(over));
     }
 
-    /// Gives the function at `asked` its second code, beside the first.
-    pub(super) fn install_tight(&self, asked: Asked, region: &Region, native: Native) {
+    /// Whether the second code of the function around `pc` is come into there.
+    pub(crate) fn comes_in(&self, program: &Program, pc: usize) -> bool {
+        let Some(info) = program.func_at(pc).and_then(|func| program.funcs.get(func as usize)) else { return false };
+        self.state.borrow().made.get(&info.get().entry).and_then(|made| made.over.as_ref()).is_some_and(|over| over.heads.iter().any(|&(head, _)| head as usize == pc))
+    }
+
+    /// Gives the function at `asked` its second code, beside the first: for calls, or to go over
+    /// into from its loops.
+    pub(super) fn install_tight(&self, program: &Program, asked: Asked, region: &Region, native: Native) {
         let Some(Some(ways)) = self.ways.get() else { return };
-        let (Some((_, body)), Some(way)) = (native.function(), ways.get(asked.entry as usize)) else { return };
+        let (Some((_, body)), Some(way), Some(guesses)) = (native.function(), ways.get(asked.entry as usize), region.guesses.as_ref()) else { return };
         if body as u64 >> ways::SHIFT != 0 {
             return;
         }
-        self.drop_tight(asked.entry);
         let mut state = self.state.borrow_mut();
         let wrong = state.hot.entry(asked.entry).or_default().wrong;
         let Some(made) = state.made.get_mut(&asked.entry) else { return };
-        let wide = way.get();
-        if wide.code == 0 {
+        // One that came before is the program's to keep, and is not made twice.
+        if way.get().code == 0 || if guesses.over { made.over.is_some() } else { made.tight.is_some() } {
             return;
         }
         let constants = constants(region);
-        way.set(Way { code: body as u64 | ways::CALL << ways::SHIFT, constants: constants.as_ptr() });
-        made.tight = Some(Tight { _native: native, _constants: constants, wide, wrong });
+        let code = |which: u64| Way { code: body as u64 | which << ways::SHIFT, constants: constants.as_ptr() };
+        let wide = way.get();
+        let mut heads = Vec::new();
+        if guesses.over {
+            for (number, place) in region.heads() {
+                let pc = asked.entry.wrapping_add_signed(place);
+                let (Some(cell), Some(way), Some(real)) = (program.code.get(pc as usize), ways.get(pc as usize), program.insn(pc as usize)) else { continue };
+                heads.push((pc, way.get()));
+                way.set(code(ways::ENTRIES + number as u64));
+                // One that has no way into code from the interpreter, or a loop's own code, which
+                // runs the loops around it too.
+                if !matches!(cell.get(), Insn::Loop { at } if at & ENTRY != 0) {
+                    cell.set(real);
+                    if self.patch(cell, 0) {
+                        made.patched.push((pc, real));
+                        made.ways.push(pc);
+                    }
+                }
+            }
+        } else {
+            way.set(code(ways::CALL));
+        }
+        let place = if guesses.over { &mut made.over } else { &mut made.tight };
+        *place = Some(Tight { _native: native, _constants: constants, wide, heads, wrong });
     }
 }
 
@@ -346,11 +391,21 @@ impl Vm {
     /// The instruction at `pc` of the frame at `base`: the function it is in, and the one it calls.
     fn meet(&mut self, program: &Program, pc: usize, base: usize) {
         if let Some(info) = program.func_at(pc).and_then(|func| program.funcs.get(func as usize)).map(Cell::get)
-            && self.met(program, info)
+            && self.met(program, info, true)
         {
             let args = (0..info.params as usize).map(|at| self.regs.get(base + at).copied().unwrap_or(Val::UNDEFINED)).collect();
             let captures = (info.params..info.params + info.captures).filter_map(|at| self.regs.get(base + at as usize).copied()).collect();
-            self.ask_tight(program, Example { info, args, this: None, captures });
+            let frame = self.regs.get(base..base + info.frame as usize).map_or_else(Vec::new, <[Val]>::to_vec);
+            self.ask_tight(program, Example { info, args, this: None, captures, frame });
+        }
+        // One that is met running a loop counts for its calls as well.
+        if let Some(info) = program.func_at(pc).and_then(|func| program.funcs.get(func as usize)).map(Cell::get)
+            && program.natives.functions.state.borrow().made.get(&info.entry).is_some_and(|made| made.loops)
+            && self.met(program, info, false)
+        {
+            let args = (0..info.params as usize).map(|at| self.regs.get(base + at).copied().unwrap_or(Val::UNDEFINED)).collect();
+            let captures = (info.params..info.params + info.captures).filter_map(|at| self.regs.get(base + at as usize).copied()).collect();
+            self.ask_tight(program, Example { info, args, this: None, captures, frame: Vec::new() });
         }
         if let Some(example) = self.called_at(program, pc, base) {
             self.ask_tight(program, example);
@@ -358,18 +413,29 @@ impl Vm {
     }
 
     /// Counts the function; whether it is now to be compiled again.
-    fn met(&mut self, program: &Program, info: FuncInfo) -> bool {
+    fn met(&mut self, program: &Program, info: FuncInfo, running: bool) -> bool {
         let Some(tier) = &self.tier else { return false };
         let always = tier.when == When::Always;
         let mut state = program.natives.functions.state.borrow_mut();
-        let Some(made) = state.made.get(&info.entry).filter(|made| made.tight.is_none()) else { return false };
-        let enough = if always { 1 } else { HOT + HOT_A_STEP * made.steps };
-        let hot = state.hot.entry(info.entry).or_default();
-        if hot.asked || hot.made >= MADE {
+        let Some(made) = state.made.get(&info.entry) else { return false };
+        // One that runs a loop is to go over into code for that; others are for calls.
+        let over = running && made.loops;
+        if if over { made.over.is_some() } else { made.tight.is_some() } {
             return false;
         }
-        hot.met += 1;
-        hot.met >= enough
+        let steps = made.steps;
+        let hot = state.hot.entry(info.entry).or_default();
+        if hot.made >= MADE || if over { hot.asked_over } else { hot.asked } {
+            return false;
+        }
+        let enough = match always {
+            true => 1,
+            false if over => LOOPING.min(HOT + HOT_A_STEP * steps),
+            false => HOT + HOT_A_STEP * steps,
+        };
+        let met = if over { &mut hot.looping } else { &mut hot.met };
+        *met += 1;
+        *met >= enough
     }
 
     /// The call that the instruction at `pc` makes of a function that is to be compiled again.
@@ -389,7 +455,7 @@ impl Vm {
         };
         let (func, rec) = self.function(callee)?;
         let info = program.funcs.get(program.is_local_func(func)? as usize)?.get();
-        if !self.met(program, info) {
+        if !self.met(program, info, false) {
             return None;
         }
         let captures = rec.map_or_else(Vec::new, |rec| self.cells_of(rec));
@@ -402,7 +468,7 @@ impl Vm {
         if info.counting {
             args.push(Val::int(count as i32));
         }
-        Some(Example { info, args, this, captures })
+        Some(Example { info, args, this, captures, frame: Vec::new() })
     }
 
     /// What a call of the closure `rec` puts in the slots of its captured variables.
@@ -415,8 +481,14 @@ impl Vm {
     fn ask_tight(&mut self, program: &Program, example: Example) {
         let functions = &program.natives.functions;
         let entry = example.info.entry;
+        // One that runs a loop is made for that.
+        let running = !example.frame.is_empty() && functions.state.borrow().made.get(&entry).is_some_and(|made| made.loops);
         // Once, whether or not there comes code of it.
-        functions.state.borrow_mut().hot.entry(entry).or_default().asked = true;
+        {
+            let mut state = functions.state.borrow_mut();
+            let hot = state.hot.entry(entry).or_default();
+            *if running { &mut hot.asked_over } else { &mut hot.asked } = true;
+        }
         // What it is given has been of too many kinds: wide code does as well.
         if functions.state.borrow().missed.get(&entry).is_some_and(|&(_, level)| level >= 2) {
             return;
@@ -439,7 +511,25 @@ impl Vm {
         let guesses = self.guesses(program, &region, &example, Walk { wrong, constructs, within: &[entry], names: &mut names, room: &mut room });
         // What is known saves a little each time, and a call that is done here much. One that stays
         // costs more than in wide code, which has everything in the frame already, as does coming in.
-        let (gains, costs) = region.steps.iter().zip(&guesses.0.steps).fold((0, ENTRY), |(gains, costs), (step, guess)| match step.op {
+        // Of one that runs a loop, what its loops gain.
+        let looped: Vec<(i32, i32)> = match running {
+            true => region.heads().into_iter().filter_map(|(_, head)| Some((head, region.loop_end(head)?))).collect(),
+            false => Vec::new(),
+        };
+        let inside = |place: i32| looped.iter().any(|&(first, last)| (first..=last).contains(&place));
+        // A loop's own code is as good where it reads plain arrays, which are calls here, and for
+        // fractions that come of no typed array.
+        if running && !always {
+            let of_loops = || region.steps.iter().zip(&guesses.0.steps).filter(|(step, _)| inside(step.from));
+            let typed = of_loops().any(|(_, guess)| guess.typed.is_some());
+            let plain = of_loops().any(|(step, guess)| guess.typed.is_none() && matches!(step.op, Op::Element { .. } | Op::SetElement { .. }));
+            let fractions = of_loops().any(|(step, guess)| matches!(step.op, Op::Arith { .. }) && guess.operands == Some(Hint::Number));
+            if plain || fractions && !typed {
+                return;
+            }
+        }
+        let counted = region.steps.iter().zip(&guesses.0.steps).filter(|(step, _)| looped.is_empty() || inside(step.from));
+        let (gains, costs) = counted.fold((0, ENTRY), |(gains, costs), (step, guess)| match step.op {
             Op::Call { .. } if guess.inline.is_some() || guess.like.is_some() => (gains + CALLED, costs),
             // Without it each is a call.
             Op::Call { .. } | Op::Element { .. } | Op::SetElement { .. } | Op::ArrayLength { .. } if guess.typed.is_some() => (gains + CALLED, costs),
@@ -460,6 +550,9 @@ impl Vm {
         (region.globals, region.sites, region.values) = (names.globals, names.sites, names.values);
         region.guesses = Some(Box::new(guesses.0));
         let Some(tier) = &mut self.tier else { return };
+        if let Some(guesses) = &mut region.guesses {
+            guesses.over = running;
+        }
         tier.compiler.ask(Asked { program: functions.id(), entry }, region, always);
     }
 
@@ -643,12 +736,13 @@ impl Vm {
             };
             for dst in written.into_iter().flatten() {
                 if let Some(slot) = seen.get_mut(usize::from(dst)) {
-                    *slot = gives;
+                    // What the walk cannot tell, the running frame may have.
+                    *slot = gives.or_else(|| example.frame.get(usize::from(dst)).copied());
                 }
             }
             steps.push(guess);
         }
-        (Guesses { world: self.heap.world(), params, steps, inlines, directs, constructs: constructs && depth > 0 }, returns)
+        (Guesses { world: self.heap.world(), over: false, params, steps, inlines, directs, constructs: constructs && depth > 0 }, returns)
     }
 
     /// The function `called` as one whose code a call goes to itself, if it is a plain one.
@@ -696,7 +790,7 @@ impl Vm {
             return None;
         }
         let cells: Vec<u64> = captures.iter().map(|cell| cell.raw_bits()).collect();
-        let example = Example { info, args, this, captures };
+        let example = Example { info, args, this, captures, frame: Vec::new() };
         let (wrong, constructs, depth) = (walk.wrong, walk.constructs, walk.within.len());
         let within: Vec<u32> = walk.within.iter().copied().chain([info.entry]).collect();
         // What it and what is put in it name, its own first.
@@ -777,7 +871,16 @@ impl Vm {
         let always = self.tier.as_ref().is_some_and(|tier| tier.when == When::Always);
         {
             let mut state = functions.state.borrow_mut();
-            let wrong = match state.made.get(&entry).and_then(|made| made.tight.as_ref()) {
+            // A loop that was not as the code takes it to be is not gone into there again.
+            if let Some(tight) = state.made.get_mut(&entry).and_then(|made| made.over.as_mut())
+                && let Some(at) = tight.heads.iter().position(|&(head, _)| head as usize == pc)
+                && let Some(Some(ways)) = functions.ways.get()
+            {
+                ways[pc].set(tight.heads.swap_remove(at).1);
+                // Which says nothing of what calls are given.
+                return;
+            }
+            let wrong = match state.made.get(&entry).and_then(|made| made.tight.as_ref().or(made.over.as_ref())) {
                 Some(tight) => tight.wrong,
                 // Of one that is gone, whose calls were under way.
                 None => return,
@@ -792,7 +895,7 @@ impl Vm {
                 (*count, *level) = (0, level.saturating_add(1));
             }
             let hot = state.hot.entry(entry).or_default();
-            (hot.met, hot.asked) = (0, false);
+            (hot.met, hot.asked, hot.looping, hot.asked_over) = (0, false, 0, false);
         }
         functions.drop_tight(entry);
     }

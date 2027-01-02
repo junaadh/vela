@@ -260,6 +260,7 @@ fn random_programs_give_what_node_gives() {
         ("tests/fixtures/jit_replaced.cjs", include_str!("fixtures/jit_replaced.txt")),
         ("tests/fixtures/jit_detach.cjs", include_str!("fixtures/jit_detach.txt")),
         ("tests/fixtures/jit_ranges.cjs", include_str!("fixtures/jit_ranges.txt")),
+        ("tests/fixtures/jit_goes_over.cjs", include_str!("fixtures/jit_goes_over.txt")),
         ("tests/fixtures/jit_classes.cjs", include_str!("fixtures/jit_classes.txt")),
         ("tests/fixtures/jit_inline.cjs", include_str!("fixtures/jit_inline.txt")),
         ("tests/fixtures/jit_views.cjs", include_str!("fixtures/jit_views.txt")),
@@ -310,6 +311,15 @@ fn calls_done_in_place_count_as_calls() {
     for twice in ["twice(v) { this.n++; return v + v; }", "twice(v) { this.n++; const r = this.keep(v); this.n++; return r + v; } keep(v) { try { this.m++; } finally { this.n++; } return v; }"] {
         in_place_counts(twice);
     }
+}
+
+/// A loop that is the first instruction of its function, where calls of it look for its code. The expected output is
+/// Node's.
+#[cfg(all(feature = "cli", feature = "node"))]
+#[test]
+fn a_loop_can_be_where_its_function_begins() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_vela")).arg("tests/fixtures/jit_loop_first.cjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/jit_loop_first.txt"), "{output:?}");
 }
 
 fn in_place_counts(twice: &str) {

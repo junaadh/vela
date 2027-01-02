@@ -555,6 +555,45 @@ impl Lower<'_> {
         self.regs().slots[usize::from(slot)].dirty = was.dirty;
     }
 
+    fn same_world(&mut self, world: u64, miss: Block) {
+        let now = self.load(self.given, offset_of!(Context, world));
+        let same = self.b.ins().icmp_imm_u(IntCC::Equal, now, world as i64);
+        self.go_on_if(same, miss);
+    }
+
+    /// Reads `slot` from the frame to hold it as `wanted` says; leaves when it is not that.
+    fn take_as(&mut self, slot: u16, wanted: Slot, miss: Block) {
+        self.reload(slot);
+        match wanted.form {
+            Form::Int => {
+                self.expect(slot, Hint::Int, miss);
+                let Side::Int(int) = self.register(slot) else { unreachable!("it was made one") };
+                if wanted.range != FULL {
+                    let (least, most) = wanted.range;
+                    let low = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, int, i64::from(least));
+                    self.go_on_if(low, miss);
+                    let high = self.b.ins().icmp_imm_s(IntCC::SignedLessThanOrEqual, int, i64::from(most));
+                    self.go_on_if(high, miss);
+                    self.ranged(slot, wanted.range);
+                }
+            }
+            Form::Float => self.expect(slot, Hint::Number, miss),
+            Form::Bool => self.expect(slot, Hint::Bool, miss),
+            Form::Boxed => match wanted.fact {
+                Fact::None => {}
+                Fact::Number => {
+                    let side = self.register(slot);
+                    let value = self.boxed(side);
+                    let (int, float) = (self.is_int(value), self.is_float(value));
+                    let number = self.b.ins().bor(int, float);
+                    self.go_on_if(number, miss);
+                }
+                Fact::Shape(shape) => drop(self.known_object(slot, shape, miss)),
+            },
+        }
+        self.regs().slots[usize::from(slot)].fact = wanted.fact;
+    }
+
     /// One more slot, for a function put in its caller; the frame does not have it.
     fn add_slot(&mut self) {
         let vars = [I32, F64, I8, I64].map(|ty| self.b.declare_var(ty));
@@ -680,6 +719,9 @@ fn reads(op: Op, lists: &[u16]) -> Option<Vec<u16>> {
             }
         }
         Op::Const { .. }
+        | Op::Given { .. }
+        | Op::Free { .. }
+        | Op::Property { .. }
         | Op::Move { .. }
         | Op::Read { .. }
         | Op::Write { .. }
@@ -935,11 +977,27 @@ fn pass(region: &Region, guesses: &Guesses, isa: &dyn TargetIsa, func: &mut Func
     lower.b.switch_to_block(body);
 
     lower.regs().on = true;
+    // What the steps on typed arrays saw last.
+    lower.looks = Some(lower.b.import_signature(crate::stubs::asked(isa)));
+    for (at, guess) in guesses.steps.iter().enumerate() {
+        if guess.typed.is_some() {
+            let cached = lower.new_cached(NO_OBJECT);
+            lower.cached.insert(at, cached);
+        }
+    }
+    // A function that runs comes in at a loop's head, with the frame as it is by then.
+    let all = if guesses.over { region.heads() } else { Vec::new() };
+    let heads: Vec<(i32, Block)> = all.iter().map(|&(_, place)| (place, lower.b.create_block())).collect();
+    let mut ways = cranelift_frontend::Switch::new();
+    for (&(number, _), &(_, block)) in all.iter().zip(&heads) {
+        ways.set_entry(u128::from(ways::ENTRIES) + number as u128, block);
+    }
+    let first = lower.b.create_block();
+    ways.emit(&mut lower.b, way, first);
+    lower.b.switch_to_block(first);
     // The structures it knows are those of one heap.
     let miss = lower.missed(0);
-    let world = lower.load(given, offset_of!(Context, world));
-    let same = lower.b.ins().icmp_imm_u(IntCC::Equal, world, guesses.world as i64);
-    lower.go_on_if(same, miss);
+    lower.same_world(guesses.world, miss);
     // Those that no step reads cost nothing.
     for slot in 0..function.slots as u16 {
         lower.reload(slot);
@@ -948,14 +1006,6 @@ fn pass(region: &Region, guesses: &Guesses, isa: &dyn TargetIsa, func: &mut Func
         if let Some(hint) = hint {
             let miss = lower.missed(0);
             lower.expect(slot as u16, hint, miss);
-        }
-    }
-    // What the steps on typed arrays saw last.
-    lower.looks = Some(lower.b.import_signature(crate::stubs::asked(isa)));
-    for (at, guess) in guesses.steps.iter().enumerate() {
-        if guess.typed.is_some() {
-            let cached = lower.new_cached(NO_OBJECT);
-            lower.cached.insert(at, cached);
         }
     }
     let to = pass.edge(&mut lower, 0, false);
@@ -1015,6 +1065,26 @@ fn pass(region: &Region, guesses: &Guesses, isa: &dyn TargetIsa, func: &mut Func
     }
     if !stable {
         return Some(false);
+    }
+
+    // The ways in at loops: only what the code there holds its slots as, looked at once. Nothing
+    // that was found out on the way there is taken for granted.
+    for (place, block) in heads {
+        lower.b.switch_to_block(block);
+        lower.regs().slots = vec![UNKNOWN; function.slots as usize];
+        let back = lower.b.ins().iadd_imm_s(at, -i64::from(place));
+        let start = lower.own().start;
+        lower.b.def_var(start, back);
+        let miss = lower.missed(place);
+        let (Some(state), Some(live)) = (used.get(&place), pass.live.get(&place)) else {
+            lower.b.ins().jump(miss, &[]);
+            continue;
+        };
+        lower.same_world(guesses.world, miss);
+        for (slot, (&wanted, _)) in state.iter().zip(live).enumerate().filter(|(_, (_, live))| **live) {
+            lower.take_as(slot as u16, wanted, miss);
+        }
+        lower.b.ins().jump(lower.blocks[&place], &[]);
     }
 
     // The ways between blocks, now that what each is held as is known.
@@ -2150,7 +2220,10 @@ impl Pass<'_> {
             let x = lower.guess_int(a, miss);
             let y = lower.guess_int(b, miss);
             let (left, right) = (lower.range_of(a), lower.range_of(b));
+            // A sum that only bit operators read wraps as they would have it.
+            let wraps = matches!(op, Arith::Add | Arith::Step | Arith::Sub) && self.body.is_none() && only_bits(self.steps, self.lists, self.labels, at, dst);
             let (value, range) = match op {
+                _ if wraps => (lower.int_arith_checked(op, x, y, false, false, miss), FULL),
                 Arith::Rem => (lower.rest(x, y, miss), FULL),
                 _ => {
                     let exact = results(op, left, right);

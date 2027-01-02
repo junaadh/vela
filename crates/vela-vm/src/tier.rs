@@ -1022,6 +1022,25 @@ pub struct Region {
     pub guesses: Option<Box<Guesses>>,
 }
 
+impl Region {
+    /// The instruction of the last jump back to `head`, which ends its loop.
+    pub fn loop_end(&self, head: i32) -> Option<i32> {
+        self.steps.iter().filter(|step| step.from >= head && step.op.targets().any(|to| to == head)).map(|step| step.from).max()
+    }
+
+    /// Where a running function may go over into the second compiler's code: the places that jumps
+    /// back go to, which are entries already, by their number in [Region::entries]. Not those
+    /// after which `this` or the function itself is still read: a call hands them to the code.
+    /// Nor loops that read or write the module's variables, as the loops of a module's body do:
+    /// that code keeps those boxed in their cells, and a loop's own code is quicker.
+    pub fn heads(&self) -> Vec<(usize, i32)> {
+        let late = |place: i32| self.steps.iter().any(|step| step.from >= place && matches!(step.op, Op::This { .. } | Op::Callee { .. }));
+        let shared = |first: i32, last: i32| self.steps.iter().any(|step| (first..=last).contains(&step.from) && matches!(step.op, Op::Load { from: Variable::Global(_), .. } | Op::Store { to: Variable::Global(_), .. }));
+        // Not where the function begins: calls get its code by that place, and take it from its start.
+        self.entries.iter().copied().enumerate().filter(|&(_, place)| place != 0 && self.loop_end(place).is_some_and(|last| !shared(place, last)) && !late(place)).collect()
+    }
+}
+
 /// A function's frame: its parameters, then the variables a call clears, the captured ones first.
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
@@ -1943,7 +1962,8 @@ impl Vm {
         let spent = tier.seen.saturating_sub(left);
         tier.seen = left;
         let always = tier.when == When::Always;
-        if matches!(program.code.get(pc).map(Cell::get), Some(Insn::Loop { at }) if at & ENTRY == 0) {
+        // A loop's own code would stand in the way of the second compiler's.
+        if matches!(program.code.get(pc).map(Cell::get), Some(Insn::Loop { at }) if at & ENTRY == 0) || program.natives.functions.comes_in(program, pc) {
             return;
         }
         let Some(again) = program.natives.heats(pc, spent, if always { 0 } else { HOT }) else { return };
