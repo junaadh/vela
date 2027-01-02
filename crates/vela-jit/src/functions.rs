@@ -1122,9 +1122,11 @@ impl<'a> Lower<'a> {
         let region = self.own().region;
         let given = &region.lists[args..args + usize::from(count)];
         // A `DataView`'s and a string's arguments are as they are; `Math`'s are numbers.
-        let first = match like.of_view() || like.of_string() || like == Like::IsArray {
-            true => self.get(given[0]),
-            false => self.numeric(Operand::Slot(given[0])),
+        let first = match (given.first(), like.of_view() || like.of_string() || like == Like::IsArray) {
+            (Some(&slot), true) => self.get(slot),
+            (Some(&slot), false) => self.numeric(Operand::Slot(slot)),
+            // `pop`'s, which has none.
+            (None, _) => Side::Boxed(self.bits(bits::UNDEFINED)),
         };
         let side = match (like, first) {
             (Like::Get(_), offset) => {
@@ -1145,6 +1147,14 @@ impl<'a> Lower<'a> {
                 self.b.ins().brif(none, other, &[], next, &[]);
                 self.b.switch_to_block(next);
                 Side::Int(self.b.ins().ireduce(I32, unit))
+            }
+            (Like::Pop, _) => {
+                let value = self.ask(Stub::Pop, this, this, this);
+                let none = self.is(value, bits::HOLE);
+                let next = self.b.create_block();
+                self.b.ins().brif(none, other, &[], next, &[]);
+                self.b.switch_to_block(next);
+                Side::Boxed(value)
             }
             (Like::Push, _) => {
                 let value = self.boxed(first);

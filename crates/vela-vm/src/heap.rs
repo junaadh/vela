@@ -8637,6 +8637,24 @@ impl Heap {
         Some(rec.len)
     }
 
+    /// `array.pop()` of a plain array whose last element is there. No calls.
+    pub(crate) fn pop_fast(&mut self, target: Val) -> Option<Val> {
+        let V::Array(index) = target.unpack() else {
+            return None;
+        };
+        let inherited = self.proto_indices;
+        let rec = self.arrays.get_mut(index)?;
+        if rec.len == 0 || rec.flags != 0 || inherited {
+            return None;
+        }
+        let value = *self.slots.data.get((rec.start + rec.len - 1) as usize)?;
+        if value == Val::HOLE {
+            return None;
+        }
+        rec.len -= 1;
+        Some(value)
+    }
+
     /// `array[i]` for an index in range; `None` for anything else. No calls.
     #[inline(always)]
     pub(crate) fn array_element(&self, target: Val, key: Val) -> Option<Val> {

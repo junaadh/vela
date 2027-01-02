@@ -473,6 +473,8 @@ pub enum Like {
     Math(u8),
     /// `Array.isArray`, which the value's bits tell but for an object.
     IsArray,
+    /// `pop` of a plain array that has an element at its end.
+    Pop,
 }
 
 /// The functions of [Like::Math]: the native's id and how many numbers it takes.
@@ -487,7 +489,7 @@ pub const MATH_POW: u8 = 16;
 const _: () = assert!(MATH[MATH_POW as usize].0 == crate::native::id::POW);
 
 impl Like {
-    pub const COUNT: usize = 12 + 2 * 12 + 4 + MATH.len();
+    pub const COUNT: usize = 13 + 2 * 12 + 4 + MATH.len();
 
     /// As a number below [Like::COUNT].
     pub fn code(self) -> usize {
@@ -511,6 +513,7 @@ impl Like {
             Self::Sign => 38,
             Self::Math(at) => 39 + at as usize,
             Self::IsArray => 39 + MATH.len(),
+            Self::Pop => 40 + MATH.len(),
         }
     }
 
@@ -529,6 +532,7 @@ impl Like {
             FROUND => Self::Fround,
             CLZ32 => Self::Clz32,
             PUSH => Self::Push,
+            crate::value::POP => Self::Pop,
             CHAR_CODE_AT => Self::CharCodeAt,
             CODE_POINT_AT => Self::CodePointAt,
             crate::value::ROUND => Self::Round,
@@ -552,6 +556,7 @@ impl Like {
     /// byte order.
     pub fn takes(self, count: u32) -> bool {
         match self {
+            Self::Pop => count == 0,
             Self::Min | Self::Max | Self::Imul => count == 2,
             Self::Get(_) => count == 1 || count == 2,
             Self::Set(_) => count == 2 || count == 3,
@@ -1447,7 +1452,8 @@ const BACK: usize = 48;
 /// takes.
 fn math(like: Like, dst: u16, callee: Callee, words: &[u32]) -> Option<Op> {
     let (&count, slots) = words.split_first()?;
-    if like == Like::Push || like.of_string() || !like.takes(count) {
+    // These two take what is no number.
+    if matches!(like, Like::Push | Like::IsArray | Like::Pop) || like.of_string() || !like.takes(count) {
         return None;
     }
     let slot = |at: usize| slots.get(at).and_then(|&slot| u16::try_from(slot).ok());

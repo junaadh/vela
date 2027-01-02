@@ -769,13 +769,13 @@ impl Lower<'_> {
             // An object may be a proxy, or `Array.prototype`: the call says.
             (Like::IsArray, value, _) => {
                 let value = self.boxed(value);
-                let top = self.b.ins().ushr_imm(value, bits::OBJECT_SHIFT);
+                let top = self.b.ins().ushr_imm_u(value, bits::OBJECT_SHIFT);
                 let object = self.b.ins().icmp_imm_u(IntCC::Equal, top, bits::OBJECT_TOP as i64);
-                let plain = self.b.ins().bxor_imm(object, 1);
+                let plain = self.b.ins().bxor_imm_u(object, 1);
                 self.go_on_if(plain, other);
                 let is = self.b.ins().icmp_imm_u(IntCC::Equal, top, bits::ARRAY_TOP as i64);
                 let is = self.b.ins().uextend(I64, is);
-                Side::Boxed(self.b.ins().iadd_imm(is, bits::FALSE as i64))
+                Side::Boxed(self.b.ins().iadd_imm_s(is, bits::FALSE as i64))
             }
             (Like::Floor | Like::Ceil | Like::Trunc, Side::Int(int), _) => Side::Int(int),
             (Like::Min, Side::Int(x), Side::Int(y)) => Side::Int(self.b.ins().smin(x, y)),
@@ -842,7 +842,7 @@ impl Lower<'_> {
                         let y = self.real(second, other);
                         if like == Like::Min { self.b.ins().fmin(x, y) } else { self.b.ins().fmax(x, y) }
                     }
-                    Like::Round | Like::Sign | Like::Math(_) | Like::Imul | Like::Clz32 | Like::Push | Like::Get(_) | Like::Set(_) | Like::CharCodeAt | Like::CodePointAt | Like::IsArray => unreachable!("done above, and by their own"),
+                    Like::Round | Like::Sign | Like::Math(_) | Like::Imul | Like::Clz32 | Like::Push | Like::Get(_) | Like::Set(_) | Like::CharCodeAt | Like::CodePointAt | Like::IsArray | Like::Pop => unreachable!("done above, and by their own"),
                 };
                 Side::Float(self.canonical(number))
             }

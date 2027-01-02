@@ -721,7 +721,7 @@ impl Vm {
                     let given = region.lists.get(args as usize..args as usize + usize::from(count)).unwrap_or_default();
                     let given: Vec<Option<Val>> = given.iter().map(|&slot| value(&seen, slot)).collect();
                     let like = called.and_then(|called| self.like_of(called)).filter(|&like| {
-                        like != Like::Push && !like.of_string() && !like.of_view() && like.takes(count.into()) && !matches!(callee, Callee::On { .. }) && given.iter().all(|value| value.is_some_and(|value| hint(value).is_some_and(|hint| hint != Hint::Bool)))
+                        like != Like::Push && like != Like::Pop && !like.of_string() && !like.of_view() && like.takes(count.into()) && !matches!(callee, Callee::On { .. }) && given.iter().all(|value| value.is_some_and(|value| hint(value).is_some_and(|hint| hint != Hint::Bool)))
                     });
                     if like.is_some() {
                         guess.like = like;

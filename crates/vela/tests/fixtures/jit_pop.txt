@@ -1,0 +1,22 @@
+2:1 | undefined:0 | undefined:1 | TypeError Cannot delete property '0' of [object Array] | TypeError Cannot delete property '0' of [object Array] | null:1 | undefined:2 | own:1 | 5:1 | object:undefined | mine 2:2 | 7:0 | TypeError Cannot assign to read only property 'length' of object '[object Array]'
+2:1 | undefined:0 | undefined:1 | TypeError Cannot delete property '0' of [object Array] | TypeError Cannot delete property '0' of [object Array] | null:1 | undefined:2 | own:1 | 5:1 | object:undefined | mine 2:2 | 7:0 | TypeError Cannot assign to read only property 'length' of object '[object Array]'
+2:1 | undefined:0 | undefined:1 | TypeError Cannot delete property '0' of [object Array] | TypeError Cannot delete property '0' of [object Array] | null:1 | undefined:2 | own:1 | 5:1 | object:undefined | mine 2:2 | 7:0 | TypeError Cannot assign to read only property 'length' of object '[object Array]'
+199990000x0
+TypeError
+Cannot read properties of undefined (reading 'pop')
+2:29
+a.pop is not a function
+2:29
+inherited
+1
+inherited
+1
+inherited
+1
+0
+999
+1998
+replaced
+replaced
+4995
+5994

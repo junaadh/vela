@@ -227,6 +227,8 @@ pub struct Helpers {
     pub step_back: Helper,
     /// `array.push(value)` where there is room: the length, or no value.
     pub push: Helper,
+    /// `array.pop()`: the element, or no value for what takes more.
+    pub pop: Helper,
     /// It left otherwise: the instruction that called it, the frame and its slots.
     pub step_left: Helper,
     /// For [Op::Runtime]: the place of the operands, the instruction with the slot for the result in
@@ -266,7 +268,7 @@ pub mod helpers {
     pub const BITWISE: u64 = 8;
 }
 
-pub(super) static HELPERS: Helpers = Helpers { math: math_functions(), global, typed_length, like_of, view_method, char_of, unit_at, length, same, alike, free, truthy, is, property, method, set_property, look_up, call_other, push, getter, construct_super, make, operate, compare, rest, element, set_element, construct, constructed, super_property, asks: ASKS, define_property, find_case, try_enter, try_exit, plain_array, spread, step_into, step_over, step_back, step_left, native, host, copy_properties, body, refuel, collect };
+pub(super) static HELPERS: Helpers = Helpers { math: math_functions(), global, typed_length, like_of, view_method, char_of, unit_at, length, same, alike, free, truthy, is, property, method, set_property, look_up, call_other, push, pop, getter, construct_super, make, operate, compare, rest, element, set_element, construct, constructed, super_property, asks: ASKS, define_property, find_case, try_enter, try_exit, plain_array, spread, step_into, step_over, step_back, step_left, native, host, copy_properties, body, refuel, collect };
 
 /// In the order of [Ask].
 const ASKS: [Helper; Ask::COUNT] =
@@ -1400,6 +1402,12 @@ extern "C" fn push(context: *mut Context, array: u64, value: u64, _: u64) -> u64
     // SAFETY: as in `property`.
     unsafe { made(context, heap) };
     Val::num_compact(len.into()).raw_bits()
+}
+
+extern "C" fn pop(context: *mut Context, array: u64, _: u64, _: u64) -> u64 {
+    // SAFETY: as in `unit_at`.
+    let heap = unsafe { heap(context) };
+    heap.pop_fast(Val::from_raw(array)).map_or(bits::HOLE, Val::raw_bits)
 }
 
 extern "C" fn call_other(context: *mut Context, callee: u64, this: u64, args: u64) -> u64 {
