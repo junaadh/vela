@@ -138,7 +138,7 @@ const HOT_A_STEP: u32 = 16;
 /// What the second code of a function gains, in steps: for a call that is done where it stands. And
 /// what it costs: for coming into it, and for each call that stays one.
 const CALLED: u32 = 8;
-const ENTRY: u32 = 2;
+const COMING: u32 = 2;
 const KEPT: u32 = 3;
 /// The most steps of a function that is put where it is called, how deep that goes, and the most that
 /// all of those in one function have.
@@ -580,7 +580,7 @@ impl Vm {
             }
         }
         let counted = region.steps.iter().zip(&guesses.0.steps).filter(|(step, _)| region.written(step.from));
-        let (gains, costs) = counted.fold((0, ENTRY), |(gains, costs), (step, guess)| match step.op {
+        let (gains, costs) = counted.fold((0, COMING), |(gains, costs), (step, guess)| match step.op {
             Op::Call { .. } if guess.inline.is_some() || guess.like.is_some() => (gains + CALLED, costs),
             // Without it each is a call.
             Op::Call { .. } | Op::Element { .. } | Op::SetElement { .. } | Op::ArrayLength { .. } if guess.typed.is_some() => (gains + CALLED, costs),
