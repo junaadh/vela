@@ -765,6 +765,7 @@ fn reads(op: Op, lists: &[u16]) -> Option<Vec<u16>> {
         | Op::SetElement { .. }
         | Op::ArrayLength { .. }
         | Op::Length { .. }
+        | Op::SetProperty { .. }
         | Op::Order { .. }
         | Op::JumpOrder { .. }
         | Op::Truthy { .. }

@@ -26,3 +26,7 @@ const changes = [o => { o.b = 1.5; }, o => { delete o.a; }, o => { o.c = 1; }, o
 for (const change of changes) show('sums', sums({ a: 1, b: 3 }, N, change));
 function plainSums(o, n) { for (let i = 0; i < n; i++) o.a = (o.a + o.b) & 1023; return o; }
 show('plain', plainSums({ a: 1, b: 3 }, N), plainSums({ b: -5, a: 2 }, N), plainSums({ a: 0.5, b: 0.25 }, 9));
+// A sum that is written to a property: it wraps only where nothing but its bits is read.
+function bits(o, n) { let b = 0; for (let i = 0; i < n; i++) { const s = o.n + 2000000011; o.raw = s; b ^= s | 0; o.n = s | 0; } return [o.n, o.raw, b]; }
+function negates(o, n) { for (let i = 0; i < n; i++) { o.c = o.a + o.b; o.a = (o.a + o.b) | 0; o.b = -o.b | 0; } return [o.a, o.b, o.c]; }
+show('bits', bits({ n: 1, raw: 0 }, N), negates({ a: 1, b: 2147483647, c: 0 }, N), negates({ a: -5, b: -2147483648, c: 0 }, N + 1));
