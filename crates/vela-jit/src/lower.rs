@@ -770,24 +770,36 @@ impl Lower<'_> {
 
     /// `x op y` when that is an `i32`: goes on at `other` on overflow and for `-0`.
     pub(crate) fn int_arith(&mut self, op: Arith, x: Value, y: Value, other: Block) -> Value {
-        // Exact in 64 bits.
-        let (wide_x, wide_y) = (self.b.ins().sextend(I64, x), self.b.ins().sextend(I64, y));
-        let wide = match op {
-            Arith::Add | Arith::Step => self.b.ins().iadd(wide_x, wide_y),
-            Arith::Sub => self.b.ins().isub(wide_x, wide_y),
-            _ => self.b.ins().imul(wide_x, wide_y),
-        };
-        let low = self.b.ins().ireduce(I32, wide);
-        let back = self.b.ins().sextend(I64, low);
-        let mut fits = self.b.ins().icmp(IntCC::Equal, back, wide);
-        if op == Arith::Mul {
-            let some = self.b.ins().icmp_imm_s(IntCC::NotEqual, low, 0);
-            let signs = self.b.ins().bor(x, y);
-            let sure = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, signs, 0);
-            let zero = self.b.ins().bor(some, sure);
-            fits = self.b.ins().band(fits, zero);
+        self.int_arith_checked(op, x, y, true, true, other)
+    }
+
+    /// [Self::int_arith], without what is known to hold: `over` and `minus` say what may not.
+    pub(crate) fn int_arith_checked(&mut self, op: Arith, x: Value, y: Value, over: bool, minus: bool, other: Block) -> Value {
+        if !over && !(minus && op == Arith::Mul) {
+            return match op {
+                Arith::Add | Arith::Step => self.b.ins().iadd(x, y),
+                Arith::Sub => self.b.ins().isub(x, y),
+                _ => self.b.ins().imul(x, y),
+            };
         }
-        self.go_on_if(fits, other);
+        let (low, overflows) = match op {
+            Arith::Add | Arith::Step => self.b.ins().sadd_overflow(x, y),
+            Arith::Sub => self.b.ins().ssub_overflow(x, y),
+            _ => self.b.ins().smul_overflow(x, y),
+        };
+        if over {
+            let next = self.b.create_block();
+            self.b.ins().brif(overflows, other, &[], next, &[]);
+            self.b.switch_to_block(next);
+        }
+        if op == Arith::Mul && minus {
+            // A product of 0 with a negative side is `-0`.
+            let signs = self.b.ins().bor(x, y);
+            let none = self.b.ins().iconst(I32, 0);
+            let of_zero = self.b.ins().select(low, none, signs);
+            let sure = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, of_zero, 0);
+            self.go_on_if(sure, other);
+        }
         low
     }
 

@@ -25,10 +25,25 @@ pub(crate) struct Cached {
 }
 
 /// No value of a program's has these bits: no object has the last number there is.
-const NO_OBJECT: u64 = bits::OBJECT_TOP << bits::OBJECT_SHIFT | 0xffff_ffff;
+pub(crate) const NO_OBJECT: u64 = bits::OBJECT_TOP << bits::OBJECT_SHIFT | 0xffff_ffff;
 
 impl Lower<'_> {
     /// Has the variables of the steps that keep what they saw, which is nothing yet.
+    /// Variables for what a step saw last, which is nothing yet.
+    pub(crate) fn new_cached(&mut self, none: u64) -> Cached {
+        let cached = Cached { seen: self.b.declare_var(I64), base: self.b.declare_var(I64), len: self.b.declare_var(I64) };
+        let zero = self.bits(0);
+        self.b.def_var(cached.base, zero);
+        self.b.def_var(cached.len, zero);
+        self.forget(cached, none);
+        cached
+    }
+
+    pub(crate) fn forget(&mut self, cached: Cached, none: u64) {
+        let none = self.bits(none);
+        self.b.def_var(cached.seen, none);
+    }
+
     pub(crate) fn keep_seen(&mut self) {
         for (at, step) in self.webs.region.steps.iter().enumerate() {
             let none = match step.op {
@@ -37,12 +52,7 @@ impl Lower<'_> {
                 Op::Free { .. } => bits::HOLE,
                 _ => continue,
             };
-            let cached = Cached { seen: self.b.declare_var(I64), base: self.b.declare_var(I64), len: self.b.declare_var(I64) };
-            let none = self.bits(none);
-            let zero = self.bits(0);
-            self.b.def_var(cached.seen, none);
-            self.b.def_var(cached.base, zero);
-            self.b.def_var(cached.len, zero);
+            let cached = self.new_cached(none);
             self.cached.insert(at, cached);
         }
     }
@@ -266,11 +276,13 @@ impl Lower<'_> {
         let (base, len) = self.viewed(array, kind, leave);
         let index = self.index(key, leave);
         let has = self.b.ins().icmp(IntCC::UnsignedLessThan, index, len);
-        if self.kinds.get(dst) != vela_vm::tier::Kind::Other {
+        // The second compiler keeps the element as what it is, and leaves past the end.
+        let tight = self.tight.is_some();
+        if tight || self.kinds.get(dst) != vela_vm::tier::Kind::Other {
             self.go_on_if(has, leave);
             let place = self.element_place(kind, base, index);
             let element = self.load_element(kind, place);
-            return self.set(dst, element);
+            return if tight { self.define(dst, element) } else { self.set(dst, element) };
         }
         // Past the end it is `undefined`, which this slot can be.
         let done = self.b.create_block();
@@ -340,7 +352,10 @@ impl Lower<'_> {
         let usual = self.b.ins().icmp_imm_u(IntCC::UnsignedLessThan, less, i64::from(i32::MAX));
         self.go_on_if(usual, leave);
         let len = self.b.ins().ireduce(I32, len);
-        self.set(dst, Side::Int(len));
+        match self.tight.is_some() {
+            true => self.define(dst, Side::Int(len)),
+            false => self.set(dst, Side::Int(len)),
+        }
     }
 
     /// A global of the language, as the step found it the first time this run.

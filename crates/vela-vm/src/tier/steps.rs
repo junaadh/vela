@@ -60,10 +60,15 @@ impl Vm {
 ///
 /// What the host was asked for may run JavaScript and move the registers under the code, and an
 /// interrupt or the limit ends the run: both are found again by [Vm::take_steps].
-pub(super) extern "C" fn refuel(context: *mut Context, unspent: u64, _: u64, _: u64) -> u64 {
+///
+/// A loop of the second compiler's code stays in it in every program, as it has no way back in
+/// once it left: it gives the instruction it is at and its frame, where the others give `unspent`
+/// again.
+pub(super) extern "C" fn refuel(context: *mut Context, unspent: u64, at: u64, frame: u64) -> u64 {
+    let looped = frame != unspent;
     // SAFETY: compiled code passes on its context, and nothing else has the `Vm` while it runs.
     let (context, vm) = unsafe { (&mut *context, &mut *(*context).vm.cast::<Vm>()) };
-    let Some(running) = vm.active_host.filter(|_| vm.runs_only()) else { return 0 };
+    let Some(running) = vm.active_host.filter(|_| looped || vm.runs_only()) else { return 0 };
     // SAFETY: the host outlives the run it is the host of.
     let host = unsafe { &*running };
     if host.asked() {
@@ -71,6 +76,20 @@ pub(super) extern "C" fn refuel(context: *mut Context, unspent: u64, _: u64, _: 
     }
     let Ok(left) = vm.refuel(&host) else { return 0 };
     context.steps = left + unspent;
+    // Where the time goes is looked at here as where the interpreter takes steps.
+    if looped && !vm.runs_only() {
+        // SAFETY: as above.
+        let program = unsafe { &*context.program.cast::<Program>() };
+        // SAFETY: the context is the running code's own, and `at` an instruction of it.
+        if let Some(vm) = unsafe { super::functions::vm(context, at) } {
+            let base = (frame - context.regs as u64) as usize / size_of::<Val>();
+            vm.warm_functions(program, at as u32 as usize, base, context.steps);
+            // Code that was put in place meanwhile is beside what runs, which is kept as long as
+            // the program. What was looked at for it may have allocated.
+            // SAFETY: the context is the running code's own.
+            unsafe { super::functions::made(context, &mut vm.heap) };
+        }
+    }
     1
 }
 

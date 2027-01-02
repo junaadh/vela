@@ -13,6 +13,7 @@ use crate::functions::Whole;
 use crate::kinds::Kinds;
 use crate::lower::{Lower, Side, conditions, offset};
 use crate::stubs::{Record, Stub, code};
+use crate::typed::NO_OBJECT;
 use crate::webs::Webs;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::types::{F64, I8, I32, I64};
@@ -21,7 +22,8 @@ use cranelift_codegen::isa::TargetIsa;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable as Var};
 use std::collections::{BTreeMap, HashMap};
 use std::mem::offset_of;
-use vela_vm::tier::orders::{LOOSE, STRICT};
+use vela_vm::ElementKind;
+use vela_vm::tier::orders::{EQUAL, GREATER, LESS, LOOSE, STRICT};
 use vela_vm::tier::{Arith, Bitwise, Callee, Context, Straight, Found, Guess, Guesses, Hint, Inline, Kind, Op, Operand, Region, Step, Way, bits, moved, layout, layout_of_calls as calls, leaves, left, ways};
 
 /// The passes after which a function is given up: each widens what some slot is held as.
@@ -49,11 +51,94 @@ enum Fact {
 struct Slot {
     form: Form,
     fact: Fact,
+    /// Of an int: the least and the most it can be here.
+    range: Range,
     /// The frame does not have what the register has.
     dirty: bool,
 }
 
-const UNKNOWN: Slot = Slot { form: Form::Boxed, fact: Fact::None, dirty: false };
+/// What a slot that nothing reads is held as.
+const DEAD: Slot = Slot { form: Form::Int, fact: Fact::None, range: NONE, dirty: false };
+
+const UNKNOWN: Slot = Slot { form: Form::Boxed, fact: Fact::None, range: FULL, dirty: false };
+
+/// The least and the most a whole number in a register can be.
+type Range = (i32, i32);
+const FULL: Range = (i32::MIN, i32::MAX);
+/// Of none: what joins with any other to that other.
+const NONE: Range = (i32::MAX, i32::MIN);
+
+/// What `x op y` can be for `x` and `y` of these ranges, exactly.
+fn results(op: Arith, x: Range, y: Range) -> (i64, i64) {
+    let [a, b, c, d] = [x.0, x.1, y.0, y.1].map(i64::from);
+    match op {
+        Arith::Add | Arith::Step => (a + c, b + d),
+        Arith::Sub => (a - d, b - c),
+        _ => {
+            let all = [a * c, a * d, b * c, b * d];
+            (all.into_iter().fold(i64::MAX, i64::min), all.into_iter().fold(i64::MIN, i64::max))
+        }
+    }
+}
+
+/// Of an int32 that passed its check.
+fn checked(exact: (i64, i64)) -> Range {
+    let clamp = |n: i64| n.clamp(i32::MIN.into(), i32::MAX.into()) as i32;
+    (clamp(exact.0), clamp(exact.1))
+}
+
+fn of_bits(op: Bitwise, x: Range, y: Range) -> Range {
+    let by = (y.0 == y.1).then_some(y.0 & 31);
+    match (op, by) {
+        // The bits of one that has no sign bit are all that may be left.
+        (Bitwise::And, _) if x.0 >= 0 || y.0 >= 0 => (0, if x.0 >= 0 && y.0 >= 0 { x.1.min(y.1) } else if x.0 >= 0 { x.1 } else { y.1 }),
+        (Bitwise::Shr, Some(by)) => (x.0 >> by, x.1 >> by),
+        (Bitwise::UShr, Some(by)) if x.0 >= 0 => (x.0 >> by, x.1 >> by),
+        (Bitwise::UShr, Some(by)) if by > 0 => (0, (u32::MAX >> by) as i32),
+        _ => FULL,
+    }
+}
+
+fn of_kind(kind: ElementKind) -> Range {
+    match kind {
+        ElementKind::Int8 => (i8::MIN.into(), i8::MAX.into()),
+        ElementKind::Uint8 | ElementKind::Uint8Clamped => (0, u8::MAX.into()),
+        ElementKind::Int16 => (i16::MIN.into(), i16::MAX.into()),
+        ElementKind::Uint16 => (0, u16::MAX.into()),
+        _ => FULL,
+    }
+}
+
+/// What `x` and `y` can be where `x` is in one of `orders` to `y`.
+fn narrowed(orders: u8, x: Range, y: Range) -> (Range, Range) {
+    let (mut x, mut y) = (x, y);
+    match orders {
+        LESS => (x.1, y.0) = (x.1.min(y.1.saturating_sub(1)), y.0.max(x.0.saturating_add(1))),
+        GREATER => (x.0, y.1) = (x.0.max(y.0.saturating_add(1)), y.1.min(x.1.saturating_sub(1))),
+        _ if orders == LESS | EQUAL => (x.1, y.0) = (x.1.min(y.1), y.0.max(x.0)),
+        _ if orders == GREATER | EQUAL => (x.0, y.1) = (x.0.max(y.0), y.1.min(x.1)),
+        EQUAL => {
+            let both = (x.0.max(y.0), x.1.min(y.1));
+            (x, y) = (both, both);
+        }
+        _ => {}
+    }
+    (x, y)
+}
+
+/// A range that grew at the start of a block goes as far as it is likely to, so that a loop's
+/// counter is not followed one round after the other.
+fn widen(now: &mut Range, was: Range) {
+    if was == NONE {
+        return;
+    }
+    if now.0 < was.0 {
+        now.0 = if now.0 >= 0 { 0 } else { i32::MIN };
+    }
+    if now.1 > was.1 {
+        now.1 = if now.1 < i32::MAX { i32::MAX - 1 } else { i32::MAX };
+    }
+}
 
 impl Slot {
     fn number(self) -> bool {
@@ -61,14 +146,23 @@ impl Slot {
     }
 
     fn join(self, other: Self) -> Self {
-        let form = if self.form == other.form { self.form } else { Form::Boxed };
+        let form = match (self.form, other.form) {
+            (a, b) if a == b => a,
+            // A number is the same value in both its forms, as a sum that starts at 0 has them.
+            (Form::Int, Form::Float) | (Form::Float, Form::Int) => Form::Float,
+            _ => Form::Boxed,
+        };
         let fact = match (self.fact, other.fact) {
             _ if form != Form::Boxed => Fact::None,
             _ if self.number() && other.number() => Fact::Number,
             (a, b) if a == b => a,
             _ => Fact::None,
         };
-        Self { form, fact, dirty: self.dirty || other.dirty }
+        let range = match form {
+            Form::Int => (self.range.0.min(other.range.0), self.range.1.max(other.range.1)),
+            _ => FULL,
+        };
+        Self { form, fact, range, dirty: self.dirty || other.dirty }
     }
 }
 
@@ -79,6 +173,39 @@ fn join(into: &mut Option<State>, from: &State) {
     match into {
         Some(into) => into.iter_mut().zip(from).for_each(|(a, &b)| *a = a.join(b)),
         None => *into = Some(from.clone()),
+    }
+}
+
+/// Whether a step calls nothing that runs JavaScript or writes an object, after which a typed
+/// array is where it was and as long.
+fn keeps_views(op: Op, guess: &Guess) -> bool {
+    match op {
+        Op::Const { .. }
+        | Op::Move { .. }
+        | Op::Read { .. }
+        | Op::Write { .. }
+        | Op::Load { .. }
+        | Op::Store { .. }
+        | Op::This { .. }
+        | Op::Callee { .. }
+        | Op::Arith { .. }
+        | Op::Bitwise { .. }
+        | Op::Negate { .. }
+        | Op::Number { .. }
+        | Op::Order { .. }
+        | Op::JumpOrder { .. }
+        | Op::Truthy { .. }
+        | Op::Jump { .. }
+        | Op::JumpTruthy { .. }
+        | Op::JumpIs { .. }
+        | Op::JumpNumber { .. }
+        | Op::JumpTest { .. }
+        | Op::Return { .. }
+        | Op::ReturnIs { .. } => true,
+        // An own or inherited data property, and a function of `Math`, run nothing.
+        Op::Property { .. } | Op::SetProperty { .. } => guess.found.is_some(),
+        Op::Call { .. } => guess.like.is_some(),
+        _ => false,
     }
 }
 
@@ -159,7 +286,26 @@ impl Lower<'_> {
         };
         let var = self.regs().vars[usize::from(slot)][form as usize];
         self.b.def_var(var, value);
-        self.regs().slots[usize::from(slot)] = Slot { form, fact: Fact::None, dirty: true };
+        self.regs().slots[usize::from(slot)] = Slot { form, fact: Fact::None, range: FULL, dirty: true };
+    }
+
+    /// Says what the int that `slot` now has can be.
+    fn ranged(&mut self, slot: u16, range: Range) {
+        let slot = &mut self.regs().slots[usize::from(slot)];
+        if slot.form == Form::Int {
+            slot.range = range;
+        }
+    }
+
+    /// What the int of an operand can be.
+    fn range_of(&mut self, operand: Operand) -> Range {
+        match operand {
+            Operand::Int(int) => (int, int),
+            Operand::Slot(slot) => {
+                let slot = self.slot(slot);
+                if slot.form == Form::Int { slot.range } else { FULL }
+            }
+        }
     }
 
     /// Reads `slot` from the frame, which is then the register's too.
@@ -306,19 +452,31 @@ impl Lower<'_> {
         self.regs().slots.truncate(usize::from(base));
     }
 
-    /// Has each register be what `to` says, which is the same or boxed.
+    /// Has each register be what `to` says, which is the same, a float of an int, or boxed.
     fn convert(&mut self, to: &[Slot]) {
         for (slot, to) in to.iter().enumerate() {
             let slot = slot as u16;
             let has = self.slot(slot);
-            if has.form == to.form {
+            // Only a dead one is held as an int where something else comes in.
+            if has.form == to.form || to.form == Form::Int {
                 continue;
             }
-            debug_assert!(to.form == Form::Boxed);
-            let side = self.register(slot);
-            let value = self.boxed(side);
-            self.define(slot, Side::Boxed(value));
+            let side = match (self.register(slot), to.form) {
+                (Side::Int(int), Form::Float) => Side::Float(self.b.ins().fcvt_from_sint(F64, int)),
+                (side, _) => {
+                    debug_assert!(to.form == Form::Boxed);
+                    Side::Boxed(self.boxed(side))
+                }
+            };
+            self.define(slot, side);
             self.regs().slots[usize::from(slot)].dirty = has.dirty;
+        }
+    }
+
+    /// Nothing is known of any typed array any more.
+    fn forget_views(&mut self) {
+        for cached in self.cached.values().copied().collect::<Vec<_>>() {
+            self.forget(cached, NO_OBJECT);
         }
     }
 
@@ -389,6 +547,116 @@ fn goes_to(from: i32, op: Op) -> Vec<i32> {
     }
 }
 
+/// The slots a step reads, when the step names all of them; `None` for others, which may read
+/// any.
+fn reads(op: Op, lists: &[u16]) -> Option<Vec<u16>> {
+    let mut all: Vec<u16> = op.sources().collect();
+    match op {
+        Op::Call { callee, args, count, .. } => {
+            all.extend(&lists[args as usize..args as usize + usize::from(count)]);
+            match callee {
+                Callee::Getter { object, .. } | Callee::Method { object, .. } => all.push(object),
+                Callee::On { callee, this, .. } | Callee::Super { class: callee, this } => all.extend([callee, this]),
+                Callee::Slot(at) => all.push(at),
+                Callee::Known(_) => {}
+            }
+        }
+        Op::Const { .. }
+        | Op::Move { .. }
+        | Op::Read { .. }
+        | Op::Write { .. }
+        | Op::Load { .. }
+        | Op::Store { .. }
+        | Op::Arith { .. }
+        | Op::Bitwise { .. }
+        | Op::Negate { .. }
+        | Op::Number { .. }
+        | Op::Element { .. }
+        | Op::SetElement { .. }
+        | Op::ArrayLength { .. }
+        | Op::Order { .. }
+        | Op::JumpOrder { .. }
+        | Op::Truthy { .. }
+        | Op::Jump { .. }
+        | Op::JumpTruthy { .. }
+        | Op::Return { .. }
+        | Op::ReturnIs { .. } => {}
+        _ => return None,
+    }
+    Some(all)
+}
+
+/// Whether all that reads what step `at` writes to `slot` takes it for an int32 (a bitwise
+/// operator, which has no use for the sign of a zero), on every way on, in this code and where
+/// the interpreter would go on from it.
+fn only_bits(steps: &[Step], lists: &[u16], labels: &[(i32, u32)], at: usize, slot: u16) -> bool {
+    let place = |to: i32| labels.iter().find(|&&(place, _)| place == to).map(|&(_, step)| step as usize);
+    let mut seen = vec![false; steps.len()];
+    let mut ahead = vec![at + 1];
+    while let Some(at) = ahead.pop() {
+        let Some(step) = steps.get(at) else { return false };
+        if std::mem::replace(&mut seen[at], true) {
+            continue;
+        }
+        let op = step.op;
+        let from = step.from;
+        if !matches!(op, Op::Bitwise { .. }) && reads(op, lists).is_none_or(|read| read.contains(&slot)) {
+            return false;
+        }
+        if op.dst() == Some(slot) {
+            continue;
+        }
+        for to in goes_to(from, op) {
+            let Some(to) = place(to) else { return false };
+            ahead.push(to);
+        }
+        if !op.ends() {
+            ahead.push(at + 1);
+        }
+    }
+    true
+}
+
+/// Of each label, which slots may be read from there on before they are written: by this code, or
+/// by the interpreter where this leaves. The others need no form there, so a temporary of a
+/// loop's body is not boxed for having had nothing when the loop began.
+fn live(region: &Region, slots: usize, params: usize) -> BTreeMap<i32, Vec<bool>> {
+    let places: HashMap<i32, usize> = region.labels.iter().map(|&(place, at)| (place, at as usize)).collect();
+    let mut live: Vec<Vec<bool>> = vec![vec![false; slots]; region.steps.len()];
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (at, step) in region.steps.iter().enumerate().rev() {
+            let op = step.op;
+            let mut here = vec![false; slots];
+            let mut from = |next: Option<&Vec<bool>>| match next {
+                Some(next) => here.iter_mut().zip(next).for_each(|(a, &b)| *a |= b),
+                // Somewhere this code does not go.
+                None => here.fill(true),
+            };
+            for to in goes_to(step.from, op) {
+                from(places.get(&to).and_then(|&at| live.get(at)));
+            }
+            if !op.ends() {
+                from(live.get(at + 1));
+            }
+            if let Some(written) = op.dst().and_then(|dst| here.get_mut(usize::from(dst))) {
+                *written = false;
+            }
+            match reads(op, &region.lists) {
+                Some(read) => read.iter().filter(|&&slot| usize::from(slot) < slots).for_each(|&slot| here[usize::from(slot)] = true),
+                None => here.fill(true),
+            }
+            here[..params.min(slots)].fill(true);
+            if here != live[at] {
+                live[at] = here;
+                changed = true;
+            }
+        }
+    }
+    region.labels.iter().filter_map(|&(place, at)| Some((place, live.get(at as usize)?.clone()))).collect()
+}
+
 /// Whether there is code for it here at all.
 fn can(op: Op) -> bool {
     !matches!(op, Op::TryEnter { .. } | Op::TryExit { .. } | Op::StepInto { .. } | Op::Yield { .. } | Op::Cross { .. } | Op::Switch { .. } | Op::SwitchText { .. } | Op::Mode { .. })
@@ -421,12 +689,16 @@ struct Edge {
 struct Pass<'a> {
     /// What is being written: the function, or one put in it; with what is guessed of each step.
     steps: &'a [Step],
+    /// Where its jumps go, by place.
+    labels: &'a [(i32, u32)],
     lists: &'a [u16],
     notes: &'a [Guess],
     inlines: &'a [Inline],
     directs: &'a [Straight],
     body: Option<Body>,
     edges: Vec<Edge>,
+    /// [live].
+    live: BTreeMap<i32, Vec<bool>>,
     /// What comes into each block.
     found: BTreeMap<i32, Option<State>>,
     this: Var,
@@ -471,7 +743,7 @@ fn pass(region: &Region, guesses: &Guesses, isa: &dyn TargetIsa, func: &mut Func
     let (this_var, callee_var) = (b.declare_var(I64), b.declare_var(I64));
     let mut lower = Lower::whole_function(b, &webs, &kinds, given, frame, whole, blocks);
     lower.tight = Some(Regs { vars, slots: vec![UNKNOWN; function.slots as usize], on: false, leaves: Vec::new(), undo: None, levels: Vec::new(), spent: None, insides: Vec::new() });
-    let mut pass = Pass { steps: &region.steps, lists: &region.lists, notes: &guesses.steps, inlines: &guesses.inlines, directs: &guesses.directs, body: None, edges: Vec::new(), found: BTreeMap::new(), this: this_var, callee: callee_var };
+    let mut pass = Pass { steps: &region.steps, labels: &region.labels, lists: &region.lists, notes: &guesses.steps, inlines: &guesses.inlines, directs: &guesses.directs, body: None, edges: Vec::new(), found: BTreeMap::new(), live: live(region, function.slots as usize, function.params as usize), this: this_var, callee: callee_var };
 
     // The two ways in.
     let (called, started, body) = (lower.b.create_block(), lower.b.create_block(), lower.b.create_block());
@@ -516,6 +788,14 @@ fn pass(region: &Region, guesses: &Guesses, isa: &dyn TargetIsa, func: &mut Func
         if let Some(hint) = hint {
             let miss = lower.missed(0);
             lower.expect(slot as u16, hint, miss);
+        }
+    }
+    // What the steps on typed arrays saw last.
+    lower.looks = Some(lower.b.import_signature(crate::stubs::asked(isa)));
+    for (at, guess) in guesses.steps.iter().enumerate() {
+        if guess.typed.is_some() {
+            let cached = lower.new_cached(NO_OBJECT);
+            lower.cached.insert(at, cached);
         }
     }
     let to = pass.edge(&mut lower, 0, false);
@@ -566,7 +846,11 @@ fn pass(region: &Region, guesses: &Guesses, isa: &dyn TargetIsa, func: &mut Func
         if let Some(all) = all {
             let mut state = assumed.remove(place);
             join(&mut state, &all);
-            assumed.insert(*place, state.expect("it was joined"));
+            let mut state = state.expect("it was joined");
+            if let Some(was) = used.get(place) {
+                state.iter_mut().zip(was).for_each(|(now, was)| widen(&mut now.range, was.range));
+            }
+            assumed.insert(*place, state);
         }
     }
     if !stable {
@@ -580,8 +864,24 @@ fn pass(region: &Region, guesses: &Guesses, isa: &dyn TargetIsa, func: &mut Func
         let to = &used[&edge.to];
         if edge.back {
             let out = lower.leaves_as(edge.to, left::PLANNED);
+            let (more, spend) = (lower.b.create_block(), lower.b.create_block());
+            lower.b.set_cold_block(more);
             let steps = lower.load(given, offset_of!(Context, steps));
-            lower.go_on_if(steps, out);
+            lower.b.ins().brif(steps, spend, &[], more, &[]);
+            // New ones, without leaving: there is no way back into a loop of this code.
+            lower.b.switch_to_block(more);
+            let (none, at) = (lower.bits(0), lower.instruction(edge.to));
+            let got = lower.ask(Stub::Refuel, none, at, lower.frame);
+            let again = lower.b.create_block();
+            lower.b.ins().brif(got, again, &[], out, &[]);
+            lower.b.switch_to_block(again);
+            // One is spent already, which the way on takes.
+            let left = lower.load(given, offset_of!(Context, steps));
+            let left = lower.b.ins().iadd_imm_s(left, 1);
+            lower.store(left, given, offset_of!(Context, steps));
+            lower.b.ins().jump(spend, &[]);
+            lower.b.switch_to_block(spend);
+            let steps = lower.load(given, offset_of!(Context, steps));
             let steps = lower.b.ins().iadd_imm_s(steps, -1);
             lower.store(steps, given, offset_of!(Context, steps));
         }
@@ -610,10 +910,27 @@ impl Pass<'_> {
     /// A block that goes on to `to` with what the registers have now.
     fn edge(&mut self, lower: &mut Lower, to: i32, back: bool) -> Block {
         let slots = lower.regs().slots.clone();
-        join(self.found.entry(to).or_default(), &slots);
+        let mut into = slots.clone();
+        if let Some(live) = self.live.get(&to) {
+            // One that nothing reads is the same from every way.
+            into.iter_mut().zip(live).filter(|(_, live)| !**live).for_each(|(slot, _)| *slot = DEAD);
+        }
+        join(self.found.entry(to).or_default(), &into);
         let block = lower.b.create_block();
         self.edges.push(Edge { block, slots, to, back });
         block
+    }
+
+    /// The variables that step `at` keeps what it saw in. One of a function put in its caller
+    /// looks every time.
+    fn typed_cache(&mut self, lower: &mut Lower, at: usize) {
+        lower.at = at;
+        if self.body.is_some() {
+            // Past those of the outermost function's steps.
+            lower.at = usize::MAX - at;
+            let cached = lower.new_cached(NO_OBJECT);
+            lower.cached.insert(lower.at, cached);
+        }
     }
 
     /// Where the step at `from` goes when it jumps to `to`.
@@ -653,6 +970,43 @@ impl Pass<'_> {
         // Whether the instruction is this step alone, so that what it gave can be looked at and
         // the interpreter go on after it.
         let alone = self.steps.get(at + 1).is_none_or(|next| next.from != from) && (at == 0 || self.steps[at - 1].from != from);
+        // Those of typed arrays, which are done here, and forgotten by what may change them.
+        match (op, guess.typed) {
+            (Op::Element { dst, array, key }, Some(kind)) => {
+                let miss = lower.missed(step.leave);
+                self.typed_cache(lower, at);
+                lower.typed_element(dst, array, key, kind, miss);
+                return lower.ranged(dst, of_kind(kind));
+            }
+            (Op::SetElement { array, key, src }, Some(kind)) => {
+                let miss = lower.missed(step.leave);
+                self.typed_cache(lower, at);
+                lower.typed_set_element(array, key, src, kind, miss);
+                if self.body.is_some() {
+                    lower.regs().undo = None;
+                }
+                return;
+            }
+            (Op::ArrayLength { dst, array: object }, Some(_)) => {
+                let miss = lower.missed(step.leave);
+                self.typed_cache(lower, at);
+                lower.typed_array_length(dst, object, miss);
+                return lower.ranged(dst, (0, i32::MAX));
+            }
+            (Op::Call { dst, callee: Callee::Getter { object, .. }, .. }, Some(_)) => {
+                let miss = lower.missed(step.leave);
+                self.typed_cache(lower, at);
+                lower.typed_array_length(dst, object, miss);
+                lower.ranged(dst, (0, i32::MAX));
+                let to = self.target(lower, from, from + 1);
+                lower.b.ins().jump(to, &[]);
+                return;
+            }
+            _ => {}
+        }
+        if !keeps_views(op, &guess) {
+            lower.forget_views();
+        }
         match op {
             Op::Const { dst, bits } => {
                 let side = match Kind::of(bits) {
@@ -662,6 +1016,7 @@ impl Pass<'_> {
                     Kind::Other => Side::Boxed(lower.bits(bits)),
                 };
                 lower.define(dst, side);
+                lower.ranged(dst, (bits as u32 as i32, bits as u32 as i32));
             }
             Op::Move { dst, src } => self.moves(lower, dst, src),
             Op::Read { dst, src } => {
@@ -713,8 +1068,27 @@ impl Pass<'_> {
             Op::JumpOrder { orders, a, b, yes, no } => {
                 let leave = lower.exit(leaves(step.leave));
                 let miss = lower.missed(step.leave);
+                let sides = (a, b);
                 let (a, b) = self.ready(lower, orders, a, b, guess, miss);
-                let (yes, no) = (self.target(lower, from, yes), self.target(lower, from, no));
+                // Of two ints, each way on knows more.
+                let known = (a.1.form == Form::Int && b.1.form == Form::Int && orders & (STRICT | LOOSE) == 0).then(|| (lower.range_of(sides.0), lower.range_of(sides.1)));
+                let way = |lower: &mut Lower, pass: &mut Self, to: i32, orders: u8| {
+                    let saved = lower.regs().slots.clone();
+                    if let Some((x, y)) = known {
+                        let (x, y) = narrowed(orders, x, y);
+                        for (operand, range) in [(sides.0, x), (sides.1, y)] {
+                            // None of a way that is never gone.
+                            if let Operand::Slot(slot) = operand && range.0 <= range.1 {
+                                lower.ranged(slot, range);
+                            }
+                        }
+                    }
+                    let to = pass.target(lower, from, to);
+                    lower.regs().slots = saved;
+                    to
+                };
+                let orders_only = orders & !(STRICT | LOOSE);
+                let (yes, no) = (way(lower, self, yes, orders_only), way(lower, self, no, (LESS | EQUAL | GREATER) & !orders_only));
                 order(lower, orders, a, b, leave, yes, no);
             }
             Op::Order { orders, dst, a, b } => {
@@ -781,6 +1155,12 @@ impl Pass<'_> {
                 let side = lower.register(src);
                 let negate = matches!(op, Op::Negate { .. });
                 match side {
+                    // `-0` and `i32::MIN` negated are floats, which nothing here could tell
+                    // from what wrapping gives.
+                    Side::Int(low) if negate && self.body.is_none() && only_bits(self.steps, self.lists, self.labels, at, dst) => {
+                        let value = lower.b.ins().ineg(low);
+                        lower.define(dst, Side::Int(value));
+                    }
                     Side::Bool(_) => self.wide(lower, at),
                     Side::Int(_) if !negate => lower.define(dst, side),
                     _ => {
@@ -1067,6 +1447,8 @@ impl Pass<'_> {
         lower.store(depth, given, offset_of!(Context, depth));
         lower.store(result, lower.frame, usize::from(dst) * 8);
         lower.forget_shapes();
+        // The function may have resized or detached what they are of.
+        lower.forget_views();
         lower.define(dst, Side::Boxed(result));
         lower.regs().slots[usize::from(dst)].dirty = false;
         if let Some(hint) = guess.result {
@@ -1187,6 +1569,7 @@ impl Pass<'_> {
         let (side, slot) = (lower.register(src), lower.slot(src));
         lower.define(dst, side);
         lower.regs().slots[usize::from(dst)].fact = slot.fact;
+        lower.ranged(dst, slot.range);
     }
 
     /// Looks at what a step that is a whole instruction gave, where something was guessed of it.
@@ -1219,6 +1602,7 @@ impl Pass<'_> {
         // All of them: what the instruction reads is not all in the step.
         self.store_dirty(lower);
         lower.forget_shapes();
+        lower.forget_views();
         lower.regs().on = false;
         lower.own().known.clear();
         let places: Vec<i32> = if op.ends() { goes_to(from, op) } else { Vec::new() };
@@ -1273,11 +1657,20 @@ impl Pass<'_> {
         if ints {
             let x = lower.guess_int(a, miss);
             let y = lower.guess_int(b, miss);
-            let value = match op {
-                Arith::Rem => lower.rest(x, y, miss),
-                _ => lower.int_arith(op, x, y, miss),
+            let (left, right) = (lower.range_of(a), lower.range_of(b));
+            let (value, range) = match op {
+                Arith::Rem => (lower.rest(x, y, miss), FULL),
+                _ => {
+                    let exact = results(op, left, right);
+                    let over = exact.0 < i64::from(i32::MIN) || exact.1 > i64::from(i32::MAX);
+                    // `-0` is a product of 0 with a negative side.
+                    let zero = |x: Range, y: Range| x.0 <= 0 && x.1 >= 0 && y.0 < 0;
+                    let minus = op == Arith::Mul && (zero(left, right) || zero(right, left));
+                    (lower.int_arith_checked(op, x, y, over, minus, miss), checked(exact))
+                }
             };
             lower.define(dst, Side::Int(value));
+            lower.ranged(dst, range);
         } else {
             let (x, y) = (lower.operand(a).0, lower.operand(b).0);
             let value = lower.float_arith(op, x, y, miss);
@@ -1304,8 +1697,10 @@ impl Pass<'_> {
         };
         let (x, y) = (low(lower, a), low(lower, b));
         let wanted = if guess.ints { Kind::Int } else { Kind::Other };
+        let range = of_bits(op, lower.range_of(a), lower.range_of(b));
         let value = lower.bits_of(op, x, y, wanted, miss);
         lower.define(dst, value);
+        lower.ranged(dst, range);
         true
     }
 

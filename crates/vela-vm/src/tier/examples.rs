@@ -3,6 +3,7 @@
 //! that has code, or a call of one, the arguments of that call are looked at as examples.
 
 use super::*;
+use crate::ElementKind;
 use crate::heap::{ClosureRec, Ic};
 
 /// What a value is taken to be.
@@ -43,6 +44,8 @@ pub struct Guess {
     pub inline: Option<u32>,
     /// Of a call: the function of `Math` that the example calls, which code does itself.
     pub like: Option<Like>,
+    /// Of an element, a length or the getter of one: the example had a typed array of this kind.
+    pub typed: Option<ElementKind>,
     /// Of a call that stays one: which of [Guesses::directs] the example calls.
     pub direct: Option<u32>,
 }
@@ -399,6 +402,8 @@ impl Vm {
         // costs more than in wide code, which has everything in the frame already, as does coming in.
         let (gains, costs) = region.steps.iter().zip(&guesses.0.steps).fold((0, ENTRY), |(gains, costs), (step, guess)| match step.op {
             Op::Call { .. } if guess.inline.is_some() || guess.like.is_some() => (gains + CALLED, costs),
+            // Without it each is a call.
+            Op::Call { .. } | Op::Element { .. } | Op::SetElement { .. } | Op::ArrayLength { .. } if guess.typed.is_some() => (gains + CALLED, costs),
             Op::Call { .. } if guess.direct.is_some() => (gains, costs),
             Op::Call { .. } | Op::New { .. } => (gains, costs + KEPT),
             Op::Arith { .. } | Op::Bitwise { .. } | Op::Negate { .. } | Op::Order { .. } | Op::JumpOrder { .. } if guess.operands.is_some() => (gains + 1, costs),
@@ -462,6 +467,16 @@ impl Vm {
             let mut gives = None;
             match step.op {
                 Op::Return { src } => returns = value(&seen, src).or(returns),
+                Op::Call { callee: Callee::Getter { object, site }, .. } if here == 0 => {
+                    let site = region.sites.get(site as usize).and_then(|&site| self.sites.get(site as usize));
+                    if let Some(object) = value(&seen, object).filter(|_| site.is_some_and(|site| site.atom == crate::value::LENGTH)) {
+                        let kind = self.typed_kind_of(object);
+                        if let Some(len) = kind.and_then(|_| self.heap.plain_typed_length(object)) {
+                            guess.typed = kind;
+                            gives = Some(Val::int(len as i32));
+                        }
+                    }
+                }
                 Op::Call { callee, args, count, spread: false, .. } if depth < DEEP && here == 0 => {
                     let (method, called, this) = match callee {
                         Callee::Method { object, site, .. } => {
@@ -555,10 +570,24 @@ impl Vm {
                     let array = value(&seen, array);
                     guess.plain = here == 0 && array.is_some_and(Val::is_array);
                     gives = array.and_then(|array| self.heap.array_element(array, value(&seen, key).unwrap_or(Val::int(0))));
+                    if let Some(kind) = array.filter(|_| here == 0).and_then(|array| self.typed_kind_of(array)) {
+                        guess.typed = Some(kind);
+                        gives = Some(match kind {
+                            ElementKind::Uint32 | ElementKind::Float32 | ElementKind::Float64 => Val::num(0.5),
+                            _ => Val::int(1),
+                        });
+                    }
                     guess.result = gives.and_then(hint);
                 }
-                Op::SetElement { array, .. } => guess.plain = here == 0 && value(&seen, array).is_some_and(Val::is_array),
+                Op::SetElement { array, .. } => {
+                    let array = value(&seen, array);
+                    guess.plain = here == 0 && array.is_some_and(Val::is_array);
+                    guess.typed = array.filter(|_| here == 0).and_then(|array| self.typed_kind_of(array));
+                }
                 Op::Length { object: array, .. } | Op::ArrayLength { array, .. } => {
+                    if let Some(array) = value(&seen, array).filter(|_| here == 0 && matches!(step.op, Op::ArrayLength { .. })) {
+                        guess.typed = self.typed_kind_of(array).filter(|_| self.heap.plain_typed_length(array).is_some());
+                    }
                     guess.plain = here == 0 && value(&seen, array).is_some_and(|array| array.as_object().is_none() && !array.is_nullish());
                     guess.result = Some(Hint::Int);
                 }
@@ -665,6 +694,12 @@ impl Vm {
     fn like_of(&self, called: Val) -> Option<Like> {
         let (func, _) = self.function(called)?;
         crate::heap::targets::like_of(self.heap.direct(func)?.direct)
+    }
+
+    /// The kind of typed array `value` is, when code can be made for its elements.
+    fn typed_kind_of(&self, value: Val) -> Option<ElementKind> {
+        let (_, kind) = self.heap.typed_array(value)?;
+        (!kind.is_bigint() && kind != ElementKind::Float16).then_some(kind)
     }
 
     /// What a site's cache `ic` has for an object like `object`, if it is of use, and the value there.
