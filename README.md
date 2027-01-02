@@ -1,6 +1,10 @@
 # Vela
 
-**A JavaScript and TypeScript runtime written in Rust.** Vela runs TypeScript directly, follows Node.js 26's behaviour and built-in modules, starts in about 10 ms, and embeds in Rust programs through a typed API.
+**TypeScript, from a script to a kernel.** Vela is a runtime written in Rust that runs TypeScript and JavaScript as Node.js does, and builds the same files into machine code, down to programs with no runtime in them at all.
+
+- **Run it:** `vela app.ts` starts in 11 ms, with Node 26's built-in modules and your `node_modules`.
+- **Ship it:** `vela build app.ts` makes one executable that needs nothing else.
+- **Take the runtime away:** `vela build mean.ts --no-runtime` makes a C library of 936 bytes. The same way makes a 50 KB program, or a 10 KB kernel that boots in QEMU.
 
 ```ts
 // notes.ts
@@ -27,15 +31,55 @@ WRITE THE README!
 ```
 
 > [!NOTE]
-> Vela is experimental, at version 0.1.0. It runs real tools and servers, but it is not a drop-in replacement for Node.js yet: see [Compatibility](#compatibility).
+> Vela is experimental, at version 0.1.0. It runs real tools and servers, but it is not a drop-in replacement for Node.js yet, and Node is still several times faster on long computations: see [Compatibility](#compatibility) and [Performance](#performance).
 
-**Contents:** [Why Vela](#why-vela) · [Install](#install) · [Run programs](#run-programs) · [Examples](#examples) · [Errors and lints](#errors-and-lints) · [Single executables](#single-executables) · [Build files](#build-files) · [REPL](#repl) · [Embed in Rust](#embed-in-rust) · [Compatibility](#compatibility) · [Performance](#performance) · [How it works](#how-it-works) · [Development](#development) · [Documentation](#documentation)
+**Contents:** [The idea](#the-idea) · [Why Vela](#why-vela) · [Install](#install) · [Run programs](#run-programs) · [Examples](#examples) · [Errors and lints](#errors-and-lints) · [Single executables](#single-executables) · [Build files](#build-files) · [Without a runtime](#without-a-runtime) · [REPL](#repl) · [Embed in Rust](#embed-in-rust) · [Compatibility](#compatibility) · [Performance](#performance) · [How it works](#how-it-works) · [Development](#development) · [Documentation](#documentation)
+
+## The idea
+
+Languages make you choose early. A scripting language is quick to write, and its engine goes wherever the program goes. A systems language gives you small, fast programs, and you write everything in it, with a build before the first run. When a script outgrows the first kind, the slow part is rewritten in the second.
+
+TypeScript already says most of what a compiler needs to know: this is a number, this is a `Float64Array`, this class has these fields. Most tools throw that away before the program runs. Vela keeps it, and lets you decide **how much runtime each part of a program carries**, late, one package at a time, and without rewriting it:
+
+| Step | You write | What runs | For |
+|---|---|---|---|
+| **1. Script** | `vela app.ts` | The interpreter at once, and machine code of what gets hot | Developing, tools, servers |
+| **2. Executable** | `vela build app.ts` | The same, in one file | Shipping |
+| **3. Native** | `vela build app.ts --native` | Machine code from the start, and the interpreter for the rest | No warming up |
+| **4. No runtime** | `vela build lib.ts --no-runtime` | Only your functions: no interpreter, no garbage collector | Hot loops, C libraries, small programs, kernels |
+
+Here is one file on the first step and on the last. It turns a picture of 1920 by 1080 grey:
+
+```ts
+// grey.ts
+import type { usize } from "vela:ffi";
+
+export function grey(pixels: Uint8Array, count: usize): void {
+  for (let i = 0; i < count; i++) {
+    const light = (pixels[i * 4]! * 77 + pixels[i * 4 + 1]! * 150 + pixels[i * 4 + 2]! * 29) >> 8;
+    pixels[i * 4] = light;
+    pixels[i * 4 + 1] = light;
+    pixels[i * 4 + 2] = light;
+  }
+}
+```
+
+| | First call | Best of 40 |
+|---|---:|---:|
+| Run from source by Vela | 11.2 ms | 7.4 ms |
+| Run from source by Node 26 | 2.6 ms | 2.1 ms |
+| **Built by Vela with no runtime**, called from a TypeScript program | **0.9 ms** | **0.8 ms** |
+
+The picture is the same in all three, byte for byte. That is the rule on every step: **building changes the speed and the size, never the answer.** What the last step cannot compile, such as `any`, closures or `async`, it refuses with the place in your code. It does not quietly mean something else, so a file like this one stays ordinary TypeScript that Node runs too. ([The guide](docs/bare.md) names the one exception: the last bit of `**` on a machine with no operating system.)
+
+The parts exist elsewhere. There are compilers that make native code of JavaScript or TypeScript, and runtimes that pack themselves into an executable. What Vela adds is the whole way in one tool: start as a script, keep npm and Node's modules, and take the runtime away from the parts that do not need it.
 
 ## Why Vela
 
 - **TypeScript without a build step.** `.ts`, `.tsx` and `.jsx` run as they are, including enums, namespaces and parameter properties, which Node's type stripping refuses.
 - **Node's library.** The `node:*` modules are ports of Node 26.12.1's own sources, and are checked against Node's own tests.
 - **Types make code faster, never different.** Annotations and inference choose specialized instructions. Guards check them, so a wrong type costs speed and does not change the result.
+- **No runtime where you want none.** A strict part of TypeScript compiles to C libraries and programs of a few KB, which are called from TypeScript, C, Python or a boot loader.
 - **Problems are explained.** Errors show the source, and mistakes the compiler can see are lints in the style of Clippy.
 - **One file to ship.** `vela build` puts a program, its dependencies, its bytecode and Vela itself in one executable.
 - **Builds in TypeScript.** A `build.ts` has the options, steps and C libraries of a package, and Vela calls the C without an addon.
@@ -73,6 +117,7 @@ vela completions zsh > ~/.zfunc/_vela
 | `vela --watch server.ts` | Runs again when a loaded file changes |
 | `vela -p "1 + 2"` | Evaluates code and prints the result |
 | `vela build app.ts -o app` | Makes one executable; `velac app.ts -o app` for short |
+| `vela build lib.ts --no-runtime` | Makes a library for C with nothing of Vela in it |
 | `vela repl` | Starts an interactive session |
 
 Vela does not install packages: use npm, pnpm, Yarn or Bun for that. In scripts and binaries that Vela starts, `node` is Vela, so tools with a `#!/usr/bin/env node` line run on it too.
@@ -303,7 +348,7 @@ The executable needs neither Vela nor `node_modules` where it runs. Vela follows
 vela build server.ts -o server --include ./public
 ```
 
-An executable holds the whole runtime, so the smallest is about 131 MB. Node's own format works as well, with `vela --build-sea sea-config.json` and `node:sea`. [docs/sea.md](docs/sea.md) has the details and limits.
+An executable holds the whole runtime, so the smallest is about 60 MB. [Without a runtime](#without-a-runtime), a library can be under 1 KB and a program about 50. Node's own format works as well, with `vela --build-sea sea-config.json` and `node:sea`. [docs/sea.md](docs/sea.md) has the details and limits.
 
 ## Build files
 
@@ -358,7 +403,7 @@ console.log(mean(values, values.length));
 ```console
 $ vela build --release
 dist/stats: 6 files, 18 KiB, and 1 KiB of bytecode
-10 functions and loops as machine code, 105 KiB
+11 functions and loops as machine code, 100 KiB
 $ ./dist/stats
 4
 ```
@@ -374,7 +419,231 @@ With `--release`, options are constants: code behind an option that is off is le
 
 ### Machine code ahead of time
 
-`vela build app.ts --native` makes the machine code when you build, and so does `--release` with a build file. The executable still has the interpreter, which runs what has no machine code yet; `vela dump native app.ts` lists that. `--native=only` refuses to build a program that is not all machine code. No program passes yet, because Vela's own library does not.
+`vela build app.ts --native` makes the machine code when you build, and so does `--release` with a build file. Nothing has to get hot first. For a file with one recursive function:
+
+```console
+$ vela build fib.js --native -o fib
+fib: 2 files, 1 KiB, and 6 KiB of bytecode
+14 functions and loops as machine code, 58 KiB
+```
+
+The executable still has the interpreter, which runs what has no machine code yet; `vela dump native app.ts` lists that. `--native=only` refuses to build a program that is not all machine code. No program passes yet, because Vela's own library does not.
+
+## Without a runtime
+
+This is the last step of [the idea](#the-idea): TypeScript in, machine code out, and nothing of Vela in the result. It takes a strict part of the language: functions with types, numbers and `bigint`s of 64 bits, typed arrays, classes with plain fields, and all of `Math` but `random`. The system's C compiler does the last part of the work.
+
+### A C library from a TypeScript file
+
+```ts
+// mean.ts
+import type { usize } from "vela:ffi";
+
+/** The mean of `values`. */
+export function mean(values: Float64Array, count: usize): number {
+  let total = 0;
+  for (let i = 0; i < count; i++) total += values[i]!;
+  return total / count;
+}
+```
+
+```console
+$ vela build mean.ts --no-runtime
+libmean.a: mean for C, 936 bytes, and mean.h
+```
+
+The header says what it is in C, and a program uses it like any other library:
+
+```c
+#include <stdio.h>
+#include "mean.h" /* double mean(const double *values, size_t values_length, size_t count); */
+
+int main(void) {
+  double values[] = {2, 3, 7};
+  printf("%g\n", mean(values, 3, 3));
+}
+```
+
+```console
+$ cc main.c libmean.a -o main && ./main
+4
+```
+
+### Called from Python
+
+A shared library works with everything that can call C:
+
+```ts
+// image.ts
+import type { u32 } from "vela:ffi";
+
+/** FNV-1a, 32 bits. */
+export function hash(data: Uint8Array): u32 {
+  let h = 2166136261;
+  for (const byte of data) h = Math.imul(h ^ byte, 16777619);
+  return h >>> 0;
+}
+```
+
+```python
+# use.py, after: vela build image.ts --no-runtime -o libimage.dylib
+import ctypes
+
+image = ctypes.CDLL("./libimage.dylib")
+image.hash.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
+image.hash.restype = ctypes.c_uint32
+
+data = b"the same bits everywhere"
+print(image.hash(data, len(data)))
+```
+
+```console
+$ python3 use.py
+1648938804
+$ vela -p 'import("./image.ts").then((m) => console.log(m.hash(new TextEncoder().encode("the same bits everywhere")))); ""'
+1648938804
+```
+
+### A fast package inside an ordinary program
+
+Most programs want this for one package and not for the whole. In a workspace, the package says it has no runtime:
+
+```json
+{
+  "name": "@acme/pixels",
+  "type": "module",
+  "exports": "./src/index.ts",
+  "vela": { "build": "./build.ts" }
+}
+```
+
+```ts
+// packages/pixels/build.ts
+import { defineBuild } from "vela:build";
+
+export default defineBuild({ optimize: { runtime: "none" } });
+```
+
+The app imports it as it imports any package, and knows nothing of this:
+
+```ts
+// packages/app/src/main.ts
+import { grey } from "@acme/pixels";
+
+const count = 1920 * 1080;
+const picture = new Uint8Array(4 * count);
+grey(picture, count);
+```
+
+With `vela packages/app/src/main.ts` both run from source, and there is nothing to build. `vela build -p @acme/app --release` puts the machine code of the package into the executable, and that call takes 0.8 ms where it took 7.4. Arrays cross without a copy, and a value that is not of the type it says is a `TypeError`.
+
+### A whole program of 50 KB
+
+With a `main`, it is a program. What the system has is declared and called, and a class is a structure in memory. `package.json` names the build file, as above:
+
+```ts
+// src/main.ts
+import { bytes, objects } from "vela:ffi";
+import type { i32, u32 } from "vela:ffi";
+
+declare function write(file: i32, text: Uint8Array): void; // the system's own
+
+class Star {
+  x: u32 = 0;
+  y: u32 = 0;
+}
+
+const stars = objects(Star, 12); // a table in memory, and no allocation
+const line = bytes("                        \n");
+
+export function main(): i32 {
+  let seed: u32 = 7;
+  for (const star of stars) {
+    seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+    star.x = (seed >>> 16) % 24;
+    star.y = (seed >>> 8) % 4;
+  }
+  for (let y = 0; y < 4; y++) {
+    for (let x = 0; x < 24; x++) line[x] = 32;
+    for (const star of stars) if (star.y === y) line[star.x] = 42;
+    write(1, line);
+  }
+  return 0;
+}
+```
+
+```ts
+// build.ts
+import { defineBuild } from "vela:build";
+
+export default defineBuild({
+  optimize: { runtime: "none" },
+  executables: { stars: { main: "src/main.ts" } },
+  steps: { run: { needs: ["stars"], run: ["dist/stars"] } },
+});
+```
+
+```console
+$ vela build run
+dist/stars: 49992 bytes, without a runtime
+     *     * **   * *   
+ *          *     *     
+   *             *      
+              *         
+```
+
+[examples/cube](examples/cube) goes further in the same 50 KB: a cube with light and a texture that turns in your terminal, drawn triangle by triangle, all TypeScript.
+
+### A kernel
+
+Give an executable a `target`, and there is no operating system under it either. Registers of the hardware are values with an address:
+
+```ts
+import { bytes, register } from "vela:ffi";
+import type { u32 } from "vela:ffi";
+
+const DATA = register<u32>(0x09000000); // the serial port
+
+export function kmain(): void {
+  const hello = bytes("hello from TypeScript\n");
+  for (let i = 0; i < hello.length; i++) DATA.value = hello[i]!;
+}
+```
+
+```ts
+// in build.ts
+executables: {
+  kernel: {
+    main: "src/kernel.ts",
+    sources: ["boot/arm.S"], // sets up a stack and calls kmain
+    entry: "_start",
+    target: "aarch64-none-elf",
+    link: { script: "boot/arm.ld" },
+    flags: ["-mgeneral-regs-only", "-mstrict-align"],
+  },
+},
+```
+
+[examples/kernel](examples/kernel) is a complete one, for 64-bit ARM and for a PC from the same files. It hands out pages of memory, sleeps until the clock wakes it, and is 10 KB for the PC:
+
+```console
+$ vela build run-x86
+hello from TypeScript, with no runtime
+pages in use: 100
+the last is at: 17182720
+given back by 1: 33
+pages in use: 67
+the last is at: 16781312
+tenths of a second: 2
+tenths of a second: 4
+tenths of a second: 6
+```
+
+It has run in QEMU, and not on real hardware yet.
+
+### What it refuses
+
+Strings, `any`, closures, growing arrays, `async`, errors and Node's modules need a runtime, so the build stops there and shows the place. [docs/bare.md](docs/bare.md) lists what there is, and how to write loops that the C compiler can do many elements of at once.
 
 ## REPL
 
@@ -540,7 +809,8 @@ Vela is tested with the suites of the projects it follows. The numbers are the t
 |---|---:|---:|
 | Node 26.12.1, `test/parallel` and `test/sequential` | 4,057 | 5,179 (78%) |
 | Node 26.12.1, `test/es-module` | 217 | 248 (88%) |
-| [test262](https://github.com/tc39/test262), the ECMAScript suite | 45,659 | 52,505 (87%) |
+| Node 26.12.1, `test/module-hooks` | 112 | 112 |
+| [test262](https://github.com/tc39/test262), the ECMAScript suite | 45,656 | 52,505 (87%) |
 
 Some of the tests that do not pass need features Vela leaves out, such as QUIC.
 
@@ -568,18 +838,34 @@ The [language guide](docs/language.md) lists each feature with its status and di
 
 ## Performance
 
-Vela starts every program in its interpreter and makes machine code of the functions and loops the time goes into. That makes it quick to start and light on short programs, while Node is faster at most long, hot computations.
+Vela starts every program in its interpreter at once. Functions and loops that get hot become machine code while the program runs, and the hottest are compiled a second time, with the types they really had. That makes Vela quick to start and light on short programs. Node is well ahead on long, hot computations, and closing that gap is what most of the work goes into now.
 
-Measured on 2026-12-26 on Apple silicon, against Node 26.12.1.
+Measured on 2027-01-02 on Apple silicon, against Node 26.15.1, where nothing else is said.
 
 **Starting a program**, median of 25 runs:
 
 | | Vela | Node |
 |---|---:|---:|
-| `console.log("hello")` | 11 ms | 56 ms |
-| The same, with `node:http` loaded | 12 ms | 56 ms |
+| `console.log("hello")` | 11 ms | 39 ms |
+| The same, with `node:http` loaded | 13 ms | 40 ms |
 
-**`node:sqlite`**, in ns (lower is better):
+**Real programs once they are warm**, best round in ms:
+
+| | Interpreter only | Vela | Node |
+|---|---:|---:|---:|
+| TypeScript, parsing 3 MB | 640 | 295 | 83 |
+| Acorn | 346 | 175 | 34 |
+| Babel | 341 | 165 | 29 |
+| Prettier | 234 | 148 | 42 |
+| PostCSS | 148 | 102 | 22 |
+| React, rendering to text | 143 | 91 | 13 |
+| Ajv | 132 | 63 | 15 |
+| Richards | 196 | 49 | 6 |
+| Ray tracer | 247 | 88 | 9 |
+
+**A numeric loop built without a runtime** is the other way round: the picture of [the idea](#the-idea) takes 0.8 ms, and 2.1 ms in Node.
+
+**`node:sqlite`**, in ns (2026-12-26, against Node 26.12.1):
 
 | | Vela | Node |
 |---|---:|---:|
@@ -589,7 +875,7 @@ Measured on 2026-12-26 on Apple silicon, against Node 26.12.1.
 | Insert | 265 | 255 |
 | Calling a JavaScript function from SQL | 72 | 55 |
 
-**Interpreters compared**, in ns per iteration. Node runs with `--jitless` here, so this compares interpreters and not what Node reaches with its JIT:
+**Interpreters compared**, in ns per iteration (2026-12-26). Node runs with `--jitless` here, so this compares interpreters and not what Node reaches with its JIT:
 
 | Workload | Vela | Node `--jitless` | QuickJS |
 |---|---:|---:|---:|
@@ -601,9 +887,9 @@ Measured on 2026-12-26 on Apple silicon, against Node 26.12.1.
 | Building strings | 6.0 | 7.7 | 69.3 |
 | Joining strings | 18.9 | 15.9 | 39.8 |
 
-With its JIT, Node is well ahead on hot code that calls functions: `fib(32)`, called recursively, takes it 10 ms and Vela 23 ms (measured on 2027-01-01, against Node 26.15.1).
+Calls were the slowest part of hot code: `fib(32)`, called recursively, took 23 ms the day before, takes 14 ms now, and 10 in Node.
 
-Vela keeps compiled code between runs, so the second start of a large program is faster than the first. `VELA_CODE_CACHE=0` turns that off, and [the language guide](docs/language.md#compiled-code-kept-between-runs) says where it is kept.
+Vela keeps compiled code between runs, machine code included, so the second start of a large program is faster than the first. `VELA_CODE_CACHE=0` turns that off, and [the language guide](docs/language.md#compiled-code-kept-between-runs) says where it is kept.
 
 ## How it works
 
@@ -619,10 +905,13 @@ Vela keeps compiled code between runs, so the second start of a large program is
         ▼
     vela-vm       bytecode, interpreter, garbage collector
         │
+        ├── vela-jit     machine code of what is hot, or of all of it when you build
         ├── vela-host    Rust functions and classes seen from JavaScript
         ├── vela-node    Node's library, in TypeScript and Rust
         └── vela-napi    native addons
 ```
+
+`--no-runtime` leaves that road after the front end: the TypeScript becomes C, and your C compiler does the rest.
 
 You can look at each step:
 
@@ -696,7 +985,7 @@ When you change behaviour, compare it with real Node, add a test with Node's out
 | [Single executables](docs/sea.md) | `vela build`, `vela:sea` and `node:sea` |
 | [Build files](docs/build.md) | `build.ts`, its options, and Vela as a static library |
 | [C functions](docs/ffi.md) | The C types a program can use, and what they are in TypeScript |
-| [Without a runtime](docs/bare.md) | TypeScript functions as a small library for C, and programs, from [a cube in the terminal](examples/cube) down to [a kernel](examples/kernel) |
+| [Without a runtime](docs/bare.md) | The TypeScript that compiles to C libraries, programs and kernels, and how to make it fast |
 | [Ahead of time](docs/aot.md) | How machine code gets into an executable |
 | [Native addons](docs/napi.md) | Node-API support |
 | [Async](docs/async.md) | Generators, promises and the event loop |
