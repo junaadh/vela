@@ -1,0 +1,60 @@
+1,2,3;1|1undefined;none;3;3+4;3+4+5;x+y
+odd 0 0 0
+odd 1 second second
+odd -1 undefined undefined
+odd 0 0 0
+odd 1.5 undefined undefined
+odd 7 proto7 proto7
+odd 100 undefined undefined
+odd 0 0 0
+odd length 2 2
+odd zzz zzz zzz
+odd qqq undefined undefined
+odd push undefined undefined
+odd constructor fn:Object fn:Object
+odd NaN undefined undefined
+fn:odd function
+TypeError
+9,9,2 1,9 4, 2, 3,3 ,1 2,2 1,2 n 1,2,2 3,3
+object 2
+undefined undefined 0 undefined
+1,2,3;1|1undefined;none;3;3+4;3+4+5;x+y
+odd 0 0 0
+odd 1 second second
+odd -1 undefined undefined
+odd 0 0 0
+odd 1.5 undefined undefined
+odd 7 proto7 proto7
+odd 100 undefined undefined
+odd 0 0 0
+odd length 2 2
+odd zzz zzz zzz
+odd qqq undefined undefined
+odd push undefined undefined
+odd constructor fn:Object fn:Object
+odd NaN undefined undefined
+fn:odd function
+TypeError
+9,9,2 1,9 4, 2, 3,3 ,1 2,2 1,2 n 1,2,2 3,3
+object 2
+undefined undefined 0 undefined
+1,2,3;1|1undefined;none;3;3+4;3+4+5;x+y
+odd 0 0 0
+odd 1 second second
+odd -1 undefined undefined
+odd 0 0 0
+odd 1.5 undefined undefined
+odd 7 proto7 proto7
+odd 100 undefined undefined
+odd 0 0 0
+odd length 2 2
+odd zzz zzz zzz
+odd qqq undefined undefined
+odd push undefined undefined
+odd constructor fn:Object fn:Object
+odd NaN undefined undefined
+fn:odd function
+TypeError
+9,9,2 1,9 4, 2, 3,3 ,1 2,2 1,2 n 1,2,2 3,3
+object 2
+undefined undefined 0 undefined

@@ -274,6 +274,8 @@ fn random_programs_give_what_node_gives() {
         ("tests/fixtures/jit_names.cjs", include_str!("fixtures/jit_names.txt")),
         ("tests/fixtures/jit_own_call.cjs", include_str!("fixtures/jit_own_call.txt")),
         ("tests/fixtures/jit_array_call.cjs", include_str!("fixtures/jit_array_call.txt")),
+        ("tests/fixtures/jit_arguments_elements.cjs", include_str!("fixtures/jit_arguments_elements.txt")),
+        ("tests/fixtures/jit_arguments_texts.cjs", include_str!("fixtures/jit_arguments_texts.txt")),
     ];
     for (fixture, expected) in fixtures {
         // Programs of functions do more each.

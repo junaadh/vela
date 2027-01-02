@@ -1225,6 +1225,15 @@ __vela_native("defineProperty", mappedNoArguments, "callee", undefined, 5);
 __vela_native("defineProperty", mappedNoArguments, argumentsTag, true, 0);
 __vela_native("defineProperty", mappedNoArguments, Symbol.iterator, arrayValues, 5);
 const argumentsObject = (values: unknown[]): object => __vela_native("argumentsObject", noArguments, values);
+// `arguments[key]` where the function makes no object for them. What `values` has not is read
+// from one made then; `callee` is given by a sloppy function.
+const argumentAt = (values: unknown[], key: unknown, callee?: unknown): unknown => {
+  if (typeof key === "number" && key >>> 0 === key && key < values.length) {
+    return values[key];
+  }
+  const made = callee === undefined ? argumentsObject(values) : mappedArgumentsObject(values, callee);
+  return (made as Properties)[key as number];
+};
 // A sloppy function with plain parameters: `callee` is the function.
 // A plain write to parameter `i` of a function whose `arguments` is only read: the
 // argument it was passed, if any, follows (`Aliasing::Forward` in desugar.rs).

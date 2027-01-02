@@ -1,0 +1,252 @@
+m undefined TypeError: Cannot read properties of undefined (reading 'm') @at m :3:29)|at Object.<anonymous> :9:198)
+m null TypeError: Cannot read properties of null (reading 'm') @at m :3:29)|at Object.<anonymous> :9:198)
+m 5 TypeError: arguments[0].m is not a function @at m :3:29)|at Object.<anonymous> :9:198)
+m [object Object] TypeError: arguments[0].m is not a function @at m :3:29)|at Object.<anonymous> :9:198)
+m text TypeError: arguments[0].m is not a function @at m :3:29)|at Object.<anonymous> :9:198)
+m Symbol(s) TypeError: arguments[0].m is not a function @at m :3:29)|at Object.<anonymous> :9:198)
+deep undefined TypeError: Cannot read properties of undefined (reading 'a') @at deep :3:66)|at Object.<anonymous> :9:198)
+deep null TypeError: Cannot read properties of null (reading 'a') @at deep :3:66)|at Object.<anonymous> :9:198)
+deep 5 TypeError: Cannot read properties of undefined (reading 'b') @at deep :3:68)|at Object.<anonymous> :9:198)
+deep [object Object] TypeError: Cannot read properties of undefined (reading 'b') @at deep :3:68)|at Object.<anonymous> :9:198)
+deep text TypeError: Cannot read properties of undefined (reading 'b') @at deep :3:68)|at Object.<anonymous> :9:198)
+deep Symbol(s) TypeError: Cannot read properties of undefined (reading 'b') @at deep :3:68)|at Object.<anonymous> :9:198)
+el undefined TypeError: Cannot read properties of undefined (reading '1') @at el :3:102)|at Object.<anonymous> :9:198)
+el null TypeError: Cannot read properties of null (reading '1') @at el :3:102)|at Object.<anonymous> :9:198)
+el 5 TypeError: arguments[0][1] is not a function @at el :3:105)|at Object.<anonymous> :9:198)
+el [object Object] TypeError: arguments[0][1] is not a function @at el :3:105)|at Object.<anonymous> :9:198)
+el text TypeError: arguments[0][1] is not a function @at el :3:105)|at Object.<anonymous> :9:198)
+el Symbol(s) TypeError: arguments[0][1] is not a function @at el :3:105)|at Object.<anonymous> :9:198)
+of undefined TypeError: arguments[0] is not iterable @at of :3:182)|at Object.<anonymous> :9:198)
+of null TypeError: arguments[0] is not iterable @at of :3:182)|at Object.<anonymous> :9:198)
+of 5 TypeError: arguments[0] is not iterable @at of :3:182)|at Object.<anonymous> :9:198)
+of [object Object] TypeError: arguments[0] is not iterable @at of :3:182)|at Object.<anonymous> :9:198)
+of text string
+of Symbol(s) TypeError: arguments[0] is not iterable @at of :3:182)|at Object.<anonymous> :9:198)
+obj undefined TypeError: Cannot destructure property 'a' of 'arguments[0]' as it is undefined. @at obj :4:19)|at Object.<anonymous> :9:198)
+obj null TypeError: Cannot destructure property 'a' of 'arguments[0]' as it is null. @at obj :4:19)|at Object.<anonymous> :9:198)
+obj 5 undefined
+obj [object Object] undefined
+obj text undefined
+obj Symbol(s) undefined
+inst undefined TypeError: Right-hand side of 'instanceof' is not an object @at inst :4:127)|at Object.<anonymous> :9:198)
+inst null TypeError: Right-hand side of 'instanceof' is not an object @at inst :4:127)|at Object.<anonymous> :9:198)
+inst 5 TypeError: Right-hand side of 'instanceof' is not an object @at inst :4:127)|at Object.<anonymous> :9:198)
+inst [object Object] TypeError: Right-hand side of 'instanceof' is not callable @at inst :4:127)|at Object.<anonymous> :9:198)
+inst text TypeError: Right-hand side of 'instanceof' is not an object @at inst :4:127)|at Object.<anonymous> :9:198)
+inst Symbol(s) TypeError: Right-hand side of 'instanceof' is not an object @at inst :4:127)|at Object.<anonymous> :9:198)
+spreadArr undefined TypeError: arguments[0] is not iterable @at spreadArr :4:287)|at Object.<anonymous> :9:198)
+spreadArr null TypeError: arguments[0] is not iterable @at spreadArr :4:287)|at Object.<anonymous> :9:198)
+spreadArr 5 TypeError: arguments[0] is not iterable @at spreadArr :4:287)|at Object.<anonymous> :9:198)
+spreadArr [object Object] TypeError: arguments[0] is not iterable @at spreadArr :4:287)|at Object.<anonymous> :9:198)
+spreadArr text object
+spreadArr Symbol(s) TypeError: arguments[0] is not iterable @at spreadArr :4:287)|at Object.<anonymous> :9:198)
+in undefined TypeError: Cannot use 'in' operator to search for 'a' in undefined @at in :4:314)|at Object.<anonymous> :9:198)
+in null TypeError: Cannot use 'in' operator to search for 'a' in null @at in :4:314)|at Object.<anonymous> :9:198)
+in 5 TypeError: Cannot use 'in' operator to search for 'a' in 5 @at in :4:314)|at Object.<anonymous> :9:198)
+in [object Object] boolean
+in text TypeError: Cannot use 'in' operator to search for 'a' in text @at in :4:314)|at Object.<anonymous> :9:198)
+in Symbol(s) TypeError: Cannot use 'in' operator to search for 'a' in Symbol(s) @at in :4:314)|at Object.<anonymous> :9:198)
+make undefined TypeError: arguments[0] is not a constructor @at make :5:19)|at Object.<anonymous> :9:198)
+make null TypeError: arguments[0] is not a constructor @at make :5:19)|at Object.<anonymous> :9:198)
+make 5 TypeError: arguments[0] is not a constructor @at make :5:19)|at Object.<anonymous> :9:198)
+make [object Object] TypeError: arguments[0] is not a constructor @at make :5:19)|at Object.<anonymous> :9:198)
+make text TypeError: arguments[0] is not a constructor @at make :5:19)|at Object.<anonymous> :9:198)
+make Symbol(s) TypeError: arguments[0] is not a constructor @at make :5:19)|at Object.<anonymous> :9:198)
+make2 undefined TypeError: arguments[0] is not a constructor @at make2 :5:57)|at Object.<anonymous> :9:198)
+make2 null TypeError: arguments[0] is not a constructor @at make2 :5:57)|at Object.<anonymous> :9:198)
+make2 5 TypeError: arguments[0] is not a constructor @at make2 :5:57)|at Object.<anonymous> :9:198)
+make2 [object Object] TypeError: arguments[0] is not a constructor @at make2 :5:57)|at Object.<anonymous> :9:198)
+make2 text TypeError: arguments[0] is not a constructor @at make2 :5:57)|at Object.<anonymous> :9:198)
+make2 Symbol(s) TypeError: arguments[0] is not a constructor @at make2 :5:57)|at Object.<anonymous> :9:198)
+make3 undefined TypeError: Cannot read properties of undefined (reading 'K') @at make3 :5:117)|at Object.<anonymous> :9:198)
+make3 null TypeError: Cannot read properties of null (reading 'K') @at make3 :5:117)|at Object.<anonymous> :9:198)
+make3 5 TypeError: arguments[0].K is not a constructor @at make3 :5:100)|at Object.<anonymous> :9:198)
+make3 [object Object] TypeError: arguments[0].K is not a constructor @at make3 :5:100)|at Object.<anonymous> :9:198)
+make3 text TypeError: arguments[0].K is not a constructor @at make3 :5:100)|at Object.<anonymous> :9:198)
+make3 Symbol(s) TypeError: arguments[0].K is not a constructor @at make3 :5:100)|at Object.<anonymous> :9:198)
+twice undefined TypeError: arguments[0] is not a function @at twice :5:335)|at Object.<anonymous> :9:198)
+twice null TypeError: arguments[0] is not a function @at twice :5:335)|at Object.<anonymous> :9:198)
+twice 5 TypeError: arguments[0] is not a function @at twice :5:335)|at Object.<anonymous> :9:198)
+twice [object Object] TypeError: arguments[0] is not a function @at twice :5:335)|at Object.<anonymous> :9:198)
+twice text TypeError: arguments[0] is not a function @at twice :5:335)|at Object.<anonymous> :9:198)
+twice Symbol(s) TypeError: arguments[0] is not a function @at twice :5:335)|at Object.<anonymous> :9:198)
+set undefined TypeError: Cannot set properties of undefined (setting 'x') @at set :6:26)|at Object.<anonymous> :9:198)
+set null TypeError: Cannot set properties of null (setting 'x') @at set :6:26)|at Object.<anonymous> :9:198)
+set 5 number
+set [object Object] number
+set text number
+set Symbol(s) number
+del undefined TypeError: Cannot convert undefined or null to object @at del :6:75)|at Object.<anonymous> :9:198)
+del null TypeError: Cannot convert undefined or null to object @at del :6:75)|at Object.<anonymous> :9:198)
+del 5 boolean
+del [object Object] boolean
+del text boolean
+del Symbol(s) boolean
+cb undefined TypeError: undefined is not a function @at Array.map (<anonymous>)|at cb :6:103)
+cb null TypeError: object null is not a function @at Array.map (<anonymous>)|at cb :6:103)
+cb 5 TypeError: number 5 is not a function @at Array.map (<anonymous>)|at cb :6:103)
+cb [object Object] TypeError: object is not a function @at Array.map (<anonymous>)|at cb :6:103)
+cb text TypeError: string "text" is not a function @at Array.map (<anonymous>)|at cb :6:103)
+cb Symbol(s) TypeError: symbol is not a function @at Array.map (<anonymous>)|at cb :6:103)
+sym undefined string
+sym null string
+sym 5 string
+sym [object Object] string
+sym text string
+sym Symbol(s) TypeError: Cannot convert a Symbol value to a string @at sym :6:153)|at Object.<anonymous> :9:198)
+num undefined number
+num null number
+num 5 number
+num [object Object] number
+num text number
+num Symbol(s) TypeError: Cannot convert a Symbol value to a number @at num :6:177)|at Object.<anonymous> :9:198)
+yld undefined TypeError: undefined is not iterable (cannot read property Symbol(Symbol.iterator)) @at :6:231|at Generator.next (<anonymous>)
+yld null TypeError: object null is not iterable (cannot read property Symbol(Symbol.iterator)) @at :6:231|at Generator.next (<anonymous>)
+yld 5 TypeError: number 5 is not iterable (cannot read property Symbol(Symbol.iterator)) @at :6:231|at Generator.next (<anonymous>)
+yld [object Object] TypeError: object is not iterable (cannot read property Symbol(Symbol.iterator)) @at :6:231|at Generator.next (<anonymous>)
+yld text object
+yld Symbol(s) TypeError: symbol is not iterable (cannot read property Symbol(Symbol.iterator)) @at :6:231|at Generator.next (<anonymous>)
+tag undefined TypeError: Cannot read properties of undefined (reading 't') @at tag :6:291)|at Object.<anonymous> :9:198)
+tag null TypeError: Cannot read properties of null (reading 't') @at tag :6:291)|at Object.<anonymous> :9:198)
+tag 5 TypeError: arguments[0].t is not a function @at tag :6:292)|at Object.<anonymous> :9:198)
+tag [object Object] TypeError: arguments[0].t is not a function @at tag :6:292)|at Object.<anonymous> :9:198)
+tag text TypeError: arguments[0].t is not a function @at tag :6:292)|at Object.<anonymous> :9:198)
+tag Symbol(s) TypeError: arguments[0].t is not a function @at tag :6:292)|at Object.<anonymous> :9:198)
+proto undefined TypeError: Object prototype may only be an Object or null: undefined @at Object.setPrototypeOf (<anonymous>)|at proto :6:324)
+proto null object
+proto 5 TypeError: Object prototype may only be an Object or null: 5 @at Object.setPrototypeOf (<anonymous>)|at proto :6:324)
+proto [object Object] object
+proto text TypeError: Object prototype may only be an Object or null: text @at Object.setPrototypeOf (<anonymous>)|at proto :6:324)
+proto Symbol(s) TypeError: Object prototype may only be an Object or null: Symbol(s) @at Object.setPrototypeOf (<anonymous>)|at proto :6:324)
+thr undefined thrown undefined
+thr null thrown null
+thr 5 thrown 5
+thr [object Object] thrown [object Object]
+thr text thrown text
+thr Symbol(s) thrown Symbol(s)
+mS undefined TypeError: Cannot read properties of undefined (reading 'm') @at m (eval at <anonymous> :7:83), <anonymous>:1:44)|at Object.<anonymous> :9:198)
+mS null TypeError: Cannot read properties of null (reading 'm') @at m (eval at <anonymous> :7:83), <anonymous>:1:44)|at Object.<anonymous> :9:198)
+mS 5 TypeError: arguments[0].m is not a function @at m (eval at <anonymous> :7:83), <anonymous>:1:44)|at Object.<anonymous> :9:198)
+mS [object Object] TypeError: arguments[0].m is not a function @at m (eval at <anonymous> :7:83), <anonymous>:1:44)|at Object.<anonymous> :9:198)
+mS text TypeError: arguments[0].m is not a function @at m (eval at <anonymous> :7:83), <anonymous>:1:44)|at Object.<anonymous> :9:198)
+mS Symbol(s) TypeError: arguments[0].m is not a function @at m (eval at <anonymous> :7:83), <anonymous>:1:44)|at Object.<anonymous> :9:198)
+deepS undefined TypeError: Cannot read properties of undefined (reading 'a') @at deep (eval at <anonymous> :7:83), <anonymous>:1:47)|at Object.<anonymous> :9:198)
+deepS null TypeError: Cannot read properties of null (reading 'a') @at deep (eval at <anonymous> :7:83), <anonymous>:1:47)|at Object.<anonymous> :9:198)
+deepS 5 TypeError: Cannot read properties of undefined (reading 'b') @at deep (eval at <anonymous> :7:83), <anonymous>:1:49)|at Object.<anonymous> :9:198)
+deepS [object Object] TypeError: Cannot read properties of undefined (reading 'b') @at deep (eval at <anonymous> :7:83), <anonymous>:1:49)|at Object.<anonymous> :9:198)
+deepS text TypeError: Cannot read properties of undefined (reading 'b') @at deep (eval at <anonymous> :7:83), <anonymous>:1:49)|at Object.<anonymous> :9:198)
+deepS Symbol(s) TypeError: Cannot read properties of undefined (reading 'b') @at deep (eval at <anonymous> :7:83), <anonymous>:1:49)|at Object.<anonymous> :9:198)
+elS undefined TypeError: Cannot read properties of undefined (reading '1') @at el (eval at <anonymous> :7:83), <anonymous>:1:44)|at Object.<anonymous> :9:198)
+elS null TypeError: Cannot read properties of null (reading '1') @at el (eval at <anonymous> :7:83), <anonymous>:1:44)|at Object.<anonymous> :9:198)
+elS 5 TypeError: arguments[0][1] is not a function @at el (eval at <anonymous> :7:83), <anonymous>:1:47)|at Object.<anonymous> :9:198)
+elS [object Object] TypeError: arguments[0][1] is not a function @at el (eval at <anonymous> :7:83), <anonymous>:1:47)|at Object.<anonymous> :9:198)
+elS text TypeError: arguments[0][1] is not a function @at el (eval at <anonymous> :7:83), <anonymous>:1:47)|at Object.<anonymous> :9:198)
+elS Symbol(s) TypeError: arguments[0][1] is not a function @at el (eval at <anonymous> :7:83), <anonymous>:1:47)|at Object.<anonymous> :9:198)
+ofS undefined TypeError: arguments[0] is not iterable @at of (eval at <anonymous> :7:83), <anonymous>:1:50)|at Object.<anonymous> :9:198)
+ofS null TypeError: arguments[0] is not iterable @at of (eval at <anonymous> :7:83), <anonymous>:1:50)|at Object.<anonymous> :9:198)
+ofS 5 TypeError: arguments[0] is not iterable @at of (eval at <anonymous> :7:83), <anonymous>:1:50)|at Object.<anonymous> :9:198)
+ofS [object Object] TypeError: arguments[0] is not iterable @at of (eval at <anonymous> :7:83), <anonymous>:1:50)|at Object.<anonymous> :9:198)
+ofS text string
+ofS Symbol(s) TypeError: arguments[0] is not iterable @at of (eval at <anonymous> :7:83), <anonymous>:1:50)|at Object.<anonymous> :9:198)
+objS undefined TypeError: Cannot destructure property 'a' of 'arguments[0]' as it is undefined. @at obj (eval at <anonymous> :7:83), <anonymous>:1:34)|at Object.<anonymous> :9:198)
+objS null TypeError: Cannot destructure property 'a' of 'arguments[0]' as it is null. @at obj (eval at <anonymous> :7:83), <anonymous>:1:34)|at Object.<anonymous> :9:198)
+objS 5 undefined
+objS [object Object] undefined
+objS text undefined
+objS Symbol(s) undefined
+instS undefined TypeError: Right-hand side of 'instanceof' is not an object @at inst (eval at <anonymous> :7:83), <anonymous>:1:36)|at Object.<anonymous> :9:198)
+instS null TypeError: Right-hand side of 'instanceof' is not an object @at inst (eval at <anonymous> :7:83), <anonymous>:1:36)|at Object.<anonymous> :9:198)
+instS 5 TypeError: Right-hand side of 'instanceof' is not an object @at inst (eval at <anonymous> :7:83), <anonymous>:1:36)|at Object.<anonymous> :9:198)
+instS [object Object] TypeError: Right-hand side of 'instanceof' is not callable @at inst (eval at <anonymous> :7:83), <anonymous>:1:36)|at Object.<anonymous> :9:198)
+instS text TypeError: Right-hand side of 'instanceof' is not an object @at inst (eval at <anonymous> :7:83), <anonymous>:1:36)|at Object.<anonymous> :9:198)
+instS Symbol(s) TypeError: Right-hand side of 'instanceof' is not an object @at inst (eval at <anonymous> :7:83), <anonymous>:1:36)|at Object.<anonymous> :9:198)
+spreadArrS undefined TypeError: arguments[0] is not iterable @at spreadArr (eval at <anonymous> :7:83), <anonymous>:1:52)|at Object.<anonymous> :9:198)
+spreadArrS null TypeError: arguments[0] is not iterable @at spreadArr (eval at <anonymous> :7:83), <anonymous>:1:52)|at Object.<anonymous> :9:198)
+spreadArrS 5 TypeError: arguments[0] is not iterable @at spreadArr (eval at <anonymous> :7:83), <anonymous>:1:52)|at Object.<anonymous> :9:198)
+spreadArrS [object Object] TypeError: arguments[0] is not iterable @at spreadArr (eval at <anonymous> :7:83), <anonymous>:1:52)|at Object.<anonymous> :9:198)
+spreadArrS text object
+spreadArrS Symbol(s) TypeError: arguments[0] is not iterable @at spreadArr (eval at <anonymous> :7:83), <anonymous>:1:52)|at Object.<anonymous> :9:198)
+inS undefined TypeError: Cannot use 'in' operator to search for 'a' in undefined @at in (eval at <anonymous> :7:83), <anonymous>:1:36)|at Object.<anonymous> :9:198)
+inS null TypeError: Cannot use 'in' operator to search for 'a' in null @at in (eval at <anonymous> :7:83), <anonymous>:1:36)|at Object.<anonymous> :9:198)
+inS 5 TypeError: Cannot use 'in' operator to search for 'a' in 5 @at in (eval at <anonymous> :7:83), <anonymous>:1:36)|at Object.<anonymous> :9:198)
+inS [object Object] boolean
+inS text TypeError: Cannot use 'in' operator to search for 'a' in text @at in (eval at <anonymous> :7:83), <anonymous>:1:36)|at Object.<anonymous> :9:198)
+inS Symbol(s) TypeError: Cannot use 'in' operator to search for 'a' in Symbol(s) @at in (eval at <anonymous> :7:83), <anonymous>:1:36)|at Object.<anonymous> :9:198)
+makeS undefined TypeError: arguments[0] is not a constructor @at make (eval at <anonymous> :7:83), <anonymous>:1:34)|at Object.<anonymous> :9:198)
+makeS null TypeError: arguments[0] is not a constructor @at make (eval at <anonymous> :7:83), <anonymous>:1:34)|at Object.<anonymous> :9:198)
+makeS 5 TypeError: arguments[0] is not a constructor @at make (eval at <anonymous> :7:83), <anonymous>:1:34)|at Object.<anonymous> :9:198)
+makeS [object Object] TypeError: arguments[0] is not a constructor @at make (eval at <anonymous> :7:83), <anonymous>:1:34)|at Object.<anonymous> :9:198)
+makeS text TypeError: arguments[0] is not a constructor @at make (eval at <anonymous> :7:83), <anonymous>:1:34)|at Object.<anonymous> :9:198)
+makeS Symbol(s) TypeError: arguments[0] is not a constructor @at make (eval at <anonymous> :7:83), <anonymous>:1:34)|at Object.<anonymous> :9:198)
+make2S undefined TypeError: arguments[0] is not a constructor @at make2 (eval at <anonymous> :7:83), <anonymous>:1:35)|at Object.<anonymous> :9:198)
+make2S null TypeError: arguments[0] is not a constructor @at make2 (eval at <anonymous> :7:83), <anonymous>:1:35)|at Object.<anonymous> :9:198)
+make2S 5 TypeError: arguments[0] is not a constructor @at make2 (eval at <anonymous> :7:83), <anonymous>:1:35)|at Object.<anonymous> :9:198)
+make2S [object Object] TypeError: arguments[0] is not a constructor @at make2 (eval at <anonymous> :7:83), <anonymous>:1:35)|at Object.<anonymous> :9:198)
+make2S text TypeError: arguments[0] is not a constructor @at make2 (eval at <anonymous> :7:83), <anonymous>:1:35)|at Object.<anonymous> :9:198)
+make2S Symbol(s) TypeError: arguments[0] is not a constructor @at make2 (eval at <anonymous> :7:83), <anonymous>:1:35)|at Object.<anonymous> :9:198)
+make3S undefined TypeError: Cannot read properties of undefined (reading 'K') @at make3 (eval at <anonymous> :7:83), <anonymous>:1:52)|at Object.<anonymous> :9:198)
+make3S null TypeError: Cannot read properties of null (reading 'K') @at make3 (eval at <anonymous> :7:83), <anonymous>:1:52)|at Object.<anonymous> :9:198)
+make3S 5 TypeError: arguments[0].K is not a constructor @at make3 (eval at <anonymous> :7:83), <anonymous>:1:35)|at Object.<anonymous> :9:198)
+make3S [object Object] TypeError: arguments[0].K is not a constructor @at make3 (eval at <anonymous> :7:83), <anonymous>:1:35)|at Object.<anonymous> :9:198)
+make3S text TypeError: arguments[0].K is not a constructor @at make3 (eval at <anonymous> :7:83), <anonymous>:1:35)|at Object.<anonymous> :9:198)
+make3S Symbol(s) TypeError: arguments[0].K is not a constructor @at make3 (eval at <anonymous> :7:83), <anonymous>:1:35)|at Object.<anonymous> :9:198)
+twiceS undefined TypeError: arguments[0] is not a function @at twice (eval at <anonymous> :7:83), <anonymous>:1:47)|at Object.<anonymous> :9:198)
+twiceS null TypeError: arguments[0] is not a function @at twice (eval at <anonymous> :7:83), <anonymous>:1:47)|at Object.<anonymous> :9:198)
+twiceS 5 TypeError: arguments[0] is not a function @at twice (eval at <anonymous> :7:83), <anonymous>:1:47)|at Object.<anonymous> :9:198)
+twiceS [object Object] TypeError: arguments[0] is not a function @at twice (eval at <anonymous> :7:83), <anonymous>:1:47)|at Object.<anonymous> :9:198)
+twiceS text TypeError: arguments[0] is not a function @at twice (eval at <anonymous> :7:83), <anonymous>:1:47)|at Object.<anonymous> :9:198)
+twiceS Symbol(s) TypeError: arguments[0] is not a function @at twice (eval at <anonymous> :7:83), <anonymous>:1:47)|at Object.<anonymous> :9:198)
+setS undefined TypeError: Cannot set properties of undefined (setting 'x') @at set (eval at <anonymous> :7:83), <anonymous>:1:41)|at Object.<anonymous> :9:198)
+setS null TypeError: Cannot set properties of null (setting 'x') @at set (eval at <anonymous> :7:83), <anonymous>:1:41)|at Object.<anonymous> :9:198)
+setS 5 TypeError: Cannot create property 'x' on number '5' @at set (eval at <anonymous> :7:83), <anonymous>:1:41)|at Object.<anonymous> :9:198)
+setS [object Object] number
+setS text TypeError: Cannot create property 'x' on string 'text' @at set (eval at <anonymous> :7:83), <anonymous>:1:41)|at Object.<anonymous> :9:198)
+setS Symbol(s) TypeError: Cannot create property 'x' on symbol 'Symbol(s)' @at set (eval at <anonymous> :7:83), <anonymous>:1:41)|at Object.<anonymous> :9:198)
+delS undefined TypeError: Cannot convert undefined or null to object @at del (eval at <anonymous> :7:83), <anonymous>:1:49)|at Object.<anonymous> :9:198)
+delS null TypeError: Cannot convert undefined or null to object @at del (eval at <anonymous> :7:83), <anonymous>:1:49)|at Object.<anonymous> :9:198)
+delS 5 boolean
+delS [object Object] boolean
+delS text boolean
+delS Symbol(s) boolean
+cbS undefined TypeError: undefined is not a function @at Array.map (<anonymous>)|at cb (eval at <anonymous> :7:83), <anonymous>:1:36)
+cbS null TypeError: object null is not a function @at Array.map (<anonymous>)|at cb (eval at <anonymous> :7:83), <anonymous>:1:36)
+cbS 5 TypeError: number 5 is not a function @at Array.map (<anonymous>)|at cb (eval at <anonymous> :7:83), <anonymous>:1:36)
+cbS [object Object] TypeError: object is not a function @at Array.map (<anonymous>)|at cb (eval at <anonymous> :7:83), <anonymous>:1:36)
+cbS text TypeError: string "text" is not a function @at Array.map (<anonymous>)|at cb (eval at <anonymous> :7:83), <anonymous>:1:36)
+cbS Symbol(s) TypeError: symbol is not a function @at Array.map (<anonymous>)|at cb (eval at <anonymous> :7:83), <anonymous>:1:36)
+symS undefined string
+symS null string
+symS 5 string
+symS [object Object] string
+symS text string
+symS Symbol(s) TypeError: Cannot convert a Symbol value to a string @at sym (eval at <anonymous> :7:83), <anonymous>:1:46)|at Object.<anonymous> :9:198)
+numS undefined number
+numS null number
+numS 5 number
+numS [object Object] number
+numS text number
+numS Symbol(s) TypeError: Cannot convert a Symbol value to a number @at num (eval at <anonymous> :7:83), <anonymous>:1:33)|at Object.<anonymous> :9:198)
+yldS undefined TypeError: undefined is not iterable (cannot read property Symbol(Symbol.iterator)) @at eval (eval at <anonymous> :7:83), <anonymous>:1:54)|at Generator.next (<anonymous>)
+yldS null TypeError: object null is not iterable (cannot read property Symbol(Symbol.iterator)) @at eval (eval at <anonymous> :7:83), <anonymous>:1:54)|at Generator.next (<anonymous>)
+yldS 5 TypeError: number 5 is not iterable (cannot read property Symbol(Symbol.iterator)) @at eval (eval at <anonymous> :7:83), <anonymous>:1:54)|at Generator.next (<anonymous>)
+yldS [object Object] TypeError: object is not iterable (cannot read property Symbol(Symbol.iterator)) @at eval (eval at <anonymous> :7:83), <anonymous>:1:54)|at Generator.next (<anonymous>)
+yldS text object
+yldS Symbol(s) TypeError: symbol is not iterable (cannot read property Symbol(Symbol.iterator)) @at eval (eval at <anonymous> :7:83), <anonymous>:1:54)|at Generator.next (<anonymous>)
+tagS undefined TypeError: Cannot read properties of undefined (reading 't') @at tag (eval at <anonymous> :7:83), <anonymous>:1:46)|at Object.<anonymous> :9:198)
+tagS null TypeError: Cannot read properties of null (reading 't') @at tag (eval at <anonymous> :7:83), <anonymous>:1:46)|at Object.<anonymous> :9:198)
+tagS 5 TypeError: arguments[0].t is not a function @at tag (eval at <anonymous> :7:83), <anonymous>:1:47)|at Object.<anonymous> :9:198)
+tagS [object Object] TypeError: arguments[0].t is not a function @at tag (eval at <anonymous> :7:83), <anonymous>:1:47)|at Object.<anonymous> :9:198)
+tagS text TypeError: arguments[0].t is not a function @at tag (eval at <anonymous> :7:83), <anonymous>:1:47)|at Object.<anonymous> :9:198)
+tagS Symbol(s) TypeError: arguments[0].t is not a function @at tag (eval at <anonymous> :7:83), <anonymous>:1:47)|at Object.<anonymous> :9:198)
+protoS undefined TypeError: Object prototype may only be an Object or null: undefined @at Object.setPrototypeOf (<anonymous>)|at proto (eval at <anonymous> :7:83), <anonymous>:1:42)
+protoS null object
+protoS 5 TypeError: Object prototype may only be an Object or null: 5 @at Object.setPrototypeOf (<anonymous>)|at proto (eval at <anonymous> :7:83), <anonymous>:1:42)
+protoS [object Object] object
+protoS text TypeError: Object prototype may only be an Object or null: text @at Object.setPrototypeOf (<anonymous>)|at proto (eval at <anonymous> :7:83), <anonymous>:1:42)
+protoS Symbol(s) TypeError: Object prototype may only be an Object or null: Symbol(s) @at Object.setPrototypeOf (<anonymous>)|at proto (eval at <anonymous> :7:83), <anonymous>:1:42)
+thrS undefined thrown undefined
+thrS null thrown null
+thrS 5 thrown 5
+thrS [object Object] thrown [object Object]
+thrS text thrown text
+thrS Symbol(s) thrown Symbol(s)

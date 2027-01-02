@@ -2034,6 +2034,7 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%arguments_object", "argumentsObject"),
     ("%mapped_arguments", "mappedArgumentsObject"),
     ("%arguments_view", "argumentsView"),
+    ("%argument_at", "argumentAt"),
     ("%function_apply", "functionApply"),
     ("%function_constructor", "intrinsicFunction"),
     ("%sync_parameter", "syncParameter"),
@@ -13959,7 +13960,7 @@ impl<'a> Builder<'a> {
                 Ok(self.value(op, Type::Value))
             }
             // The prelude's iterator helpers, called with `this` undefined.
-            "%iterable" | "%get_iterator" | "%arguments_object" | "%mapped_arguments" | "%arguments_view" | "%sync_parameter" | "%with_object"
+            "%iterable" | "%get_iterator" | "%arguments_object" | "%mapped_arguments" | "%arguments_view" | "%argument_at" | "%sync_parameter" | "%with_object"
             | "%with_target" | "%eval_vars" | "%eval_declare" | "%eval_var" | "%eval_scope" | "%eval_given" | "%eval_object" | "%scope_objects"
             | "%runtime" | "%script_declare" | "%script_function" | "%script_vars" | "%script_let" => {
                 let (op, _) = self.read(name)?;
