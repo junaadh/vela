@@ -26,7 +26,7 @@ pub use one::{enter_everywhere, everywhere};
 pub(crate) use functions::Visit;
 
 pub(crate) use functions::{ENTRY, FIRST, Out};
-pub use functions::{Straight, Found, Guess, Guesses, Hint, Inline, moved};
+pub use functions::{Of, Straight, Found, Guess, Guesses, Hint, Inline, moved};
 pub use fails::LARGEST;
 pub use functions::{ABOVE, Asked, Gave, Helpers, LeftOut, Shim, Way, helpers, layout_of_calls, left, ways};
 

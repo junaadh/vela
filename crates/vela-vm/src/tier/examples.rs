@@ -33,6 +33,8 @@ pub struct Found {
 pub struct Guess {
     /// Of what it gives.
     pub result: Option<Hint>,
+    /// Of a load: the variable has this value for good ([constant_of]).
+    pub constant: Option<u64>,
     /// Of what it computes with, when those are taken to be numbers.
     pub operands: Option<Hint>,
     /// Whether arithmetic of whole numbers has stayed in them.
@@ -106,6 +108,8 @@ pub struct Guesses {
     /// not by calls. Apart from the calls' code, which is slower with ways in into the middle of
     /// its loops. What the frame had then, by slot, which the code begins with.
     pub over: Option<Vec<Option<Hint>>>,
+    /// What tells that a call is of a closure with the variables that are taken as constants.
+    pub closure: Option<Of>,
     /// Of each parameter, as the frame has them.
     pub params: Vec<Option<Hint>>,
     /// Of each of [Region::steps].
@@ -115,6 +119,14 @@ pub struct Guesses {
     /// For tests: code of a function put in its caller that takes each call on a `this` which stays
     /// for a construction, and leaves there.
     pub constructs: bool,
+}
+
+/// The closures that code is for when it has their variables' values built in: each captured cell that
+/// counts, by its slot; and when there is one such closure alone, that, which is sooner compared.
+#[derive(Clone, Debug)]
+pub struct Of {
+    pub callee: Option<u64>,
+    pub cells: Vec<(u16, u64)>,
 }
 
 /// How often a function with code is met before the second compiler is asked for it: its code
@@ -181,6 +193,8 @@ struct Walk<'a> {
     names: &'a mut Named,
     /// How many steps the outermost may still get.
     room: &'a mut usize,
+    /// Of the outermost: which captured variables are the same in all its closures.
+    same: &'a [bool],
 }
 
 /// [Region::globals], [Region::sites] and [Region::values].
@@ -536,7 +550,21 @@ impl Vm {
         // Its own, then those of what is put in it.
         let mut names = Named::of(&region);
         let mut room = ROOM;
-        let guesses = self.guesses(program, &region, &example, Walk { wrong, constructs, within: &[entry], names: &mut names, room: &mut room });
+        let (same, callee) = self.closures_like(program, &example);
+        let mut guesses = self.guesses(program, &region, &example, Walk { wrong, constructs, within: &[entry], names: &mut names, room: &mut room, same: &same });
+        let params = example.info.params;
+        let of_cell = |(step, guess): (&Step, &Guess)| match step.op {
+            Op::Load { from: Variable::Captured(slot), .. } if guess.constant.is_some() => Some((slot, example.captures.get((u32::from(slot) - params) as usize)?.raw_bits())),
+            _ => None,
+        };
+        let mut cells: Vec<(u16, u64)> = region.steps.iter().zip(&guesses.0.steps).filter_map(of_cell).collect();
+        cells.sort_unstable();
+        cells.dedup();
+        if !cells.is_empty() {
+            // For tests, one that is never called.
+            let callee = callee.map(|callee| if wrong && entry % 2 == 0 { bits::HOLE } else { callee.raw_bits() });
+            guesses.0.closure = Some(Of { callee, cells });
+        }
         // What is known saves a little each time, and a call that is done here much. One that stays
         // costs more than in wide code, which has everything in the frame already, as does coming in.
         // A loop's own code is as good for fractions that come of no typed array.
@@ -560,6 +588,7 @@ impl Vm {
             Op::Call { .. } | Op::New { .. } => (gains, costs + KEPT),
             Op::Arith { .. } | Op::Bitwise { .. } | Op::Negate { .. } | Op::Order { .. } | Op::JumpOrder { .. } if guess.operands.is_some() => (gains + 1, costs),
             Op::Property { .. } | Op::SetProperty { .. } if guess.found.is_some() => (gains + 1, costs),
+            Op::Load { .. } if guess.constant.is_some() => (gains + 1, costs),
             _ => (gains, costs),
         });
         if gains <= costs && !always {
@@ -570,6 +599,11 @@ impl Vm {
         // place built in, and a chunk in [Heap::captured] moves only by being freed.
         let closures = guesses.0.directs.iter().filter(|direct| direct.identity != 0 && direct.callee != bits::HOLE).map(|direct| Val::from_raw(direct.callee));
         self.heap.held.extend(closures);
+        // Nor is the place of one that it is for, or its cells'.
+        if guesses.0.closure.is_some() {
+            self.heap.held.extend(callee);
+            self.heap.held.extend(&example.captures);
+        }
         (region.globals, region.sites, region.values) = (names.globals, names.sites, names.values);
         region.guesses = Some(Box::new(guesses.0));
         let Some(tier) = &mut self.tier else { return };
@@ -582,10 +616,37 @@ impl Vm {
         tier.compiler.ask(Asked { program: functions.id(), entry }, region, always);
     }
 
+    /// Which captured variables are the same one in every closure of the example's function that there is,
+    /// and its closure, when it is the only one. A later one may have others, so code looks.
+    fn closures_like(&self, program: &Program, example: &Example) -> (Vec<bool>, Option<Val>) {
+        let fixed = usize::from(example.info.fixed).min(example.captures.len());
+        let mut same = vec![true; fixed];
+        let Some(func) = program.func_at(example.info.entry as usize).filter(|_| fixed != 0) else { return (Vec::new(), None) };
+        let (mut callee, mut count) = (None, 0);
+        for index in self.heap.closures.taken() {
+            let Some(rec) = self.heap.closures.get(index).filter(|rec| program.is_local_func(rec.func) == Some(func)) else { continue };
+            count += 1;
+            callee = Some(Val::closure(index));
+            let cells = self.heap.captures(*rec).unwrap_or_default();
+            for (at, same) in same.iter_mut().enumerate() {
+                *same &= cells.get(at).is_some_and(|&cell| example.captures[at].raw_bits() as u32 == cell);
+            }
+        }
+        (same, callee.filter(|_| count == 1))
+    }
+
+    /// What captured variable `at` of function `info`, whose cell is `cell`, has for good, if that is known:
+    /// nothing in the program writes it again.
+    fn constant_of(&self, info: FuncInfo, at: u32, cell: u64) -> Option<Val> {
+        let value = self.heap.cells.get(cell as u32).copied().filter(|_| at < u32::from(info.fixed))?;
+        // One is before its declaration, and the other a `var` may have before its first value.
+        (value != Val::UNINIT && value != Val::UNDEFINED).then_some(value)
+    }
+
     /// Goes through the function with the example's values, which has no effect, and notes what
     /// is met.
     fn guesses(&mut self, program: &Program, region: &Region, example: &Example, walk: Walk) -> (Guesses, Option<Val>) {
-        let Walk { wrong, constructs, within, names, room } = walk;
+        let Walk { wrong, constructs, within, names, room, same } = walk;
         let depth = within.len() as u32 - 1;
         let missed = |pc: usize| program.natives.functions.state.borrow().missed.get(&(pc as u32)).map_or(0, |&(_, level)| level);
         let mut inlines = Vec::new();
@@ -667,7 +728,7 @@ impl Vm {
                         guess.found = method;
                         gives = Some(Val::num(0.5));
                     }
-                    let walk = Walk { wrong, constructs, within, names: &mut *names, room: &mut *room };
+                    let walk = Walk { wrong, constructs, within, names: &mut *names, room: &mut *room, same: &[] };
                     let inline = called.filter(|_| like.is_none() && depth < DEEP).and_then(|called| self.inline(program, called, method, this, &given, walk));
                     if let Some((inline, gave)) = inline {
                         gives = gave;
@@ -691,9 +752,15 @@ impl Vm {
                 Op::Move { src, .. } | Op::Read { src, .. } | Op::Write { src, .. } => gives = value(&seen, src),
                 Op::This { .. } => gives = example.this,
                 Op::Load { from: Variable::Captured(cell), .. } => {
+                    let at = u32::from(cell).wrapping_sub(example.info.params);
                     let cell = value(&seen, cell).map(Val::raw_bits).filter(|raw| raw >> bits::CELL_SHIFT == bits::CELL_TOP);
                     gives = cell.and_then(|raw| self.heap.cells.get(raw as u32).copied());
                     guess.result = gives.and_then(hint);
+                    // Of a function that is put in its caller the closure is known.
+                    if let Some(constant) = cell.filter(|_| depth > 0 || same.get(at as usize) == Some(&true)).and_then(|cell| self.constant_of(example.info, at, cell)) {
+                        guess.constant = Some(constant.raw_bits());
+                        self.heap.held.push(constant);
+                    }
                 }
                 Op::Load { from: Variable::Global(at), .. } => {
                     gives = region.globals.get(at as usize).and_then(|&cell| self.heap.cells.get(cell).copied());
@@ -772,7 +839,7 @@ impl Vm {
             }
             steps.push(guess);
         }
-        (Guesses { world: self.heap.world(), over: None, params, steps, inlines, directs, constructs: constructs && depth > 0 }, returns)
+        (Guesses { world: self.heap.world(), over: None, closure: None, params, steps, inlines, directs, constructs: constructs && depth > 0 }, returns)
     }
 
     /// The function `called` as one whose code a call goes to itself, if it is a plain one.
@@ -826,7 +893,7 @@ impl Vm {
         // What it and what is put in it name, its own first.
         let mut own = Named::of(&region);
         let mut room = *walk.room - region.steps.len();
-        let (mut guesses, returns) = self.guesses(program, &region, &example, Walk { wrong, constructs, within: &within, names: &mut own, room: &mut room });
+        let (mut guesses, returns) = self.guesses(program, &region, &example, Walk { wrong, constructs, within: &within, names: &mut own, room: &mut room, same: &[] });
         let writes = region.steps.iter().zip(&guesses.steps).any(|(step, guess)| match step.op {
             Op::Store { .. } | Op::SetProperty { .. } | Op::SetElement { .. } => true,
             // What is called may.

@@ -25,7 +25,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use vela_ir::{Function, FunctionSource, Module};
 
-const MAGIC: &[u8; 8] = b"VELACOD4";
+const MAGIC: &[u8; 8] = b"VELACOD5";
 /// The magic, the build, the checksum of what follows, and the index's length.
 const HEADER: usize = 8 + 8 + 8 + 4;
 /// Less new code than this is not worth a first pack: small programs leave no files.

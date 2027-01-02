@@ -221,6 +221,10 @@ pub struct Function {
     pub shown: Shown,
     pub locals: u32,
     pub captures: u32,
+    /// How many of them, from the first, are variables that nothing writes once they have a value: for a
+    /// `var`, which begins as `undefined`, one that is not. What they have then can be built into code.
+    #[serde(default)]
+    pub fixed: u32,
     /// The last parameter is a rest parameter: it receives the remaining arguments as an
     /// array.
     pub rest: bool,

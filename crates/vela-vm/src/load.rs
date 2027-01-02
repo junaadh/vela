@@ -600,7 +600,9 @@ pub(crate) struct FuncInfo {
     pub callee: bool,
     /// The captured cell that holds a derived constructor's parent ([Self::parent_cell]),
     /// or [Self::NO_PARENT].
-    parent: u32,
+    parent: u16,
+    /// How many of the captured variables, from the first, nothing writes ([vela_ir::Function::fixed]).
+    pub fixed: u16,
     /// A default constructor that only calls its parent. The arguments wait where its frame
     /// ends, which is where the parent's go, and its parameter says how many: no array of
     /// them is made.
@@ -610,11 +612,20 @@ pub(crate) struct FuncInfo {
 const _: () = assert!(size_of::<FuncInfo>() == 32);
 
 impl FuncInfo {
-    const NO_PARENT: u32 = u32::MAX;
+    const NO_PARENT: u16 = u16::MAX;
+
+    fn parent(function: &Function) -> u16 {
+        function.parent_cell.map_or(Self::NO_PARENT, |cell| cell as u16)
+    }
+
+    /// Only as many as can be said: of the rest it is not known.
+    fn fixed(function: &Function) -> u16 {
+        function.fixed.min(u16::MAX.into()) as u16
+    }
 
     /// The captured cell that holds a derived constructor's parent, when it captured one.
     pub(crate) fn parent_cell(&self) -> Option<u32> {
-        (self.parent != Self::NO_PARENT).then_some(self.parent)
+        (self.parent != Self::NO_PARENT).then_some(self.parent.into())
     }
 
     /// Has a call clear all the function's variables.
@@ -628,7 +639,7 @@ impl FuncInfo {
 
     /// One left for later. Its `callee` has calls take the path that looks for that.
     fn later(function: &Function) -> Self {
-        Self { entry: Self::LATER, locals: 0, cleared: 0, captures: function.captures, params: 0, rest: false, counting: false, frame: 0, callee: true, parent: function.parent_cell.unwrap_or(Self::NO_PARENT), forwarding: function.forwarding }
+        Self { entry: Self::LATER, locals: 0, cleared: 0, captures: function.captures, params: 0, rest: false, counting: false, frame: 0, callee: true, parent: Self::parent(function), fixed: Self::fixed(function), forwarding: function.forwarding }
     }
 }
 
@@ -1339,7 +1350,7 @@ impl Lowered {
             for value in [f.entry, f.locals, f.cleared, f.captures, f.params, f.frame] {
                 out.u32(value);
             }
-            out.u32(f.parent);
+            out.u32(u32::from(f.fixed) << 16 | u32::from(f.parent));
             out.u8(flags(&[f.rest, f.callee, f.forwarding, f.counting]));
         }
         // Sources: each distinct text once.
@@ -1439,7 +1450,8 @@ impl Lowered {
             captures: word(func, 12),
             params: word(func, 16),
             frame: word(func, 20),
-            parent: word(func, 24),
+            parent: word(func, 24) as u16,
+            fixed: (word(func, 24) >> 16) as u16,
             rest: func[28] & 1 != 0,
             callee: func[28] & 2 != 0,
             forwarding: func[28] & 4 != 0,
@@ -2253,7 +2265,8 @@ impl<'a> FunctionLowering<'a> {
             params: self.function.blocks[0].params.len() as u32,
             rest: self.function.rest,
             counting,
-            parent: self.function.parent_cell.unwrap_or(FuncInfo::NO_PARENT),
+            parent: FuncInfo::parent(self.function),
+            fixed: FuncInfo::fixed(self.function),
             forwarding: self.function.forwarding,
             frame: self.temp + 1,
             callee: self

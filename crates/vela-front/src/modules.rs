@@ -1034,6 +1034,8 @@ pub(crate) struct Uses {
     /// The names it assigns anywhere (`x = 1`, `x += 1`, `x++`, `[x] = a`, `for (x of a)`),
     /// whatever binding each means: a cheap, conservative test.
     pub assigned: HashSet<String>,
+    /// Where those of these names are declared that none of its assignments can mean.
+    pub kept: HashSet<BytePos>,
     /// Where the callees are of calls whose value an error may be about, which then says how it
     /// was written: `f(...) is not a function` for `f()()`.
     pub told: HashSet<BytePos>,
@@ -1041,8 +1043,55 @@ pub(crate) struct Uses {
 
 pub(crate) fn uses(body: &[ast::ModuleItem]) -> Uses {
     use swc_ecma_visit::{Visit, VisitWith};
-    struct Finder(Uses);
+    /// Beside what it finds: the scopes, each with the one around it and whether it is a function's, and
+    /// the variables declared and assigned in each.
+    #[derive(Default)]
+    struct Finder(Uses, Vec<(u32, bool)>, u32, Vec<(u32, ast::Ident)>, Vec<(u32, String)>);
     impl Finder {
+        fn inside(&mut self, function: bool, visit: impl FnOnce(&mut Self)) {
+            let around = self.2;
+            self.2 = self.1.len() as u32;
+            self.1.push((around, function));
+            visit(self);
+            self.2 = around;
+        }
+
+        fn declares(&mut self, pattern: &ast::Pat, var: bool) {
+            if let ast::Pat::Ident(name) = pattern {
+                let mut scope = self.2;
+                while var && scope != 0 && !self.1[scope as usize].1 {
+                    scope = self.1[scope as usize].0;
+                }
+                self.3.push((scope, name.id.clone()));
+            }
+        }
+
+        fn assigns(&mut self, name: &str) {
+            self.4.push((self.2, name.to_string()));
+            self.0.assigned.insert(name.to_string());
+        }
+
+        /// An assignment may mean any of its name that is declared around it.
+        fn finish(mut self) -> Uses {
+            let mut written: HashSet<(u32, &str)> = HashSet::default();
+            for (scope, name) in &self.4 {
+                let mut scope = *scope;
+                // Those around one that was met before are known too.
+                while written.insert((scope, name)) && scope != 0 {
+                    scope = self.1[scope as usize].0;
+                }
+            }
+            let assigned = |name: &ast::Ident| self.0.assigned.contains(name.sym.as_str());
+            let (lost, kept): (Vec<_>, Vec<_>) = self.3.iter().filter(|(_, name)| assigned(name) && !name.span.is_dummy()).partition(|(scope, name)| written.contains(&(*scope, name.sym.as_str())));
+            let mut places: HashSet<BytePos> = kept.iter().map(|(_, name)| name.span.lo).collect();
+            // The compiler may have written out a part twice.
+            for (_, name) in &lost {
+                places.remove(&name.span.lo);
+            }
+            self.0.kept = places;
+            self.0
+        }
+
         /// An error may show `value` as it is written.
         fn told(&mut self, value: &ast::Expr) {
             match value {
@@ -1068,17 +1117,13 @@ pub(crate) fn uses(body: &[ast::ModuleItem]) -> Uses {
         }
         fn pattern(&mut self, pattern: &ast::Pat) {
             match pattern {
-                ast::Pat::Ident(name) => {
-                    self.0.assigned.insert(name.id.sym.to_string());
-                }
+                ast::Pat::Ident(name) => self.assigns(&name.id.sym),
                 ast::Pat::Array(array) => array.elems.iter().flatten().for_each(|item| self.pattern(item)),
                 ast::Pat::Object(object) => {
                     for prop in &object.props {
                         match prop {
                             ast::ObjectPatProp::KeyValue(pair) => self.pattern(&pair.value),
-                            ast::ObjectPatProp::Assign(short) => {
-                                self.0.assigned.insert(short.key.sym.to_string());
-                            }
+                            ast::ObjectPatProp::Assign(short) => self.assigns(&short.key.sym),
                             ast::ObjectPatProp::Rest(rest) => self.pattern(&rest.arg),
                         }
                     }
@@ -1090,6 +1135,49 @@ pub(crate) fn uses(body: &[ast::ModuleItem]) -> Uses {
         }
     }
     impl Visit for Finder {
+        fn visit_function(&mut self, function: &ast::Function) {
+            self.inside(true, |this| function.visit_children_with(this));
+        }
+        fn visit_arrow_expr(&mut self, arrow: &ast::ArrowExpr) {
+            self.inside(true, |this| arrow.visit_children_with(this));
+        }
+        fn visit_constructor(&mut self, constructor: &ast::Constructor) {
+            self.inside(true, |this| constructor.visit_children_with(this));
+        }
+        fn visit_getter_prop(&mut self, getter: &ast::GetterProp) {
+            self.inside(true, |this| getter.visit_children_with(this));
+        }
+        fn visit_setter_prop(&mut self, setter: &ast::SetterProp) {
+            self.inside(true, |this| setter.visit_children_with(this));
+        }
+        fn visit_static_block(&mut self, block: &ast::StaticBlock) {
+            self.inside(true, |this| block.visit_children_with(this));
+        }
+        fn visit_block_stmt(&mut self, block: &ast::BlockStmt) {
+            self.inside(false, |this| block.visit_children_with(this));
+        }
+        fn visit_catch_clause(&mut self, clause: &ast::CatchClause) {
+            self.inside(false, |this| {
+                if let Some(caught) = &clause.param {
+                    this.declares(caught, false);
+                }
+                clause.visit_children_with(this);
+            });
+        }
+        fn visit_var_decl(&mut self, declaration: &ast::VarDecl) {
+            for item in &declaration.decls {
+                self.declares(&item.name, declaration.kind == ast::VarDeclKind::Var);
+            }
+            declaration.visit_children_with(self);
+        }
+        fn visit_fn_decl(&mut self, declaration: &ast::FnDecl) {
+            self.3.push((self.2, declaration.ident.clone()));
+            declaration.visit_children_with(self);
+        }
+        fn visit_class_decl(&mut self, declaration: &ast::ClassDecl) {
+            self.3.push((self.2, declaration.ident.clone()));
+            declaration.visit_children_with(self);
+        }
         fn visit_call_expr(&mut self, call: &ast::CallExpr) {
             if let ast::Callee::Expr(callee) = &call.callee {
                 match &**callee {
@@ -1151,9 +1239,7 @@ pub(crate) fn uses(body: &[ast::ModuleItem]) -> Uses {
         }
         fn visit_assign_target(&mut self, target: &ast::AssignTarget) {
             match target {
-                ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(name)) => {
-                    self.0.assigned.insert(name.id.sym.to_string());
-                }
+                ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(name)) => self.assigns(&name.id.sym),
                 ast::AssignTarget::Pat(pattern) => {
                     let pattern: ast::Pat = pattern.clone().into();
                     self.pattern(&pattern);
@@ -1163,8 +1249,8 @@ pub(crate) fn uses(body: &[ast::ModuleItem]) -> Uses {
             target.visit_children_with(self);
         }
         fn visit_update_expr(&mut self, update: &ast::UpdateExpr) {
-            if let ast::Expr::Ident(name) = &*update.arg {
-                self.0.assigned.insert(name.sym.to_string());
+            if let ast::Expr::Ident(name) = update.arg.unwrap_parens() {
+                self.assigns(&name.sym);
             }
             update.visit_children_with(self);
         }
@@ -1175,9 +1261,10 @@ pub(crate) fn uses(body: &[ast::ModuleItem]) -> Uses {
             head.visit_children_with(self);
         }
     }
-    let mut finder = Finder(Uses::default());
+    let mut finder = Finder::default();
+    finder.1.push((0, true));
     body.visit_with(&mut finder);
-    finder.0
+    finder.finish()
 }
 
 /// What the module of a native addon calls to load it: `load` of the host's `vela:addons`.

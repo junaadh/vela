@@ -270,6 +270,7 @@ fn random_programs_give_what_node_gives() {
         ("tests/fixtures/jit_text.cjs", include_str!("fixtures/jit_text.txt")),
         ("tests/fixtures/jit_stays.cjs", include_str!("fixtures/jit_stays.txt")),
         ("tests/fixtures/jit_rests.cjs", include_str!("fixtures/jit_rests.txt")),
+        ("tests/fixtures/jit_constants.cjs", include_str!("fixtures/jit_constants.txt")),
         ("tests/fixtures/jit_inside.cjs", include_str!("fixtures/jit_inside.txt")),
         ("tests/fixtures/jit_names.cjs", include_str!("fixtures/jit_names.txt")),
         ("tests/fixtures/jit_push_fraction.cjs", include_str!("fixtures/jit_push_fraction.txt")),

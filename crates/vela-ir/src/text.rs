@@ -122,7 +122,7 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
             let mut names = Vec::new();
             if parts.as_slice().first().is_some_and(|part| *part == "names") {
                 parts.next();
-                while let Some(part) = parts.as_slice().first().filter(|part| !matches!(**part, "globals" | "derived" | "parent_cell" | "forwarding")) {
+                while let Some(part) = parts.as_slice().first().filter(|part| !matches!(**part, "globals" | "derived" | "parent_cell" | "forwarding" | "fixed")) {
                     names.push(self::name(part)?);
                     parts.next();
                 }
@@ -141,6 +141,11 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
             if forwarding {
                 parts.next();
             }
+            let mut fixed = 0;
+            if parts.as_slice().first().is_some_and(|part| *part == "fixed") {
+                parts.next();
+                fixed = number(required(&mut parts)?)?;
+            }
             let mut global_names = Vec::new();
             if parts.as_slice().first().is_some_and(|part| *part == "globals") {
                 parts.next();
@@ -156,6 +161,7 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
                 shown,
                 locals,
                 captures,
+                fixed,
                 rest,
                 counting,
                 names,
@@ -1006,6 +1012,9 @@ pub fn print(module: &Module) -> String {
         }
         if function.forwarding {
             out.push_str(" forwarding");
+        }
+        if function.fixed != 0 {
+            write!(out, " fixed {}", function.fixed).unwrap();
         }
         if !function.global_names.is_empty() {
             out.push_str(" globals");

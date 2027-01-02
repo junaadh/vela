@@ -6520,7 +6520,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         if let Some(late) = context.late
             && late.can_wait((&**function).into(), context.names, &[])
         {
-            self.module.functions.push(stub(name.clone(), display.clone(), &meta, 0, context));
+            self.module.functions.push(stub(name.clone(), display.clone(), &meta, (0, 0), context));
             late.defer(name, (&**function).into(), late::Deferred { display, meta, inherited: None, binds_this });
             return Ok(());
         }
@@ -6665,6 +6665,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             shown: Shown::Helper,
             locals: 0,
             captures: 0,
+            fixed: 0,
             rest: false,
             counting: false,
             names: Vec::new(),
@@ -6731,6 +6732,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 shown: Shown::Helper,
                 locals: 0,
                 captures: 0,
+                fixed: 0,
                 rest: false,
                 counting: false,
                 names: Vec::new(),
@@ -6771,6 +6773,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 shown: Shown::Helper,
                 locals: 0,
                 captures: 0,
+                fixed: 0,
                 rest: false,
                 counting: false,
                 names: Vec::new(),
@@ -6815,6 +6818,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 // closure.
                 locals: 1,
                 captures: 1,
+                fixed: 0,
                 rest: true,
                 counting: false,
                 names: Vec::new(),
@@ -6880,6 +6884,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 shown: Shown::Helper,
                 locals: 0,
                 captures: 0,
+                fixed: 0,
                 rest: false,
                 counting: false,
                 names: Vec::new(),
@@ -7083,7 +7088,7 @@ impl Context<'_> {
 }
 
 /// A function to compile when it is called (see [late]): all of it but its code.
-fn stub(name: String, display: String, meta: &Meta, captures: u32, context: &Context<'_>) -> Function {
+fn stub(name: String, display: String, meta: &Meta, (captures, fixed): (u32, u32), context: &Context<'_>) -> Function {
     let (file, shown, display) = context.place_of(&name, display, meta);
     Function {
         file,
@@ -7092,6 +7097,7 @@ fn stub(name: String, display: String, meta: &Meta, captures: u32, context: &Con
         display,
         locals: captures,
         captures,
+        fixed,
         rest: false,
         counting: false,
         names: Vec::new(),
@@ -7459,6 +7465,9 @@ struct ExprValue {
 struct Binding {
     slot: u32,
     mutable: bool,
+    /// Nothing writes it once it has its first value, or for a `var` the one that is not `undefined`:
+    /// no assignment in the file has its name. Those that `eval` and `with` make are written out by now.
+    fixed: bool,
     /// The TypeScript annotation, if any. Evidence only.
     annotation: Option<Type>,
     /// Typed copy only: the concrete type this initialized, uncaptured slot always holds.
@@ -7540,6 +7549,59 @@ fn var_names<'s>(statements: impl IntoIterator<Item = &'s ast::Stmt>, out: &mut 
     }
 }
 
+/// How many values the `var`s of `statements` are declared with, each a step of the function that runs
+/// once: one in a loop (`looped`) counts as more.
+fn first_values<'s>(statements: impl IntoIterator<Item = &'s ast::Stmt>, looped: bool, out: &mut HashMap<&'s str, u32>) {
+    fn declared<'s>(declaration: &'s ast::VarDecl, looped: bool, out: &mut HashMap<&'s str, u32>) {
+        if declaration.kind == ast::VarDeclKind::Var {
+            for item in declaration.decls.iter().filter(|item| item.init.is_some() || looped) {
+                if let ast::Pat::Ident(name) = &item.name {
+                    *out.entry(name.id.sym.as_str()).or_default() += if looped { 2 } else { 1 };
+                }
+            }
+        }
+    }
+    for statement in statements {
+        match statement {
+            ast::Stmt::Decl(ast::Decl::Var(declaration)) => declared(declaration, looped, out),
+            ast::Stmt::Block(block) => first_values(&block.stmts, looped, out),
+            ast::Stmt::If(statement) => first_values([&*statement.cons].into_iter().chain(statement.alt.as_deref()), looped, out),
+            ast::Stmt::While(statement) => first_values([&*statement.body], true, out),
+            ast::Stmt::DoWhile(statement) => first_values([&*statement.body], true, out),
+            ast::Stmt::For(statement) => {
+                if let Some(ast::VarDeclOrExpr::VarDecl(declaration)) = &statement.init {
+                    declared(declaration, looped, out);
+                }
+                first_values([&*statement.body], true, out);
+            }
+            ast::Stmt::ForIn(statement) => {
+                if let ast::ForHead::VarDecl(declaration) = &statement.left {
+                    declared(declaration, true, out);
+                }
+                first_values([&*statement.body], true, out);
+            }
+            ast::Stmt::ForOf(statement) => {
+                if let ast::ForHead::VarDecl(declaration) = &statement.left {
+                    declared(declaration, true, out);
+                }
+                first_values([&*statement.body], true, out);
+            }
+            ast::Stmt::Labeled(statement) => first_values([&*statement.body], looped, out),
+            ast::Stmt::Switch(statement) => statement.cases.iter().for_each(|case| first_values(&case.cons, looped, out)),
+            ast::Stmt::Try(statement) => {
+                first_values(&statement.block.stmts, looped, out);
+                if let Some(catch) = &statement.handler {
+                    first_values(&catch.body.stmts, looped, out);
+                }
+                if let Some(finally) = &statement.finalizer {
+                    first_values(&finally.stmts, looped, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn var_declaration<'s>(declaration: &'s ast::VarDecl, out: &mut Vec<&'s ast::Ident>) {
     if declaration.kind != ast::VarDeclKind::Var || declaration.declare {
         return;
@@ -7570,6 +7632,11 @@ fn lexical_names<'s>(statements: impl IntoIterator<Item = &'s ast::Stmt>, out: &
             _ => {}
         }
     }
+}
+
+/// How many of a closure's variables are never written: they come first.
+fn fixed_first(bindings: &[(NameId, Binding)]) -> u32 {
+    bindings.iter().take_while(|(_, binding)| binding.fixed).count() as u32
 }
 
 /// What a closure sees of the scopes around it.
@@ -7739,6 +7806,8 @@ struct Builder<'a> {
     next_block: u32,
     locals: u32,
     captures: u32,
+    /// See `Function::fixed`.
+    fixed: u32,
     children: Vec<Function>,
     next_closure: u32,
     completion: Option<Reg>,
@@ -8204,6 +8273,7 @@ impl<'a> Builder<'a> {
             started: Loc::default(),
             locals: 0,
             captures: 0,
+            fixed: 0,
             children: vec![],
             next_closure: 0,
             sites: 0,
@@ -8377,6 +8447,7 @@ impl<'a> Builder<'a> {
             shown,
             locals: self.locals,
             captures: self.captures,
+            fixed: self.fixed,
             rest: self.rest,
             counting: self.counting,
             names: self.local_names,
@@ -8421,6 +8492,7 @@ impl<'a> Builder<'a> {
             self.locals += 1;
         }
         self.captures = self.locals;
+        self.fixed = fixed_first(&inherited.bindings);
         self.scopes.push(Scope::default());
         self.function_scope = 1;
     }
@@ -8447,6 +8519,7 @@ impl<'a> Builder<'a> {
             Binding {
                 slot,
                 mutable,
+                fixed: !symbol.starts_with('%') && (!self.context.source.uses.assigned.contains(symbol) || self.context.source.uses.kept.contains(&name.span.lo)),
                 annotation,
                 typed: None,
                 global: false,
@@ -8494,6 +8567,7 @@ impl<'a> Builder<'a> {
             Some(Binding {
                 slot: global.slot,
                 mutable: global.mutable,
+                fixed: false,
                 annotation: None,
                 typed: None,
                 global: true,
@@ -8573,7 +8647,9 @@ impl<'a> Builder<'a> {
                 continue;
             }
             let slot = self.declare(&binding.id, annotation(binding), true)?;
-            self.binding_mut(binding.id.sym.as_str()).kind = Declared::Variable;
+            let parameter = self.binding_mut(binding.id.sym.as_str());
+            // A default is stored later, and `arguments` may write it.
+            (parameter.kind, parameter.fixed) = (Declared::Variable, false);
             if default.is_none() && annotation(binding).is_some() {
                 self.typeable.push(slot);
             }
@@ -8743,6 +8819,8 @@ impl<'a> Builder<'a> {
             .binding(symbol)
             .unwrap_or_else(|| panic!("caller resolved the binding `{symbol}`"));
         let slot = binding.slot;
+        // A `var`'s first value is stored.
+        debug_assert!(init || !binding.fixed || binding.kind == Declared::Variable, "`{symbol}` is written in {}", self.name);
         if binding.global {
             if !init && self.live_global(symbol) {
                 self.write_free(symbol, value.reg);
@@ -8880,15 +8958,21 @@ impl<'a> Builder<'a> {
         }
         let mut names = Vec::new();
         var_names(statements.iter().copied(), &mut names);
+        let mut values = HashMap::default();
+        first_values(statements.iter().copied(), false, &mut values);
         for name in names {
             // A `var` naming a parameter (or repeating an earlier `var`) is that binding;
             // one naming a captured variable shadows it.
             let id = self.context.names.intern(&name.sym);
-            if self.scopes[self.function_scope].contains_key(&id) {
+            let once = values.get(name.sym.as_str()).is_some_and(|&count| count == 1);
+            if let Some(known) = self.scopes[self.function_scope].get_mut(&id) {
+                known.fixed &= once;
                 continue;
             }
             let slot = self.declare(name, None, true)?;
-            self.binding_mut(&name.sym).kind = Declared::Variable;
+            let variable = self.binding_mut(&name.sym);
+            variable.kind = Declared::Variable;
+            variable.fixed &= once;
             let undefined = self.emit(Op::Undefined);
             self.emit(Op::LocalInit(slot, undefined));
         }
@@ -8960,6 +9044,7 @@ impl<'a> Builder<'a> {
                     }
                     // Which of them it is changes.
                     let again = self.binding_mut(name);
+                    again.fixed = false;
                     if again.kind == Declared::Function {
                         again.kind = Declared::Plain;
                         let id = again.id;
@@ -9076,6 +9161,7 @@ impl<'a> Builder<'a> {
             Binding {
                 slot,
                 mutable: false,
+                fixed: true,
                 annotation: None,
                 typed: None,
                 global: false,
@@ -9218,8 +9304,9 @@ impl<'a> Builder<'a> {
         }
         // By name within a scope: the order must not depend on how a map is laid out.
         let names = self.context.names;
-        found.sort_unstable_by(|(a_depth, a, _), (b_depth, b, _)| {
-            a_depth.cmp(b_depth).then_with(|| names.text(*a).cmp(&names.text(*b)))
+        // Those that nothing writes first, so that how many they are says which.
+        found.sort_unstable_by(|(a_depth, a, a_is), (b_depth, b, b_is)| {
+            b_is.fixed.cmp(&a_is.fixed).then(a_depth.cmp(b_depth)).then_with(|| names.text(*a).cmp(&names.text(*b)))
         });
         let captures: Vec<u32> = found.iter().map(|(_, _, binding)| binding.slot).collect();
         let inherited = Inherited {
@@ -9254,7 +9341,8 @@ impl<'a> Builder<'a> {
             if let (Some(late), Some(node)) = (self.context.late, node)
                 && late.can_wait(node, self.context.names, &inherited.bindings)
             {
-                self.children.push(stub(name.clone(), display.clone(), &meta, captures.len() as u32, self.context));
+                let fixed = fixed_first(&inherited.bindings);
+                self.children.push(stub(name.clone(), display.clone(), &meta, (captures.len() as u32, fixed), self.context));
                 late.defer(name.clone(), node, late::Deferred { display, meta, inherited: Some(inherited), binds_this });
             } else {
                 self.children.extend(compile_function(
@@ -10161,6 +10249,8 @@ impl<'a> Builder<'a> {
                 return Err(self.error(param, "destructuring is unsupported"));
             };
             self.declare(&binding.id, None, true)?;
+            // A `var` by its name stores to it.
+            self.binding_mut(&binding.id.sym).fixed = false;
             self.live.push((thrown, Type::Value));
             let value = ExprValue {
                 reg: thrown,
@@ -12874,6 +12964,7 @@ impl<'a> Builder<'a> {
             Binding {
                 slot,
                 mutable: false,
+                fixed: false,
                 annotation: None,
                 typed: None,
                 global: false,

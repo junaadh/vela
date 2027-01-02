@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::mem::offset_of;
 use vela_vm::ElementKind;
 use vela_vm::tier::orders::{EQUAL, GREATER, LESS, LOOSE, STRICT};
-use vela_vm::tier::{Arith, Bitwise, Callee, Context, Straight, Found, Guess, Guesses, Hint, Inline, Kind, Like, Op, Operand, Region, Step, Variable, Way, bits, moved, layout, layout_of_calls as calls, leaves, left, ways};
+use vela_vm::tier::{Of, Arith, Bitwise, Callee, Context, Straight, Found, Guess, Guesses, Hint, Inline, Kind, Like, Op, Operand, Region, Step, Variable, Way, bits, moved, layout, layout_of_calls as calls, leaves, left, ways};
 
 /// The passes after which a function is given up: each widens what some slot is held as.
 const PASSES: usize = 24;
@@ -45,6 +45,8 @@ enum Fact {
     Number,
     /// An object with this structure, until something may change an object.
     Shape(u32),
+    /// This value.
+    Is(u64),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -619,6 +621,12 @@ impl Lower<'_> {
                     self.go_on_if(number, miss);
                 }
                 Fact::Shape(shape) => drop(self.known_object(slot, shape, miss)),
+                Fact::Is(bits) => {
+                    let side = self.register(slot);
+                    let value = self.boxed(side);
+                    let same = self.is(value, bits);
+                    self.go_on_if(same, miss);
+                }
             },
         }
         self.regs().slots[usize::from(slot)].fact = wanted.fact;
@@ -939,6 +947,16 @@ fn kept(region: &Region, guesses: &Guesses) -> Vec<u32> {
     all
 }
 
+/// A value that is known.
+fn constant(lower: &mut Lower, bits: u64) -> Side {
+    match Kind::of(bits) {
+        Kind::Int => Side::Int(lower.b.ins().iconst(I32, i64::from(bits as u32 as i32))),
+        Kind::Float => Side::Float(lower.b.ins().f64const(f64::from_bits(bits))),
+        Kind::Bool => Side::Bool(lower.b.ins().iconst(I8, i64::from(bits == bits::TRUE))),
+        Kind::Other => Side::Boxed(lower.bits(bits)),
+    }
+}
+
 /// Whether there is code for it here at all.
 fn can(op: Op) -> bool {
     !matches!(op, Op::TryEnter { .. } | Op::TryExit { .. } | Op::StepInto { .. } | Op::Yield { .. } | Op::Cross { .. } | Op::Switch { .. } | Op::SwitchText { .. } | Op::Mode { .. })
@@ -1068,6 +1086,20 @@ fn pass(region: &Region, guesses: &Guesses, isa: &dyn TargetIsa, func: &mut Func
         let value = lower.load(place, 0);
         lower.b.def_var(var, value);
     }
+    // Whether the closure is one that the values of variables built in are for. Only a call says which it is.
+    let ours = lower.b.declare_var(I8);
+    let of_cells = |lower: &mut Lower, cells: &[(u16, u64)]| {
+        let mut same = lower.b.ins().iconst(I8, 1);
+        for &(slot, cell) in cells {
+            let has = lower.b.ins().load(I64, MemFlagsData::trusted(), frame, offset(slot));
+            let one = lower.is(has, cell);
+            same = lower.b.ins().band(same, one);
+        }
+        lower.b.def_var(ours, same);
+    };
+    if let Some(of) = &guesses.closure {
+        of_cells(&mut lower, &of.cells);
+    }
     lower.b.ins().jump(body, &[]);
     lower.b.switch_to_block(called);
     lower.open_frame();
@@ -1082,6 +1114,14 @@ fn pass(region: &Region, guesses: &Guesses, isa: &dyn TargetIsa, func: &mut Func
     if reads(|op| matches!(op, Op::Callee { .. })) {
         let place = lower.field_of_context(offset_of!(Context, callee));
         lower.store(callee, place, 0);
+    }
+    match &guesses.closure {
+        Some(Of { callee: Some(one), .. }) => {
+            let same = lower.is(callee, *one);
+            lower.b.def_var(ours, same);
+        }
+        Some(of) => of_cells(&mut lower, &of.cells),
+        None => {}
     }
     lower.b.ins().jump(body, &[]);
     lower.b.switch_to_block(body);
@@ -1114,6 +1154,10 @@ fn pass(region: &Region, guesses: &Guesses, isa: &dyn TargetIsa, func: &mut Func
         }
         None => {
             lower.same_world(guesses.world, miss);
+            if guesses.closure.is_some() {
+                let ours = lower.b.use_var(ours);
+                lower.go_on_if(ours, miss);
+            }
             // Those that no step reads cost nothing.
             for slot in 0..function.slots as u16 {
                 lower.reload(slot);
@@ -1208,6 +1252,10 @@ fn pass(region: &Region, guesses: &Guesses, isa: &dyn TargetIsa, func: &mut Func
             continue;
         };
         lower.same_world(guesses.world, miss);
+        if guesses.closure.is_some() {
+            let ours = lower.b.use_var(ours);
+            lower.go_on_if(ours, miss);
+        }
         for (slot, &wanted) in state.iter().enumerate().filter(|&(slot, _)| live.get(slot) != Some(&false)) {
             lower.take_as(slot as u16, wanted, miss);
             if slot >= function.slots as usize {
@@ -1292,7 +1340,11 @@ impl Pass<'_> {
 
     /// Whether the function of a call is this one in every run of the code.
     fn is_surely(&self, lower: &mut Lower, callee: Callee, value: u64) -> bool {
-        matches!(callee, Callee::Known(at) if lower.own().region.values.get(at as usize) == Some(&value))
+        match callee {
+            Callee::Known(at) => lower.own().region.values.get(at as usize) == Some(&value),
+            Callee::Slot(slot) | Callee::On { callee: slot, .. } => lower.slot(slot).fact == Fact::Is(value),
+            _ => false,
+        }
     }
 
     /// The step that the instruction at `place` begins with.
@@ -1445,12 +1497,7 @@ impl Pass<'_> {
         }
         match op {
             Op::Const { dst, bits } => {
-                let side = match Kind::of(bits) {
-                    Kind::Int => Side::Int(lower.b.ins().iconst(I32, i64::from(bits as u32 as i32))),
-                    Kind::Float => Side::Float(lower.b.ins().f64const(f64::from_bits(bits))),
-                    Kind::Bool => Side::Bool(lower.b.ins().iconst(I8, i64::from(bits == bits::TRUE))),
-                    Kind::Other => Side::Boxed(lower.bits(bits)),
-                };
+                let side = constant(lower, bits);
                 lower.define(dst, side);
                 lower.ranged(dst, (bits as u32 as i32, bits as u32 as i32));
             }
@@ -1470,6 +1517,15 @@ impl Pass<'_> {
             // One that is in a register: that it has a value was looked at on the way in.
             Op::Load { dst, from } if let Some(global) = lower.registered(from) => self.moves(lower, dst, global),
             Op::Store { first: false, to, src } if let Some(global) = lower.registered(to) => self.moves(lower, global, src),
+            Op::Load { dst, .. } if let Some(bits) = guess.constant => {
+                let side = constant(lower, bits);
+                lower.define(dst, side);
+                lower.ranged(dst, (bits as u32 as i32, bits as u32 as i32));
+                let slot = &mut lower.regs().slots[usize::from(dst)];
+                if slot.form == Form::Boxed {
+                    slot.fact = Fact::Is(bits);
+                }
+            }
             Op::Load { dst, from: variable } => {
                 let leave = lower.exit(leaves(step.leave));
                 let place = lower.variable(variable, leave);
@@ -1892,8 +1948,10 @@ impl Pass<'_> {
             }
             _ => unreachable!("looked at above"),
         };
-        let same = lower.is(value, direct.callee);
-        lower.go_on_if(same, slow);
+        if !self.is_surely(lower, callee, direct.callee) {
+            let same = lower.is(value, direct.callee);
+            lower.go_on_if(same, slow);
+        }
         // Nothing is done but that the frame has all, until it is sure that the call is made here.
         let given = lower.given;
         let depth = lower.load(given, offset_of!(Context, depth));

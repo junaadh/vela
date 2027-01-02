@@ -180,6 +180,11 @@ impl<T: AnyBitPattern> Slab<T> {
         self.try_alloc(value).expect("more records than there is address space for")
     }
 
+    /// The places that are taken.
+    pub(crate) fn taken(&self) -> impl Iterator<Item = u32> + '_ {
+        self.state[..self.len].iter().zip(0..).filter(|&(&state, _)| state != FREE).map(|(_, at)| at)
+    }
+
     /// Like a `Vec` that cannot grow, this ends the process when there is no memory.
     #[cold]
     fn make_room(&mut self) {
