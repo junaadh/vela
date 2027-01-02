@@ -887,8 +887,35 @@ pub(crate) struct Entry {
 }
 
 /// `Heap::direct_call` compiled for `ALL[WHICH]` alone.
+/// Whether [`Heap::quick_call`] does `direct`.
+const fn is_quick(direct: Direct) -> bool {
+    matches!(
+        direct,
+        Direct::ArrayIsArray
+                | Direct::HasOwnProperty
+                | Direct::OfArray(_)
+                | Direct::OfString(_)
+                | Direct::Substring
+                | Direct::StartsWith
+                | Direct::EndsWith
+                | Direct::CharAt
+                | Direct::CharCodeAt
+                | Direct::CodePointAt
+                | Direct::MapGet
+                | Direct::MapHas
+                | Direct::MapSet
+                | Direct::SetHas
+                | Direct::SetAdd
+    )
+}
+
 fn leaf<const WHICH: usize>(heap: &mut Heap, pool: Pool<'_>, this: Val, args: &[Val]) -> Val {
-    match heap.direct_call(pool, const { ALL[WHICH] }, this, args) {
+    let given = if const { is_quick(ALL[WHICH]) } {
+        heap.quick_call(pool, const { ALL[WHICH] }, this, args)
+    } else {
+        heap.direct_call(pool, const { ALL[WHICH] }, this, args)
+    };
+    match given {
         Ok(Some(value)) => value,
         Ok(None) => Val::UNINIT,
         Err(error) => {
@@ -1074,9 +1101,94 @@ impl Heap {
     /// `target.f(...args)` for the function `direct` stands for. `None`, with nothing
     /// done, when only the prelude's function can tell.
     #[inline(always)]
+    /// [`direct_call`](Self::direct_call) of the built-ins that are called most: inlined, so that
+    /// each of their leaves is that built-in and nothing else.
+    #[inline(always)]
+    fn quick_call(&mut self, pool: Pool<'_>, direct: Direct, target: Val, args: &[Val]) -> Result<Option<Val>, RunError> {
+        let arg = |i: usize| args.get(i).copied().unwrap_or(Val::UNDEFINED);
+        Ok(match direct {
+            Direct::ArrayIsArray => Some(Val::bool(self.is_array(arg(0))?)),
+            Direct::HasOwnProperty => self.has_own(pool, target, arg(0))?,
+            Direct::OfArray(atom) if matches!(target.unpack(), V::Array(_)) => return self.call_builtin(pool, target, atom, args),
+            Direct::OfString(atom) if matches!(target.unpack(), V::Str(_)) => return self.call_builtin(pool, target, atom, args),
+            Direct::OfArray(_) | Direct::OfString(_) => None,
+            Direct::Substring => self.plain_substring(pool, target, arg(0), arg(1))?,
+            Direct::StartsWith | Direct::EndsWith => match (target.unpack(), arg(0).unpack(), arg(1).unpack()) {
+                (V::Str(text), V::Str(part), V::Undefined) => {
+                    let (text, part) = (units(pool, self, text), units(pool, self, part));
+                    let at = if direct == Direct::EndsWith { text.len().checked_sub(part.len()) } else { Some(0) };
+                    Some(Val::bool(at.is_some_and(|at| text.has_at(&part, at))))
+                }
+                _ => None,
+            },
+            Direct::CharAt | Direct::CharCodeAt | Direct::CodePointAt => {
+                let at = match arg(0).unpack() {
+                    V::Num(n) => if n.is_nan() { 0.0 } else { n.trunc() },
+                    V::Undefined => 0.0,
+                    _ => return Ok(None),
+                };
+                let V::Str(text) = target.unpack() else {
+                    return Ok(None);
+                };
+                if direct == Direct::CodePointAt {
+                    return Ok(Some(code_point(units(pool, self, text), at).map_or(Val::UNDEFINED, Val::num)));
+                }
+                let unit = if at >= 0.0 { units(pool, self, text).get(at as usize) } else { None };
+                Some(match (direct, unit) {
+                    (Direct::CharAt, Some(_)) => self.substring(pool, text, at as usize, at as usize + 1)?,
+                    (Direct::CharAt, None) => Val::str(crate::value::EMPTY),
+                    (_, unit) => Val::num(unit.map_or(f64::NAN, f64::from)),
+                })
+            }
+            Direct::MapHas if self.awaits_store(target, true) => Some(Val::FALSE),
+            Direct::SetHas if self.awaits_store(target, false) => Some(Val::FALSE),
+            Direct::MapGet if self.awaits_store(target, true) => Some(Val::UNDEFINED),
+            Direct::MapGet => match self.store_of(pool, target, MAP_STORE)? {
+                Some(store) => Some(self.collection_get(pool, store, arg(0))?),
+                None => None,
+            },
+            Direct::MapHas | Direct::SetHas => {
+                let kind = if direct == Direct::MapHas { MAP_STORE } else { SET_STORE };
+                match self.store_of(pool, target, kind)? {
+                    Some(store) => Some(Val::bool(self.collection_has(pool, store, arg(0))?)),
+                    None => None,
+                }
+            }
+            Direct::MapSet | Direct::SetAdd => {
+                let (kind, value) = if direct == Direct::MapSet { (MAP_STORE, arg(1)) } else { (SET_STORE, arg(0)) };
+                match self.store_of(pool, target, kind)? {
+                    Some(store) => {
+                        self.collection_set(pool, store, arg(0), value)?;
+                        Some(target)
+                    }
+                    None => None,
+                }
+            }
+            _ => None,
+        })
+    }
+
     fn direct_call(&mut self, pool: Pool<'_>, direct: Direct, target: Val, args: &[Val]) -> Result<Option<Val>, RunError> {
         let arg = |i: usize| args.get(i).copied().unwrap_or(Val::UNDEFINED);
         Ok(match direct {
+            // Deleting from a collection nothing was asked of yet.
+            Direct::MapDelete if self.awaits_store(target, true) => Some(Val::FALSE),
+            Direct::SetDelete if self.awaits_store(target, false) => Some(Val::FALSE),
+            Direct::ArrayIsArray
+                | Direct::HasOwnProperty
+                | Direct::OfArray(_)
+                | Direct::OfString(_)
+                | Direct::Substring
+                | Direct::StartsWith
+                | Direct::EndsWith
+                | Direct::CharAt
+                | Direct::CharCodeAt
+                | Direct::CodePointAt
+                | Direct::MapGet
+                | Direct::MapHas
+                | Direct::MapSet
+                | Direct::SetHas
+                | Direct::SetAdd => return self.quick_call(pool, direct, target, args),
             Direct::RegExpExec | Direct::RegExpTest | Direct::StringMatch => {
                 return self.regexp_call(pool, direct, target, args);
             }
@@ -1131,7 +1243,6 @@ impl Heap {
             Direct::PadStart => return self.pad_string(pool, target, arg(0), arg(1), true),
             Direct::PadEnd => return self.pad_string(pool, target, arg(0), arg(1), false),
             Direct::StringRepeat => return self.repeat_string(pool, target, arg(0)),
-            Direct::Substring => self.plain_substring(pool, target, arg(0), arg(1))?,
             Direct::FromCharCode => self.from_codes(args, |code| Some(native::to_uint32(code) & 0xffff))?,
             Direct::FromCodePoint => self.from_codes(args, |code| {
                 let point = code as u32;
@@ -1340,13 +1451,8 @@ impl Heap {
             Direct::StringNext => self.string_step(pool, target)?,
             Direct::MapNext => self.collection_step(pool, target, 2)?,
             Direct::SetNext => self.collection_step(pool, target, 1)?,
-            Direct::OfArray(atom) if matches!(target.unpack(), V::Array(_)) => return self.call_builtin(pool, target, atom, args),
-            Direct::OfString(atom) if matches!(target.unpack(), V::Str(_)) => return self.call_builtin(pool, target, atom, args),
-            Direct::OfArray(_) | Direct::OfString(_) => None,
             Direct::GetIterator => self.iterates_itself(arg(0)).then_some(arg(0)),
             Direct::PlainIterable => self.plain_iterable(pool, arg(0), arg(1))?,
-            Direct::ArrayIsArray => Some(Val::bool(self.is_array(arg(0))?)),
-            Direct::HasOwnProperty => self.has_own(pool, target, arg(0))?,
             Direct::ObjectHasOwn => self.has_own(pool, arg(0), arg(1))?,
             Direct::ObjectKeys => match arg(0).unpack() {
                 V::Object(_) | V::Array(_) if self.proxy_id(arg(0)).is_none() => {
@@ -1519,71 +1625,20 @@ impl Heap {
             Direct::BufferEquals => self.direct_buffer_equals(target, arg(0)),
             Direct::BufferCopy => self.direct_buffer_copy(pool, target, args),
             Direct::BufferConcat => return self.direct_buffer_concat(pool, args),
-            Direct::StartsWith | Direct::EndsWith => match (target.unpack(), arg(0).unpack(), arg(1).unpack()) {
-                (V::Str(text), V::Str(part), V::Undefined) => {
-                    let (text, part) = (units(pool, self, text), units(pool, self, part));
-                    let at = if direct == Direct::EndsWith { text.len().checked_sub(part.len()) } else { Some(0) };
-                    Some(Val::bool(at.is_some_and(|at| text.has_at(&part, at))))
-                }
-                _ => None,
-            },
             Direct::LocaleCompare => match (target.unpack(), arg(0).unpack(), arg(1).unpack(), arg(2).unpack()) {
                 (V::Str(_), V::Str(_), V::Undefined, V::Undefined) => Some(self.collate(pool, target, arg(0), 0)?),
                 _ => None,
             },
-            Direct::CharAt | Direct::CharCodeAt | Direct::CodePointAt => {
-                let at = match arg(0).unpack() {
-                    V::Num(n) => if n.is_nan() { 0.0 } else { n.trunc() },
-                    V::Undefined => 0.0,
-                    _ => return Ok(None),
-                };
-                let V::Str(text) = target.unpack() else {
-                    return Ok(None);
-                };
-                if direct == Direct::CodePointAt {
-                    return Ok(Some(code_point(units(pool, self, text), at).map_or(Val::UNDEFINED, Val::num)));
-                }
-                let unit = if at >= 0.0 { units(pool, self, text).get(at as usize) } else { None };
-                Some(match (direct, unit) {
-                    (Direct::CharAt, Some(_)) => self.substring(pool, text, at as usize, at as usize + 1)?,
-                    (Direct::CharAt, None) => Val::str(crate::value::EMPTY),
-                    (_, unit) => Val::num(unit.map_or(f64::NAN, f64::from)),
-                })
-            }
             Direct::ToLowerCase | Direct::ToUpperCase => match target.unpack() {
                 V::Str(_) => Some(native::change_case(self, pool, target, direct == Direct::ToUpperCase)?),
                 _ => None,
             },
             // Nothing is in a new one: these need not make its store.
             Direct::MapSize | Direct::SetSize if self.awaits_store(target, direct == Direct::MapSize) => Some(Val::num(0.0)),
-            Direct::MapHas | Direct::MapDelete if self.awaits_store(target, true) => Some(Val::FALSE),
-            Direct::SetHas | Direct::SetDelete if self.awaits_store(target, false) => Some(Val::FALSE),
-            Direct::MapGet if self.awaits_store(target, true) => Some(Val::UNDEFINED),
-            Direct::MapGet => match self.store_of(pool, target, MAP_STORE)? {
-                Some(store) => Some(self.collection_get(pool, store, arg(0))?),
-                None => None,
-            },
-            Direct::MapHas | Direct::SetHas => {
-                let kind = if direct == Direct::MapHas { MAP_STORE } else { SET_STORE };
-                match self.store_of(pool, target, kind)? {
-                    Some(store) => Some(Val::bool(self.collection_has(pool, store, arg(0))?)),
-                    None => None,
-                }
-            }
             Direct::MapSize | Direct::SetSize => {
                 let kind = if direct == Direct::MapSize { MAP_STORE } else { SET_STORE };
                 match self.store_of(pool, target, kind)? {
                     Some(store) => Some(Val::num(f64::from(self.collection_size(store)?))),
-                    None => None,
-                }
-            }
-            Direct::MapSet | Direct::SetAdd => {
-                let (kind, value) = if direct == Direct::MapSet { (MAP_STORE, arg(1)) } else { (SET_STORE, arg(0)) };
-                match self.store_of(pool, target, kind)? {
-                    Some(store) => {
-                        self.collection_set(pool, store, arg(0), value)?;
-                        Some(target)
-                    }
                     None => None,
                 }
             }
