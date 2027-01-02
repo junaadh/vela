@@ -2125,7 +2125,7 @@ impl Pass<'_> {
         let left = lower.b.ins().icmp(IntCC::UnsignedGreaterThan, steps, made);
         lower.go_on_if(left, other);
         let side = lower.register(first);
-        let first = if like == Like::Push { lower.stored(side) } else { lower.boxed(side) };
+        let first = lower.boxed(side);
         let value = match like {
             Like::Push => lower.ask(Stub::Push, on, first, first),
             _ => {
