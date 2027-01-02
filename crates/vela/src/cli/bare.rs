@@ -29,6 +29,7 @@ pub fn build(main: &Path, output: Option<&Path>, conditions: &[String], style: S
     // Said before the rest, as the program is not to blame.
     Form::of(&output)?;
     let made = compiled(&main, conditions, style)?;
+    is_library(&made, &main)?;
     write(&made, &output)?;
     Ok(0)
 }
@@ -55,6 +56,11 @@ impl Form {
             _ => return Err(format!("{}: a library for C ends in .a, .o, .c, .so or .dylib", output.display()).into()),
         })
     }
+}
+
+/// A library leaves it to the program to have a `main`.
+fn is_library(made: &Made, main: &Path) -> Result<(), Error> {
+    if made.starts { Err(format!("{} exports main, where a program starts, and this is a library: name the program in executables of build.ts", main.display()).into()) } else { Ok(()) }
 }
 
 /// For the C compiler: what a number is must not hang on the machine, so no operation is made of two.
@@ -125,6 +131,7 @@ pub fn module(asked: &str, style: Style) -> Result<i32, Error> {
     let Asked { main, outputs, constants } = serde_json::from_str(asked).map_err(|error| format!("library: {error}"))?;
     let main = std::path::absolute(main)?;
     let made = compiled(&main, &[], style)?;
+    is_library(&made, &main)?;
     for output in &outputs {
         write(&made, output)?;
     }
@@ -192,7 +199,10 @@ struct Program {
 /// Makes the executable that `asked`, JSON, says: the functions of its main file, with its C and assembly.
 pub fn executable(asked: &str, style: Style) -> Result<i32, Error> {
     let Program { main, output, conditions, sources, entry, target, flags, script, args } = serde_json::from_str(asked).map_err(|error| format!("executable: {error}"))?;
-    let made = compiled(&std::path::absolute(main)?, &conditions, style)?;
+    let made = compiled(&std::path::absolute(&main)?, &conditions, style)?;
+    if !made.starts && sources.is_empty() && entry.is_none() {
+        return Err(format!("nothing in {} is where the program starts: export function main(): i32, or name the C or assembly that calls it in sources", main.display()).into());
+    }
     // Not left to the C compiler: for x86 it calls functions for fractions, which are not there.
     if !made.fractions.is_empty() && flags.iter().any(|flag| WITHOUT_FRACTIONS.contains(&flag.as_str())) {
         for place in &made.fractions {

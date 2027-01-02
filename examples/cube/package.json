@@ -1,0 +1,6 @@
+{
+  "name": "cube",
+  "private": true,
+  "type": "module",
+  "vela": { "build": "./build.ts" }
+}

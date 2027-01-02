@@ -51,8 +51,32 @@ enough, `Math.fround` around each step says so, and gives the same in Node:
 for (let i = 0; i < out.length; i++) out[i] = out[i]! + Math.fround(x[i]! * k);
 ```
 
+A loop from `Math.floor(x)` counts in fractions, as that can be `NaN`. `Math.floor(x) | 0` is a whole number, and an index
+made of it too.
+
 What C gives a function is taken to be of its type, and a pointer to have the length that is given with it, of
 2^33 elements at most, as in Node.
+
+## Arrays
+
+An array is a typed array, of a size that is known when it is built, or with what is in it:
+
+```ts
+const PRIMES = new Uint8Array([2, 3, 5, 7]);     // in the program's file
+
+export function weigh(values: Float64Array): number {
+  const [first, second] = values;                // values[0] and values[1]
+  let total = first! - second!;
+  for (const value of values) total += value;    // counts, and nothing is made for it
+  for (const row of new Uint8Array([1, 2])) total += sum(values.subarray(row * 8, (row + 1) * 8));
+  return total + sum(new Float64Array([0.5, total]));
+}
+```
+
+`values.subarray(from, to)` is the same memory by another name, with its own length: a row of a picture, or the part of a
+buffer that is filled. What is made where it is given to a function needs no name, as in `print(bytes('hello\n'))`. If the
+function does not write to it and its values are known, it is in the program's file and costs nothing. Outside functions
+all values are written there, as no code runs for them before the program starts.
 
 ## Objects
 
@@ -81,9 +105,11 @@ As in JavaScript, a name is of the object and not of a copy: `const page = pages
 What is not there in JavaScript would throw, and here the program stops (`pages[256]!.used`).
 
 Nothing keeps objects, so they stay where they are made. `new Page()` and `new Uint32Array(16)` in a function are on its
-stack, and outside functions they are there from the start and for good, as zeros take no room in the file. An object
-cannot be returned, put into another, or named anew by `let`: fill one that the caller gives. A table is of a class
-without a constructor, and so is an object outside functions, since nothing runs there when a program starts. Classes
+stack, and outside functions they are there from the start and for good. What has only zeros at first takes no room in the
+file, and an object with one other value is there with all of its arrays. `[new Point(), new Point(3)]` is a table too, and
+`const { x, y } = point` and `for (const point of points)` read one. An object
+cannot be returned, put into another, or named anew by `let`: fill one that the caller gives. A table that `objects`
+makes is of a class without a constructor, and so is an object outside functions, since nothing runs there when a program starts. Classes
 that extend others, getters, static and private members are not there.
 
 In Node a program that imports values of `vela:ffi` (`objects`, `bytes`) does not run; in Vela it does.
@@ -105,6 +131,31 @@ TypeScript; an executable that `vela build` makes has its machine code in place 
 `any` in the importing code can give it what is not of its types: that is a `TypeError`.
 
 ## A program, or a kernel
+
+With `optimize.runtime` of `none`, the executables of the package have no runtime either. One can be all TypeScript: it
+starts at the `main` that its main file exports. What the system's library of C has is declared, and called:
+
+```ts
+import { bytes } from 'vela:ffi';
+import type { i32 } from 'vela:ffi';
+
+declare function write(file: i32, text: Uint8Array): void;   // of C: an array goes with its length
+
+export function main(): i32 {
+  write(1, bytes('hello\n'));
+  return 0;
+}
+```
+
+```ts
+export default defineBuild({
+  optimize: { runtime: 'none' },
+  executables: { hello: { main: 'src/main.ts' } },   // dist/hello
+});
+```
+
+[examples/cube](../examples/cube) is such a program, which draws a cube that turns. It is 50 KB, and what it prints is to
+the last byte what Node prints for the same files.
 
 With `sources`, `entry` or `target`, an executable is its TypeScript functions and C or assembly, which starts it and
 calls them by the names they are exported by (`#include "program.h"` has them):
@@ -176,10 +227,10 @@ keeps a table of pages, is woken by the clock, and switches the machine off.
 | --- | --- |
 | Types | `number`, `boolean`, `void`; `f64`, `f32`, `i8` to `i64`, `u8` to `u64`, `usize` of `vela:ffi`; typed arrays; names for these (`type Id = u32`) |
 | Functions | with the types of all parameters and of the result; also `const f = (a: number): number => ...`; of other files and packages, by `import` |
-| Statements | `let`, `const`, `if`, `for`, `while`, `do`, `switch` over numbers, `break`, `continue`, labels, `return` |
+| Statements | `let`, `const`, `if`, `for`, `while`, `do`, `for...of` over arrays and tables, `switch` over numbers, `break`, `continue`, labels, `return`; `const [a, b] = values` and `const { x, y } = point` |
 | Classes | fields of numbers, `boolean`, typed arrays of a known size and other objects; a constructor; methods |
 | `Math` | all but `random`, and `**`: as in Node to the last bit, also `sin`, `exp` and the like (below) |
-| Memory | arrays that the caller gives; `new Float64Array(16)` of a known size, `bytes('text')`, objects and tables of them: on the stack, 64 KiB a function at most, or outside functions |
+| Memory | arrays that the caller gives, and parts of them by `subarray`; `new Float64Array(16)` of a known size, `new Uint8Array([1, 2])`, `bytes('text')`, objects and tables of them: on the stack, 64 KiB a function at most, or outside functions |
 
 All else is refused with its place: `any`, strings, objects that are not of a class, growing arrays, closures, `async`,
 errors, modules of Node, and `let` outside functions.

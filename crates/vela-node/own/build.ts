@@ -107,8 +107,9 @@ export type Level = 'none' | 'speed' | 'size';
 
 export interface Optimize {
   /**
-   * `none`: the package's library has no runtime in it, and is a strict part of TypeScript. Packages that
-   * import it call its machine code when they are built, and C can too. `linked` if not said.
+   * `none`: the package's library and executables have no runtime in them, and are a strict part of TypeScript.
+   * Packages that import the library call its machine code when they are built, and C can too. An executable starts
+   * at the `main` that its main file exports, or as `sources` say. `linked` if not said.
    */
   readonly runtime?: 'linked' | 'none';
   /** `whole` links the runtime, the machine code and the C into one executable. `separate` if not said. */
@@ -552,11 +553,13 @@ class Reader {
   /** What `fields` says of an executable without a runtime, `null` for another. */
   bare(fields: Fields, at: string, runtime: unknown): Bare | null {
     const said = ArrayPrototypeFilter(BARE, (name: string) => fields[name] !== undefined);
-    if (said.length === 0) return null;
-    if (runtime !== 'none') this.wrong(`${at}.${said[0]} is for an executable without a runtime, which optimize: { runtime: 'none' } says`);
+    if (runtime !== 'none') {
+      if (said.length > 0) this.wrong(`${at}.${said[0]} is for an executable without a runtime, which optimize: { runtime: 'none' } says`);
+      return null;
+    }
     const others = ['include', 'nodeOptions'];
     for (let i = 0; i < others.length; i++) {
-      if (fields[others[i]!] !== undefined) this.wrong(`${at}.${others[i]} is for an executable with a runtime, and ${said[0]} for one without`);
+      if (fields[others[i]!] !== undefined) this.wrong(`${at}.${others[i]} is for an executable with a runtime, and optimize.runtime is none`);
     }
     const optional = (value: unknown, name: string): string | null => value === undefined ? null : this.text(value, `${at}.${name}`);
     const link = this.fields(fields.link, `${at}.link`, ['script', 'args']);

@@ -128,6 +128,26 @@ fn loops_see_what_changes_in_objects() {
     assert_eq!(text(&Command::new(dir.join("lists")).output().unwrap().stdout), expected);
 }
 
+/// Loops over what there is, objects taken apart, tables with what is in them, and parts of arrays; `words.txt` is what
+/// Node prints.
+#[test]
+fn what_is_said_in_a_few_words_gives_the_same() {
+    let dir = folder("words");
+    for name in ["words.ts", "words.mjs", "words.c"] {
+        std::fs::copy(fixtures().join(name), dir.join(name)).unwrap();
+    }
+    let expected = std::fs::read_to_string(fixtures().join("words.txt")).unwrap();
+    assert_eq!(text(&vela(&dir, &["words.mjs"]).stdout), expected);
+    let made = vela(&dir, &["build", "words.ts", "--no-runtime"]);
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    cc(&dir, &["words.c", "libwords.a", "-lm", "-o", "words"]);
+    assert_eq!(text(&Command::new(dir.join("words")).output().unwrap().stdout), expected);
+    assert!(vela(&dir, &["build", "words.ts", "--no-runtime", "-o", "made/program.c"]).status.success());
+    std::fs::copy(dir.join("words.h"), dir.join("made/words.h")).unwrap();
+    cc(&dir, &["-Imade", "-Wall", "-Wextra", "-Werror", "-fsanitize=undefined", "-fno-sanitize-recover=undefined", "-ffp-contract=off", "made/program.c", "words.c", "-lm", "-o", "checked"]);
+    assert_eq!(text(&Command::new(dir.join("checked")).output().unwrap().stdout), expected);
+}
+
 /// Objects, in tables and in one another, with methods and under two names; `objects.txt` is what Node prints.
 #[test]
 fn objects_are_structures_of_c() {
@@ -206,7 +226,17 @@ fn what_needs_a_runtime_is_refused_with_its_place() {
         ("import { shared } from 'vela:ffi'; export function f(): void { const a = shared<i32>(0); a.value = 1; }", "what is shared is there for all"),
         ("import { shared } from 'vela:ffi'; const a = shared<number>(0); export function f(): number { return a.value; }", "shared has one of the whole types"),
         ("declare function floor(a: number): number; export function f(a: number): number { return floor(a); }", "C cannot have a function named floor"),
-        ("import { bytes } from 'vela:ffi'; function g(a: Uint8Array): number { return a.length; } export function f(): number { return g(bytes('a')); }", "an array has a name here"),
+        ("import { bytes } from 'vela:ffi'; export function f(): number { return bytes('a') + 1; }", "an array has a name here"),
+        ("export function f(): number { const a = [1, 2]; return a[0]!; }", "say what it has: new Float64Array([1, 2, 3])"),
+        ("export function f(a: number): number { const b = [a, ...[a]]; return 1; }", "an array that grows needs a runtime"),
+        ("export function f(a: Float64Array): number { const [b, ...c] = a; return b!; }", "taking an object apart needs a runtime"),
+        ("export function f(a: number): number { for (const b of a) return b; return 1; }", "this is no typed array"),
+        ("const a = new Float64Array([1, Math.sin(1)]); export function f(): number { return a[0]!; }", "nothing runs when a program starts"),
+        ("const a = new Float64Array([1, 2]); const b = a[0]!; export function f(): number { a[0] = 5; return b; }", "can change while the program runs"),
+        ("class A { x = Math.sin(1); } const a = new A(); export function f(): number { return a.x; }", "what A has at first is made by code"),
+        ("class A { x = 0; } class B { x = 0; } export function f(): number { const a = [new A(), new B()]; return 1; }", "the objects of a table are all of one class"),
+        ("class A { x = 0; } export function f(a: readonly A[]): number { const b = a.subarray(1); return 1; }", "a part of a table is a new array"),
+        ("export function main(a: i32): i32 { return a; }", "main is where a program starts"),
         ("class A { x = 0; } export function f(): A { const a = new A(); return a; }", "an object that is returned has to be kept somewhere"),
         ("class A { x = 0; } export function f(a: A, b: A): void { let c = a; c = b; }", "an object has one name here"),
         ("class A { x: i32 = 0; } export function f(a: A): void { a.x = a.x + 1; }", "this number may not be an i32"),
@@ -253,6 +283,53 @@ fn an_executable_can_be_without_a_runtime() {
     // It says so itself.
     std::fs::write(dir.join("build.ts"), "import { defineBuild } from 'vela:build';\nexport default defineBuild({ executables: { add: { main: 'add.ts', sources: ['main.c'] } } });\n").unwrap();
     assert!(text(&vela(&dir, &["build"]).stderr).contains("executables.add.sources is for an executable without a runtime"));
+}
+
+/// A program that is all TypeScript: its `main` is C's.
+#[test]
+fn a_program_starts_at_its_main() {
+    let dir = folder("main");
+    let build = |fields: &str| std::fs::write(dir.join("build.ts"), format!("import {{ defineBuild }} from 'vela:build';\nexport default defineBuild({{ optimize: {{ runtime: 'none' }}, executables: {{ app: {{ main: 'app.ts'{fields} }} }} }});\n")).unwrap();
+    std::fs::write(dir.join("package.json"), r#"{ "name": "app", "type": "module", "vela": { "build": "./build.ts" } }"#).unwrap();
+    build("");
+    let app = |main: &str| std::fs::write(dir.join("app.ts"), format!("import {{ bytes }} from 'vela:ffi';\nimport type {{ i32 }} from 'vela:ffi';\ndeclare function write(file: i32, text: Uint8Array): void;\n{main}\n")).unwrap();
+    app("export function main(): i32 { write(1, bytes('hello\\n')); return 3; }");
+    let made = vela(&dir, &["build"]);
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    let ran = Command::new(dir.join("dist/app")).output().unwrap();
+    assert_eq!((ran.status.code(), text(&ran.stdout)), (Some(3), "hello\n".into()));
+    app("export function main(): void { write(1, bytes('hello')); }");
+    assert!(vela(&dir, &["build"]).status.success());
+    let ran = Command::new(dir.join("dist/app")).output().unwrap();
+    assert_eq!((ran.status.code(), text(&ran.stdout)), (Some(0), "hello".into()));
+    // For C it would be one `main` too many.
+    assert!(text(&vela(&dir, &["build", "app.ts", "--no-runtime"]).stderr).contains("exports main, where a program starts, and this is a library"));
+    app("export function start(): void { write(1, bytes('hello')); }");
+    assert!(text(&vela(&dir, &["build"]).stderr).contains("is where the program starts: export function main(): i32"));
+    // The setting is for all of the package: it never has a runtime unsaid.
+    app("export function main(): void { console.log(1); }");
+    assert!(text(&vela(&dir, &["build"]).stderr).contains("console.log needs a runtime"));
+    build(", include: ['data']");
+    assert!(text(&vela(&dir, &["build"]).stderr).contains("executables.app.include is for an executable with a runtime, and optimize.runtime is none"));
+}
+
+/// The first pictures of examples/cube are those that Node makes: a sum over what it prints.
+#[test]
+fn a_cube_turns_as_it_does_in_node() {
+    let dir = folder("cube");
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/cube");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    for path in ["package.json", "build.ts", "src/screen.ts", "src/cube.ts"] {
+        std::fs::copy(example.join(path), dir.join(path)).unwrap();
+    }
+    let main = std::fs::read_to_string(example.join("src/main.ts")).unwrap();
+    std::fs::write(dir.join("src/main.ts"), main.replace("const FRAMES = 300;", "const FRAMES = 20;")).unwrap();
+    let made = vela(&dir, &["build"]);
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    let ran = Command::new(dir.join("dist/cube")).output().unwrap();
+    let sum = ran.stdout.iter().fold(0x811c_9dc5_u32, |sum, byte| (sum ^ u32::from(*byte)).wrapping_mul(0x0100_0193));
+    assert!(ran.status.success());
+    assert_eq!((ran.stdout.len(), sum), (1_316_448, 0x5896_1a6d));
 }
 
 /// Whether `program` is here and does what it is asked.

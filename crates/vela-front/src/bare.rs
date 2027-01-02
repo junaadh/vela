@@ -14,8 +14,9 @@ use std::sync::Arc;
 use swc_common::{BytePos, EqIgnoreSpan, FileName, SourceMap, Span, Spanned};
 use swc_ecma_ast as ast;
 use swc_ecma_parser::{Syntax, TsSyntax, parse_file_as_module};
-use swc_ecma_visit::{Visit, VisitWith};
+use swc_ecma_visit::{Visit, VisitMutWith, VisitWith};
 
+mod longer;
 mod small;
 
 /// The C of a program, and the header of what it exports.
@@ -24,6 +25,8 @@ pub struct Made {
     pub header: String,
     /// The functions in the header.
     pub functions: Vec<Exported>,
+    /// It has a `main`, where a program starts.
+    pub starts: bool,
     /// The functions as C has them, for `vela:ffi`: a `.d.ts`.
     pub declarations: String,
     /// The files it was made of.
@@ -519,7 +522,7 @@ impl Program<'_> {
         self.modules.push(Module { path: path.to_owned(), shown: path.display().to_string(), text: text.into(), start: file.start_pos, ..Module::default() });
         let mut errors = Vec::new();
         let parsed = parse_file_as_module(&file, Syntax::Typescript(TsSyntax::default()), ast::EsVersion::latest(), None, &mut errors);
-        let module = match parsed {
+        let mut module = match parsed {
             Ok(module) => module,
             Err(error) => {
                 errors.push(error);
@@ -529,6 +532,7 @@ impl Program<'_> {
         for error in errors {
             let _ = self.refuse::<()>(at, error.span(), error.kind().msg(), None);
         }
+        module.visit_mut_with(&mut longer::Longer::default());
         for item in &module.body {
             let class = match item {
                 ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Class(class))) => class,
@@ -914,7 +918,9 @@ impl Program<'_> {
                 // A function that never returns is for C one that returns nothing.
                 ast::TsKeywordTypeKind::TsVoidKeyword | ast::TsKeywordTypeKind::TsNeverKeyword => return Ok(Type::Void),
                 ast::TsKeywordTypeKind::TsAnyKeyword | ast::TsKeywordTypeKind::TsUnknownKeyword => "a value of any type needs a runtime, which knows what it is",
-                ast::TsKeywordTypeKind::TsStringKeyword => "a string needs a runtime",
+                ast::TsKeywordTypeKind::TsStringKeyword => {
+                    return self.refuse(at, keyword.span, "a string needs a runtime", Some("take a Uint8Array, and give it bytes('a text')".into()));
+                }
                 ast::TsKeywordTypeKind::TsBigIntKeyword => {
                     return self.refuse(at, keyword.span, "a bigint of any size needs a runtime", Some("take a u64 or an i64: import type { u64 } from 'vela:ffi'".into()));
                 }
@@ -1004,19 +1010,33 @@ impl Program<'_> {
         struct Uses {
             written: HashSet<String>,
             given: Vec<(String, usize, String)>,
+            /// Other names of an array, or of a part of it.
+            others: Vec<(String, String)>,
+        }
+        /// The name of the array that this is, or is a part of.
+        fn whose(expression: &ast::Expr) -> Option<String> {
+            match unwrapped(expression) {
+                ast::Expr::Ident(name) => Some(name.sym.to_string()),
+                ast::Expr::Call(call) => whose(part_of(call)?),
+                _ => None,
+            }
         }
         impl Uses {
             /// What a method does with them is not looked at.
             fn kept(&mut self, arguments: &[ast::ExprOrSpread]) {
-                self.written.extend(arguments.iter().filter_map(|argument| argument.expr.as_ident()).map(|name| name.sym.to_string()));
+                self.written.extend(arguments.iter().filter_map(|argument| whose(&argument.expr)));
             }
             fn target(&mut self, member: &ast::MemberExpr) {
-                if let ast::Expr::Ident(name) = &*member.obj {
-                    self.written.insert(name.sym.to_string());
-                }
+                self.written.extend(whose(&member.obj));
             }
         }
         impl Visit for Uses {
+            fn visit_var_declarator(&mut self, one: &ast::VarDeclarator) {
+                if let (Some(name), Some(of)) = (one.name.as_ident(), one.init.as_deref().and_then(whose)) {
+                    self.others.push((name.id.sym.to_string(), of));
+                }
+                one.visit_children_with(self);
+            }
             fn visit_assign_expr(&mut self, assign: &ast::AssignExpr) {
                 match &assign.left {
                     ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(member)) => self.target(member),
@@ -1040,8 +1060,8 @@ impl Program<'_> {
                     && let ast::Expr::Ident(callee) = &**callee
                 {
                     for (at, argument) in call.args.iter().enumerate() {
-                        if let ast::Expr::Ident(name) = &*argument.expr {
-                            self.given.push((callee.sym.to_string(), at, name.sym.to_string()));
+                        if let Some(name) = whose(&argument.expr) {
+                            self.given.push((callee.sym.to_string(), at, name));
                         }
                     }
                 }
@@ -1080,6 +1100,9 @@ impl Program<'_> {
                     if of.is_some_and(|of| self.functions[of].writes.contains(at)) {
                         written.insert(name.clone());
                     }
+                }
+                while let Some((_, of)) = uses.others.iter().find(|(name, of)| written.contains(name) && !written.contains(of)) {
+                    written.insert(of.clone());
                 }
                 let function = &mut self.functions[index];
                 for (at, (name, ..)) in function.parameters.iter().enumerate() {
@@ -1140,7 +1163,7 @@ impl Program<'_> {
     fn zeros(&self, of: Of) -> bool {
         self.classes[of.class].fields.iter().all(|field| match field.of {
             Type::Object(of) => self.zeros(of),
-            Type::Array(_) => true,
+            Type::Array(_) => field.first == "{0}",
             _ => ["0.0", "false"].contains(&&*field.first) || field.first.ends_with("(INT64_C(0))") || field.first.ends_with("(UINT64_C(0x0))") || field.first == "(float)(0.0)",
         })
     }
@@ -1201,6 +1224,7 @@ impl Program<'_> {
         let mut header = format!("/* Made by `vela build` from {}. */\n#pragma once\n\n#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n\n#ifdef __cplusplus\nextern \"C\" {{\n#endif\n\n", main.file_name().unwrap_or_default().to_string_lossy());
         let mut declarations = String::from("import type { i8, u8, i16, u16, i32, u32, i64, u64, usize, f32, f64 } from 'vela:ffi';\n");
         let mut functions = Vec::new();
+        let mut starts = false;
         let (mut shared, mut declared_all) = (HashSet::default(), String::new());
         for name in names {
             let Some((module, original)) = self.exported(0, &name, 0) else {
@@ -1209,6 +1233,19 @@ impl Program<'_> {
             };
             let Some(&index) = self.modules[module].functions.get(&original) else { continue };
             let function = &self.functions[index];
+            if name == "main" {
+                if !function.parameters.is_empty() || !matches!(function.result, Type::Void | Type::Whole(Whole::I32)) {
+                    let span = function.parameters.first().map_or(Span::new(self.modules[module].start, self.modules[module].start), |(.., span)| *span);
+                    let _ = self.refuse::<()>(module, span, "main is where a program starts: it takes nothing, and returns an i32 or nothing", Some("export function main(): i32".into()));
+                    continue;
+                }
+                let _ = match function.result {
+                    Type::Void => write!(code, "\nint main(void) {{\n  {}();\n  return 0;\n}}\n", function.c),
+                    _ => write!(code, "\nint main(void) {{\n  return {}();\n}}\n", function.c),
+                };
+                starts = true;
+                continue;
+            }
             if !is_free(&name) {
                 let span = function.parameters.first().map_or(Span::new(self.modules[module].start, self.modules[module].start), |(.., span)| *span);
                 let _ = self.refuse::<()>(module, span, format!("C cannot have a function named {name}"), Some("export it by another name: export { it as another }".into()));
@@ -1249,11 +1286,33 @@ impl Program<'_> {
         header.push_str(&declared_all);
         code = [HEAD, ALONE, &helpers(&code), "\n", &code].concat();
         header.push_str("\n#ifdef __cplusplus\n}\n#endif\n");
-        if functions.is_empty() && self.problems.is_empty() {
+        if functions.is_empty() && !starts && self.problems.is_empty() {
             self.problems.push(CompileError { source: main.display().to_string(), message: "it exports no function".into(), ..CompileError::default() });
         }
-        Made { code, header, functions, declarations, files: self.modules.iter().map(|module| module.path.clone()).collect(), fractions: std::mem::take(&mut self.fractions) }
+        Made { code, header, functions, starts, declarations, files: self.modules.iter().map(|module| module.path.clone()).collect(), fractions: std::mem::take(&mut self.fractions) }
     }
+}
+
+/// The array that `call` is a part of, if it is `array.subarray(...)`.
+fn part_of(call: &ast::CallExpr) -> Option<&ast::Expr> {
+    let member = call.callee.as_expr()?.as_member()?;
+    member.prop.as_ident().is_some_and(|name| &*name.sym == "subarray").then_some(&*member.obj)
+}
+
+/// Whether the C `code` is a value that is known when it is built: it has numbers, types and the names of fields.
+fn is_fixed(code: &str) -> bool {
+    let part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let known = |name: &str| matches!(name, "INT64_C" | "UINT64_C" | "double" | "float" | "bool" | "true" | "false" | "v_nan" | "v_infinity" | "size_t") || name.ends_with("_t") && (name.starts_with("int") || name.starts_with("uint"));
+    let mut rest = code;
+    while let Some(at) = rest.find(part) {
+        let length = rest[at..].find(|c| !part(c)).unwrap_or(rest.len() - at);
+        let name = &rest[at..at + length];
+        if !(name.starts_with(|c: char| c.is_ascii_digit()) || known(name) || rest[..at].ends_with('.')) {
+            return false;
+        }
+        rest = &rest[at + length..];
+    }
+    true
 }
 
 /// A name with what C does not have in names left out: a number after it tells it from others.
@@ -1501,11 +1560,13 @@ struct Lower<'p, 'a> {
     made: i64,
     /// It is outside functions: what is made there is there from the start, and for good.
     outside: bool,
+    /// What is made has no name, and nothing writes to it.
+    fixed: bool,
 }
 
 impl<'p, 'a> Lower<'p, 'a> {
     fn new(program: &'p mut Program<'a>, module: usize, result: Type) -> Self {
-        Lower { program, module, result, scopes: Vec::new(), pending: Vec::new(), out: String::new(), numbers: 1000, loops: Vec::new(), within: Vec::new(), made: 0, outside: false }
+        Lower { program, module, result, scopes: Vec::new(), pending: Vec::new(), out: String::new(), numbers: 1000, loops: Vec::new(), within: Vec::new(), made: 0, outside: false, fixed: false }
     }
 
     fn refuse<T>(&mut self, span: Span, message: impl Into<String>, help: Option<&str>) -> Result<T> {
@@ -1964,11 +2025,7 @@ impl<'p, 'a> Lower<'p, 'a> {
         };
         match inner {
             ast::Expr::New(new) => {
-                let class = new.callee.as_ident().and_then(|name| match self.program.modules[self.module].types.get(&*name.sym) {
-                    Some(Type::Object(of)) => Some(*of),
-                    _ => None,
-                });
-                match class {
+                match self.class_of(new) {
                     Some(of) => self.object(new, of, c).map(Some),
                     None => self.array(new, c).map(Some),
                 }
@@ -1977,16 +2034,124 @@ impl<'p, 'a> Lower<'p, 'a> {
                 Some("bytes") => self.bytes(call, c).map(Some),
                 Some("objects") => self.objects(call, c).map(Some),
                 Some("shared") => self.shared(call, c).map(Some),
-                _ => Ok(None),
+                Some(_) => Ok(None),
+                None => self.part_of(call, c),
             },
+            ast::Expr::Array(list) => self.listed(list, c).map(Some),
+            // One more name for an array that is there.
+            ast::Expr::Ident(_) | ast::Expr::Member(_) | ast::Expr::TsNonNull(_) if !self.outside && !matches!(unwrapped(inner), ast::Expr::Call(_)) => {
+                let (array, code) = self.apart(|lower| lower.array_of(inner));
+                let array = array?.and_then(|local| if let Kind::Array(element) = local.kind { Some(Local { of: Some(Type::Array(element)), constant: true, ..local }) } else { None });
+                if array.is_some() {
+                    self.out.push_str(&code);
+                }
+                Ok(array)
+            }
             _ => Ok(None),
         }
+    }
+
+    /// `values.subarray(from, to)`, of which no element is copied. `None`: it is another call.
+    fn part_of(&mut self, call: &ast::CallExpr, c: &str) -> Result<Option<Local>> {
+        let Some(whole) = part_of(call) else { return Ok(None) };
+        let Some(Local { c: array, kind: Kind::Array(element), .. }) = self.array_of(whole)? else { return Ok(None) };
+        if let Element::Object(_) = element {
+            return self.refuse(call.span, "a part of a table is a new array, which needs a runtime", Some("take the table, and where the part begins and ends"));
+        }
+        if self.outside || call.args.len() > 2 {
+            return self.refuse(call.span, "a part of an array is made in a function, by where it begins and ends", None);
+        }
+        let values = self.arguments(&call.args)?;
+        let mut ends = Vec::with_capacity(2);
+        for (value, argument) in values.iter().zip(&call.args) {
+            ends.push(match value.kind {
+                Kind::Int(0, 0) => "0".to_owned(),
+                Kind::Int(..) => format!("v_whole_end({}, {array}_length)", value.code),
+                Kind::F64 => format!("v_part_end({}, {array}_length)", value.code),
+                _ => return self.refuse(argument.expr.span(), "this is not a number", None),
+            });
+        }
+        let from = ends.first().map_or("0", String::as_str);
+        let to = ends.get(1).cloned().unwrap_or_else(|| format!("{array}_length"));
+        let _ = writeln!(self.out, "const size_t {c}_from = {from}, {c}_to = {to};\n__typeof__(&{array}[0]) const {c} = {array} + {c}_from;\nconst size_t {c}_length = {c}_to > {c}_from ? {c}_to - {c}_from : 0;");
+        Ok(Some(Self::local(c.into(), Type::Array(element), true)))
+    }
+
+    /// `[new Point(), new Point()]`: a table of objects.
+    fn listed(&mut self, list: &ast::ArrayLit, c: &str) -> Result<Local> {
+        let mut all: Vec<(&ast::NewExpr, Of)> = Vec::with_capacity(list.elems.len());
+        for one in &list.elems {
+            let new = one.as_ref().filter(|one| one.spread.is_none()).and_then(|one| unwrapped(&one.expr).as_new());
+            let class = new.and_then(|new| self.class_of(new));
+            let (Some(new), Some(of)) = (new, class) else {
+                return self.refuse(list.span, "an array that grows needs a runtime", Some("say what it has: new Float64Array([1, 2, 3]), or [new Point(), new Point()]"));
+            };
+            if all.first().is_some_and(|(_, first)| *first != of) {
+                return self.refuse(new.span, "the objects of a table are all of one class", None);
+            }
+            all.push((new, of));
+        }
+        let Some(&(_, of)) = all.first() else {
+            return self.refuse(list.span, "an array that grows needs a runtime", Some("say what it has: new Float64Array([1, 2, 3]), or [new Point(), new Point()]"));
+        };
+        self.known(of, list.span)?;
+        self.table(of, all.len() as i64, c, list.span)?;
+        for (at, (new, _)) in all.into_iter().enumerate() {
+            self.constructed(new, of, &format!("&{c}[{at}]"))?;
+        }
+        Ok(Self::local(c.into(), Type::Array(Element::Object(of)), true))
+    }
+
+    /// The class of this program that `new` makes an object of.
+    fn class_of(&self, new: &ast::NewExpr) -> Option<Of> {
+        match self.program.modules[self.module].types.get(&*new.callee.as_ident()?.sym) {
+            Some(Type::Object(of)) => Some(*of),
+            _ => None,
+        }
+    }
+
+    /// Objects of `of`, one after another, as they are before a constructor.
+    fn table(&mut self, of: Of, size: i64, c: &str, span: Span) -> Result<()> {
+        let place = self.room(size.saturating_mul(self.program.classes[of.class].size), span)?;
+        let first = self.first(of, span)?;
+        // Zeros need no room in the program's file.
+        let first = if self.program.zeros(of) { "{0}".to_owned() } else { format!("{{[0 ... {}] = {first}}}", size - 1) };
+        self.program.sizes.insert(c.into(), size);
+        let _ = writeln!(self.out, "{place}{} {c}[{size}] = {first};\n{place}const size_t {c}_length = {size};", of.c);
+        Ok(())
+    }
+
+    /// What an object of `of` is at first.
+    fn first(&mut self, of: Of, span: Span) -> Result<String> {
+        let first = self.program.first(of);
+        if self.outside && !is_fixed(&first) {
+            return self.refuse(span, format!("what {} has at first is made by code, and nothing runs when a program starts", of.c), Some("write the values themselves in the class"));
+        }
+        Ok(first)
+    }
+
+    /// Runs the constructor of `of`, if it has one, for the object at `c`, as `new` says.
+    fn constructed(&mut self, new: &ast::NewExpr, of: Of, c: &str) -> Result<()> {
+        let arguments = new.args.as_deref().unwrap_or_default();
+        let Some(constructor) = self.program.classes[of.class].methods.get("constructor").copied() else {
+            return if arguments.is_empty() { Ok(()) } else { self.refuse(new.span, format!("{} has no constructor that takes this", of.c), None) };
+        };
+        if self.outside {
+            return self.refuse(new.span, "an object outside functions is one of a class without a constructor: nothing runs when a program starts", None);
+        }
+        let given = self.given(constructor, 1, arguments, of.c, new.span)?;
+        let made = &self.program.functions[constructor].c;
+        let _ = writeln!(self.out, "{made}({});", std::iter::once(c.to_owned()).chain(given).collect::<Vec<_>>().join(", "));
+        Ok(())
     }
 
     /// Room for `size` bytes more: on the stack, where there is not much, unless it is outside functions.
     fn room(&mut self, size: i64, span: Span) -> Result<&'static str> {
         if self.outside {
             return Ok("static ");
+        }
+        if self.fixed {
+            return Ok("static const ");
         }
         self.made = self.made.saturating_add(size);
         if self.made > STACK {
@@ -2012,11 +2177,34 @@ impl<'p, 'a> Lower<'p, 'a> {
         let Some(element) = new.callee.as_ident().and_then(|name| Element::of(&name.sym)) else {
             return self.refuse(new.span, "this is no class of this program, nor a typed array: it needs a runtime", None);
         };
-        let size = self.size(new.args.as_deref().and_then(|args| if let [size] = args { Some(size) } else { None }), new.span)?;
+        let (size, first) = self.filled(new, element)?;
+        self.fixed &= is_fixed(&first);
         let place = self.room(size.saturating_mul(element.size()), new.span)?;
         self.program.sizes.insert(c.into(), size);
-        let _ = writeln!(self.out, "{place}{} {c}[{size}] = {{0}};\n{place}const size_t {c}_length = {size};", element.c());
+        let _ = writeln!(self.out, "{place}{} {c}[{size}] = {first};\n{}const size_t {c}_length = {size};", element.c(), place.trim_end_matches("const "));
         Ok(Self::local(c.into(), Type::Array(element), true))
+    }
+
+    /// How many elements `new Float64Array(16)` or `new Float64Array([1, 2, 3])` has, and the C of what they are.
+    fn filled(&mut self, new: &ast::NewExpr, element: Element) -> Result<(i64, String)> {
+        let given = if let Some([given]) = new.args.as_deref() { Some(given) } else { None };
+        let Some(ast::Expr::Array(list)) = given.filter(|given| given.spread.is_none()).map(|given| unwrapped(&given.expr)) else {
+            return Ok((self.size(given, new.span)?, "{0}".into()));
+        };
+        let values: Option<Vec<ast::ExprOrSpread>> = list.elems.iter().cloned().collect();
+        let Some(values) = values.filter(|values| !values.is_empty()) else {
+            return self.refuse(list.span, "what an array has is said here for each element, of which there is one or more", Some("new Float64Array([1, 2, 3])"));
+        };
+        let made = self.arguments(&values)?;
+        let mut first = Vec::with_capacity(made.len());
+        for (value, said) in made.iter().zip(&values) {
+            let code = self.stored(element, value, said.expr.span())?;
+            if self.outside && !is_fixed(&code) {
+                return self.refuse(said.expr.span(), "this is made by code, and nothing runs when a program starts", Some("write the number itself"));
+            }
+            first.push(code);
+        }
+        Ok((first.len() as i64, format!("{{{}}}", first.join(", "))))
     }
 
     /// An array or an object that is a field of each object of a class.
@@ -2030,8 +2218,8 @@ impl<'p, 'a> Lower<'p, 'a> {
             return Ok(Field { name: name.into(), of: Type::Object(of), length: 0, first: self.program.first(of) });
         }
         let Some(element) = Element::of(&called) else { return self.refuse(new.span, "this needs a runtime", None) };
-        let size = self.size(new.args.as_deref().and_then(|args| if let [size] = args { Some(size) } else { None }), new.span)?;
-        Ok(Field { name: name.into(), of: Type::Array(element), length: size, first: "{0}".into() })
+        let (length, first) = self.filled(new, element)?;
+        Ok(Field { name: name.into(), of: Type::Array(element), length, first })
     }
 
     /// Whether the class was read: an object of one further down cannot be made.
@@ -2042,22 +2230,10 @@ impl<'p, 'a> Lower<'p, 'a> {
     /// `new Page(1)`.
     fn object(&mut self, new: &ast::NewExpr, of: Of, c: &str) -> Result<Local> {
         self.known(of, new.span)?;
-        let arguments = new.args.as_deref().unwrap_or_default();
-        let constructor = self.program.classes[of.class].methods.get("constructor").copied();
-        if constructor.is_some() && self.outside {
-            return self.refuse(new.span, "an object outside functions is one of a class without a constructor: nothing runs when a program starts", None);
-        }
-        let given = match constructor {
-            Some(constructor) => Some(self.given(constructor, 1, arguments, of.c, new.span)?),
-            None if arguments.is_empty() => None,
-            None => return self.refuse(new.span, format!("{} has no constructor that takes this", of.c), None),
-        };
         let place = self.room(self.program.classes[of.class].size, new.span)?;
-        let _ = writeln!(self.out, "{place}{} {c} = {};", of.c, self.program.first(of));
-        if let (Some(constructor), Some(given)) = (constructor, given) {
-            let made = &self.program.functions[constructor].c;
-            let _ = writeln!(self.out, "{made}({});", std::iter::once(format!("&{c}")).chain(given).collect::<Vec<_>>().join(", "));
-        }
+        let first = self.first(of, new.span)?;
+        let _ = writeln!(self.out, "{place}{} {c} = {first};", of.c);
+        self.constructed(new, of, &format!("&{c}"))?;
         Ok(Self::local(format!("(&{c})"), Type::Object(of), true))
     }
 
@@ -2072,13 +2248,7 @@ impl<'p, 'a> Lower<'p, 'a> {
             return self.refuse(call.span, "a table is of a class without a constructor", None);
         }
         let size = self.size(call.args.get(1), call.span)?;
-        let place = self.room(size.saturating_mul(self.program.classes[of.class].size), call.span)?;
-        // Zeros need no room in the program's file.
-        let first = self.program.first(of);
-        let zeros = self.program.zeros(of);
-        let first = if zeros { "{0}".to_owned() } else { format!("{{[0 ... {}] = {first}}}", size - 1) };
-        self.program.sizes.insert(c.into(), size);
-        let _ = writeln!(self.out, "{place}{} {c}[{size}] = {first};\n{place}const size_t {c}_length = {size};", of.c);
+        self.table(of, size, c, call.span)?;
         Ok(Self::local(c.into(), Type::Array(Element::Object(of)), true))
     }
 
@@ -2104,7 +2274,7 @@ impl<'p, 'a> Lower<'p, 'a> {
         let place = self.room(text.len() as i64, call.span)?;
         let bytes: Vec<String> = text.bytes().map(|byte| byte.to_string()).collect();
         self.program.sizes.insert(c.into(), text.len() as i64);
-        let _ = writeln!(self.out, "{place}uint8_t {c}[] = {{{}}};\n{place}const size_t {c}_length = {};", bytes.join(","), text.len());
+        let _ = writeln!(self.out, "{place}uint8_t {c}[] = {{{}}};\n{}const size_t {c}_length = {};", bytes.join(","), place.trim_end_matches("const "), text.len());
         Ok(Self::local(c.into(), Type::Array(Element::Whole(Whole::U8)), true))
     }
 
@@ -2212,8 +2382,14 @@ impl<'p, 'a> Lower<'p, 'a> {
             ast::Expr::Update(update) if is_it(&update.arg) => if update.op == ast::UpdateOp::PlusPlus { 1 } else { -1 },
             ast::Expr::Assign(assign) => {
                 let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(target)) = &assign.left else { return None };
-                let ast::Expr::Lit(ast::Lit::Num(by)) = &*assign.right else { return None };
-                let by = (by.value.fract() == 0.0 && by.value >= 1.0 && by.value <= 65536.0).then_some(by.value as i64)?;
+                // A number, or a const that is one.
+                let told = self.program.problems.len();
+                let (by, _) = self.apart(|lower| lower.expression(&assign.right));
+                self.program.problems.truncate(told);
+                let Kind::Int(by @ 1..=65536, same) = by.ok()?.kind else { return None };
+                if by != same {
+                    return None;
+                }
                 match assign.op {
                     _ if &*target.id.sym != name => return None,
                     ast::AssignOp::AddAssign => by,
@@ -2683,20 +2859,7 @@ impl<'p, 'a> Lower<'p, 'a> {
         let at = self.out.len();
         let value = value(self, before)?;
         let index = if self.out.len() > at { self.kept(index, at) } else { index };
-        let wide = element.whole().is_some_and(Whole::is_big);
-        if !(if wide { value.is_big() } else { value.is_number() }) {
-            let (message, help) = if wide { ("an element of this array is a bigint", "BigInt(...)") } else { ("an element of this array is a number", "Number(...)") };
-            return self.refuse(member.span, message, value.is_big().then_some(help).or(value.is_number().then_some(help)));
-        }
-        let stored = match element {
-            Element::F64 => value.float(),
-            Element::F32 => format!("(float)({})", value.float()),
-            // Its last 64 bits, as JavaScript keeps them there.
-            Element::Whole(whole) if whole.is_big() => format!("({})({})", whole.c(), value.code),
-            Element::Whole(whole) => format!("({})({})", whole.c(), value.word()),
-            Element::Clamped => format!("v_clamped({})", value.float()),
-            Element::Object(_) => unreachable!("it is refused above"),
-        };
+        let stored = self.stored(element, &value, member.span)?;
         if known {
             let _ = writeln!(self.out, "{}[{}] = {stored};", array.c, index.code);
         } else {
@@ -2705,11 +2868,36 @@ impl<'p, 'a> Lower<'p, 'a> {
         Ok(())
     }
 
+    /// The C of `value` as an element of an array.
+    fn stored(&mut self, element: Element, value: &Value, span: Span) -> Result<String> {
+        let wide = element.whole().is_some_and(Whole::is_big);
+        if !(if wide { value.is_big() } else { value.is_number() }) {
+            let (message, help) = if wide { ("an element of this array is a bigint", "BigInt(...)") } else { ("an element of this array is a number", "Number(...)") };
+            return self.refuse(span, message, value.is_big().then_some(help).or(value.is_number().then_some(help)));
+        }
+        Ok(match element {
+            Element::F64 => value.float(),
+            Element::F32 => format!("(float)({})", value.float()),
+            // Its last 64 bits, as JavaScript keeps them there.
+            Element::Whole(whole) if whole.is_big() => format!("({})({})", whole.c(), value.code),
+            Element::Whole(whole) => format!("({})({})", whole.c(), value.word()),
+            Element::Clamped => match value.kind {
+                Kind::Int(known, same) if known == same => format!("(uint8_t)({})", known.clamp(0, 255)),
+                _ => format!("v_clamped({})", value.float()),
+            },
+            Element::Object(_) => return self.refuse(span, "a table always has the same objects", None),
+        })
+    }
+
     /// The array that `expression` names.
     fn array_of(&mut self, expression: &ast::Expr) -> Result<Option<Local>> {
-        Ok(match expression {
+        Ok(match unwrapped(expression) {
             ast::Expr::Ident(name) => self.held(name)?,
-            ast::Expr::Member(inner) => match self.field(inner)? {
+            ast::Expr::Call(call) => {
+                let c = format!("t{}", self.number());
+                self.part_of(call, &c)?
+            }
+            ast::Expr::Member(inner) if !inner.prop.is_computed() => match self.field(inner)? {
                 // By a name of its own, as others have.
                 Some((code, Field { of: Type::Array(element), length, .. })) => {
                     let c = format!("{}_t{}", self.program.modules.len(), self.number());
@@ -2833,6 +3021,12 @@ impl<'p, 'a> Lower<'p, 'a> {
                 {
                     return Ok(literal(length as f64));
                 }
+                if let (ast::Expr::Call(call), Some("length")) = (unwrapped(&member.obj), member.prop.as_ident().map(|name| &*name.sym))
+                    && part_of(call).is_some()
+                    && let Some(Local { c, kind: Kind::Array(_), .. }) = self.array_of(&member.obj)?
+                {
+                    return Ok(Value::new(format!("(int64_t){c}_length"), Kind::Int(0, LONGEST)));
+                }
                 if let (ast::Expr::Ident(object), Some(name)) = (&*member.obj, member.prop.as_ident()) {
                     if let Some(local) = self.held(object)? {
                         if let (Kind::Array(_), "length") = (local.kind, &*name.sym) {
@@ -2856,6 +3050,9 @@ impl<'p, 'a> Lower<'p, 'a> {
                         return Ok(literal(known));
                     }
                 }
+                if self.outside {
+                    return self.refuse(member.span, "what this is can change while the program runs, and a const outside functions cannot", Some("write its value here, or read it in a function"));
+                }
                 if let Some((register, whole)) = self.registered(member)? {
                     let name = format!("t{}", self.number());
                     let _ = writeln!(self.out, "const {} {name} = {register};", whole.c());
@@ -2878,7 +3075,8 @@ impl<'p, 'a> Lower<'p, 'a> {
             ast::Expr::Arrow(_) | ast::Expr::Fn(_) => self.refuse(expression.span(), "a function in a function can outlive it, which needs a runtime", Some("put it beside this one")),
             ast::Expr::This(_) => Ok(self.objectish(expression)?.expect("it is refused where there is none")),
             ast::Expr::New(_) => self.refuse(expression.span(), "what is made has a name here", Some("const page = new Page()")),
-            ast::Expr::Object(_) | ast::Expr::Array(_) | ast::Expr::Class(_) => self.refuse(expression.span(), "an object that is not of a class needs a runtime", Some("say its fields in a class")),
+            ast::Expr::Array(_) => self.refuse(expression.span(), "an array that grows needs a runtime", Some("say what it has: new Float64Array([1, 2, 3])")),
+            ast::Expr::Object(_) | ast::Expr::Class(_) => self.refuse(expression.span(), "an object that is not of a class needs a runtime", Some("say its fields in a class")),
             ast::Expr::Await(_) | ast::Expr::Yield(_) => self.refuse(expression.span(), "waiting needs a runtime", None),
             _ => self.refuse(expression.span(), "this needs a runtime", None),
         }
@@ -3244,13 +3442,37 @@ impl<'p, 'a> Lower<'p, 'a> {
 
     /// Values in their order, each kept when a later one does something.
     fn arguments(&mut self, arguments: &[ast::ExprOrSpread]) -> Result<Vec<Value>> {
+        self.each(arguments, |lower, _, argument| lower.expression(argument))
+    }
+
+    /// What is given to a function that says which of them it `writes` to: it can be made there, without a name.
+    fn passed(&mut self, argument: &ast::Expr, writes: bool) -> Result<Value> {
+        let c = format!("t{}", self.number());
+        // An object is one that the function can change.
+        let fixed = !writes
+            && match unwrapped(argument) {
+                ast::Expr::New(new) => self.class_of(new).is_none(),
+                ast::Expr::Call(call) => self.native_name(call) == Some("bytes"),
+                _ => false,
+            };
+        let around = std::mem::replace(&mut self.fixed, fixed);
+        let made = self.made_here(unwrapped(argument), &c);
+        self.fixed = around;
+        match made? {
+            Some(local) => Ok(Value::new(local.c, local.kind)),
+            None => self.expression(argument),
+        }
+    }
+
+    /// The values of `arguments`, of which the first is made first, by `value`.
+    fn each(&mut self, arguments: &[ast::ExprOrSpread], value: impl Fn(&mut Self, usize, &ast::Expr) -> Result<Value>) -> Result<Vec<Value>> {
         let mut values: Vec<(Value, usize)> = Vec::with_capacity(arguments.len());
-        for argument in arguments {
+        for (at, argument) in arguments.iter().enumerate() {
             if let Some(spread) = argument.spread {
                 return self.refuse(spread, "arguments of a number that is not known need a runtime", None);
             }
             let before = self.out.len();
-            let value = self.expression(&argument.expr)?;
+            let value = value(self, at, &argument.expr)?;
             if self.out.len() > before {
                 let mut at = before;
                 for (earlier, _) in &mut values {
@@ -3325,7 +3547,8 @@ impl<'p, 'a> Lower<'p, 'a> {
         if types.len() != arguments.len() {
             return self.refuse(span, format!("{name} takes {} arguments, and is given {}", types.len(), arguments.len()), None);
         }
-        let values = self.arguments(arguments)?;
+        let writes = self.program.functions[function].writes.clone();
+        let values = self.each(arguments, |lower, at, argument| lower.passed(argument, writes.contains(&(at + own))))?;
         let mut given = Vec::with_capacity(values.len());
         for ((value, of), argument) in values.iter().zip(types).zip(arguments) {
             given.push(match (of, value.kind) {
@@ -3563,13 +3786,16 @@ static double v_rest(double a, double b) {
 "#),
     ("v_mod", r#"/* Most numbers are whole, for which a division of integers is many times quicker. */
 V_INLINE double v_mod(double a, double b) {
-  if (a > 0 && a < 9007199254740992.0 && b > 0 && b < 9007199254740992.0 && (double)(int64_t)a == a && (double)(int64_t)b == b)
-    return (double)((int64_t)a % (int64_t)b);
+  const double left = __builtin_fabs(a), by = __builtin_fabs(b);
+  if (left < 9007199254740992.0 && by > 0 && by < 9007199254740992.0 && (double)(int64_t)left == left && (double)(int64_t)by == by)
+    return __builtin_copysign((double)((int64_t)left % (int64_t)by), a);
   return v_rest(a, b);
 }
 "#),
     ("v_min", "V_INLINE double v_min(double a, double b) { return a < b ? a : b < a ? b : a == b ? (__builtin_signbit(a) ? a : b) : v_nan; }\n"),
     ("v_max", "V_INLINE double v_max(double a, double b) { return a > b ? a : b > a ? b : a == b ? (__builtin_signbit(a) ? b : a) : v_nan; }\n"),
+    ("v_whole_end", "/* Where a part of an array begins or ends: below 0 it is counted from the end. */\nV_INLINE size_t v_whole_end(int64_t at, size_t length) {\n  if (at < 0) at = at + (int64_t)length > 0 ? at + (int64_t)length : 0;\n  return (uint64_t)at < length ? (size_t)at : length;\n}\n"),
+    ("v_part_end", "V_INLINE size_t v_part_end(double at, size_t length) {\n  at = at == at ? v_trunc(at) : 0;\n  if (at < 0) at = at + (double)length > 0 ? at + (double)length : 0;\n  return at < (double)length ? (size_t)at : length;\n}\n"),
     ("v_whole_min", "V_INLINE int64_t v_whole_min(int64_t a, int64_t b) { return a < b ? a : b; }\n"),
     ("v_whole_max", "V_INLINE int64_t v_whole_max(int64_t a, int64_t b) { return a > b ? a : b; }\n"),
     ("v_whole_rest", "V_INLINE int64_t v_whole_rest(int64_t a, int64_t b) { return b ? a % b : 0; }\n"),
