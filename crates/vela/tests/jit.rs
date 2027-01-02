@@ -266,6 +266,8 @@ fn random_programs_give_what_node_gives() {
         ("tests/fixtures/jit_text.cjs", include_str!("fixtures/jit_text.txt")),
         ("tests/fixtures/jit_stays.cjs", include_str!("fixtures/jit_stays.txt")),
         ("tests/fixtures/jit_rests.cjs", include_str!("fixtures/jit_rests.txt")),
+        ("tests/fixtures/jit_inside.cjs", include_str!("fixtures/jit_inside.txt")),
+        ("tests/fixtures/jit_names.cjs", include_str!("fixtures/jit_names.txt")),
     ];
     for (fixture, expected) in fixtures {
         // Programs of functions do more each.
@@ -286,26 +288,48 @@ fn random_programs_give_what_node_gives() {
     }
 }
 
+/// In a plain run, where nothing is guessed wrongly for tests: what a function knows after a call made in one that is
+/// put in its place. The expected output is Node's.
+#[cfg(all(feature = "cli", feature = "node"))]
+#[test]
+fn a_call_from_inside_changes_what_is_known() {
+    let mut seen = String::new();
+    for args in [&["jit_stale.cjs", "reads", "1000000"][..], &["jit_stale.cjs", "writes", "1000000"], &["jit_stale.cjs", "method", "1000000"], &["jit_after_inside.cjs", "3000000"]] {
+        let mut vela = std::process::Command::new(env!("CARGO_BIN_EXE_vela"));
+        let output = vela.current_dir("tests/fixtures").args(args).env("VELA_ERRORS", "node").output().unwrap();
+        seen += &String::from_utf8_lossy(&output.stdout);
+    }
+    assert_eq!(seen, include_str!("fixtures/jit_stale.txt"));
+}
+
 /// A function that writes is done where it is called: the depth runs out and so do the steps at the
 /// same place as with the call, with the same written.
 #[test]
 fn calls_done_in_place_count_as_calls() {
-    let program = "class C { n = 0; m = 0; add(v) { this.n++; const r = this.twice(v); this.m++; return r; } twice(v) { this.n++; return v + v; } }
+    // The second makes a call from in there, which stays one.
+    for twice in ["twice(v) { this.n++; return v + v; }", "twice(v) { this.n++; const r = this.keep(v); this.n++; return r + v; } keep(v) { try { this.m++; } finally { this.n++; } return v; }"] {
+        in_place_counts(twice);
+    }
+}
+
+fn in_place_counts(twice: &str) {
+    let program = "class C { n = 0; m = 0; add(v) { this.n++; const r = this.twice(v); this.m++; return r; } TWICE }
         const c = new C();
         function run(k) { return c.add(k); }
         function down(d) { return d === 0 ? run(1) : down(d - 1) + run(2) - 4; }
         for (let i = 0; i < 20000; i++) run(i);
         let seen = '';
         for (let d = 50; d < 70; d++) { c.n = 0; c.m = 0; try { seen += down(d); } catch (e) { seen += e.constructor.name; } seen += ':' + c.n + ',' + c.m + ' '; }
-        seen";
+        seen"
+        .replace("TWICE", twice);
     for call_depth in 50..70 {
         let limits = Limits { call_depth, ..Limits::default() };
-        let [off, _, always] = ALL.map(|jit| run(jit, program, limits).0);
+        let [off, _, always] = ALL.map(|jit| run(jit, &program, limits).0);
         assert_eq!(off, always, "{call_depth} calls");
     }
     let program = |calls: u32| {
         format!(
-            "class C {{ n = 0; add(v) {{ this.n++; const r = this.twice(v); this.n++; return r; }} twice(v) {{ this.n++; return Math.max(v, 0) + Math.abs(v); }} }}
+            "class C {{ n = 0; m = 0; add(v) {{ this.n++; const r = this.maths(v) + this.twice(v); this.n++; return r; }} maths(v) {{ this.n++; return Math.max(v, 0) + Math.abs(v); }} {twice} }}
             const c = new C();
             function run(k) {{ return c.add(k); }}
             let s = 0; for (let i = 0; i < {calls}; i++) {{ s += run(i); if (i % 3 === 0) s += run(i); }} s + c.n"

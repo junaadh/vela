@@ -518,6 +518,10 @@ impl Lower<'_> {
                 }
             },
             Variable::Captured(slot) => {
+                if let Some(cell) = self.cell_in(slot) {
+                    let cells = self.field_of_context(offset_of!(Context, cells));
+                    return self.b.ins().iadd_imm_s(cells, i64::from(cell) * 8);
+                }
                 let value = self.get(slot);
                 let value = self.boxed(value);
                 if self.is_capture(slot) {

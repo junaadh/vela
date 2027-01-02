@@ -1,0 +1,3 @@
+one: Object.add one 40
+two: boom Pile.add two 40
+three: boom Pile.add two three 40

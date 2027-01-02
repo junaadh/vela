@@ -88,7 +88,8 @@ pub struct Inline {
     pub params: u32,
     pub cleared: u32,
     pub slots: u32,
-    /// As [Region::steps] and [Region::labels], with the caller's [Region::globals].
+    /// As [Region::steps] and [Region::labels], with the outermost function's [Region::globals],
+    /// [Region::sites] and [Region::values].
     pub steps: Vec<Step>,
     pub labels: Vec<(i32, u32)>,
     /// As [Region::lists].
@@ -107,6 +108,9 @@ pub struct Guesses {
     pub steps: Vec<Guess>,
     pub inlines: Vec<Inline>,
     pub directs: Vec<Straight>,
+    /// For tests: code of a function put in its caller that takes each call on a `this` which stays
+    /// for a construction, and leaves there.
+    pub constructs: bool,
 }
 
 /// How often a function with code is met before the second compiler is asked for it: its code
@@ -120,9 +124,11 @@ const HOT_A_STEP: u32 = 16;
 const CALLED: u32 = 8;
 const ENTRY: u32 = 2;
 const KEPT: u32 = 3;
-/// The most steps of a function that is put where it is called, and how deep that goes.
+/// The most steps of a function that is put where it is called, how deep that goes, and the most that
+/// all of those in one function have.
 const SMALL: usize = 40;
 const DEEP: u32 = 3;
+const ROOM: usize = 240;
 /// How often a guess at an instruction fails before the code is made again without it.
 const GUESSES: u8 = 3;
 /// How often it is made.
@@ -154,10 +160,36 @@ pub(super) struct Hot {
 /// A walk through a function with an example.
 struct Walk<'a> {
     wrong: bool,
-    /// How many calls it is in.
-    depth: u32,
-    /// What functions put in others load, which goes after the outermost's [Region::globals].
-    globals: &'a mut Vec<u32>,
+    /// See [Guesses::constructs].
+    constructs: bool,
+    /// The functions it is in, by where they begin: none is put in itself.
+    within: &'a [u32],
+    /// What functions put in others name, which goes after the outermost's.
+    names: &'a mut Named,
+    /// How many steps the outermost may still get.
+    room: &'a mut usize,
+}
+
+/// [Region::globals], [Region::sites] and [Region::values].
+#[derive(Clone)]
+struct Named {
+    globals: Vec<u32>,
+    sites: Vec<u32>,
+    values: Vec<u64>,
+}
+
+impl Named {
+    fn of(region: &Region) -> Self {
+        Self { globals: region.globals.clone(), sites: region.sites.clone(), values: region.values.clone() }
+    }
+
+    /// Puts what `steps` and `inlines` name by `own` after these, and has them name it there.
+    fn take(&mut self, own: Self, steps: &mut [Step], inlines: &mut [Inline]) {
+        rebase(steps, inlines, [self.globals.len(), self.sites.len(), self.values.len()].map(|len| len as u32));
+        self.globals.extend(own.globals);
+        self.sites.extend(own.sites);
+        self.values.extend(own.values);
+    }
 }
 
 /// The step with its slots moved up by `by`, when it is one that a function put where it is
@@ -202,6 +234,7 @@ pub fn moved(op: Op, by: u16) -> Option<Op> {
                 Callee::Known(at) => Callee::Known(at),
                 Callee::Slot(at) => Callee::Slot(slot(at)),
                 Callee::Method { object, site, like } => Callee::Method { object: slot(object), site, like },
+                Callee::On { callee, this, like } => Callee::On { callee: slot(callee), this: slot(this), like },
                 _ => return None,
             };
             Op::Call { dst: slot(dst), callee, args, count, spread: false }
@@ -219,15 +252,19 @@ struct Example {
     this: Option<Val>,
 }
 
-/// Moves what these load up by `base`.
-fn rebase(steps: &mut [Step], inlines: &mut [Inline], base: u32) {
+/// Moves the globals, sites and values that these name up by so many.
+fn rebase(steps: &mut [Step], inlines: &mut [Inline], by: [u32; 3]) {
+    let [globals, sites, values] = by;
     for step in steps {
-        if let Op::Load { from: Variable::Global(at), .. } | Op::Store { to: Variable::Global(at), .. } = &mut step.op {
-            *at += base;
+        match &mut step.op {
+            Op::Load { from: Variable::Global(at), .. } | Op::Store { to: Variable::Global(at), .. } => *at += globals,
+            Op::Property { site, .. } | Op::SetProperty { site, .. } | Op::Length { site, .. } | Op::Call { callee: Callee::Method { site, .. }, .. } => *site += sites,
+            Op::Call { callee: Callee::Known(at), .. } => *at += values,
+            _ => {}
         }
     }
     for inline in inlines {
-        rebase(&mut inline.steps, &mut inline.guesses.inlines, base);
+        rebase(&mut inline.steps, &mut inline.guesses.inlines, by);
     }
 }
 
@@ -387,17 +424,19 @@ impl Vm {
         let declined = |pc: usize| Some(functions.state.borrow().declined.contains_key(&(pc as u32)));
         let Some(mut region) = Region::of_function(program, &self.sites, example.info, declined).filter(|region| region.steps.len() <= LONGEST) else { return };
         let Some(always) = self.tier.as_ref().map(|tier| tier.when == When::Always) else { return };
-        let wrong = {
+        let (wrong, constructs) = {
             let mut state = functions.state.borrow_mut();
             let hot = state.hot.entry(entry).or_default();
             // For tests: code that leaves where it guessed.
             hot.wrong = always && (hot.made + entry) % 3 == 0;
+            let constructs = always && (hot.made + entry) % 3 == 1;
             hot.made += 1;
-            hot.wrong
+            (hot.wrong, constructs)
         };
         // Its own, then those of what is put in it.
-        let mut globals = region.globals.clone();
-        let guesses = self.guesses(program, &region, &example, Walk { wrong, depth: 0, globals: &mut globals });
+        let mut names = Named::of(&region);
+        let mut room = ROOM;
+        let guesses = self.guesses(program, &region, &example, Walk { wrong, constructs, within: &[entry], names: &mut names, room: &mut room });
         // What is known saves a little each time, and a call that is done here much. One that stays
         // costs more than in wide code, which has everything in the frame already, as does coming in.
         let (gains, costs) = region.steps.iter().zip(&guesses.0.steps).fold((0, ENTRY), |(gains, costs), (step, guess)| match step.op {
@@ -418,7 +457,7 @@ impl Vm {
         // place built in, and a chunk in [Heap::captured] moves only by being freed.
         let closures = guesses.0.directs.iter().filter(|direct| direct.identity != 0 && direct.callee != bits::HOLE).map(|direct| Val::from_raw(direct.callee));
         self.heap.held.extend(closures);
-        region.globals = globals;
+        (region.globals, region.sites, region.values) = (names.globals, names.sites, names.values);
         region.guesses = Some(Box::new(guesses.0));
         let Some(tier) = &mut self.tier else { return };
         tier.compiler.ask(Asked { program: functions.id(), entry }, region, always);
@@ -427,7 +466,8 @@ impl Vm {
     /// Goes through the function with the example's values, which has no effect, and notes what
     /// is met.
     fn guesses(&mut self, program: &Program, region: &Region, example: &Example, walk: Walk) -> (Guesses, Option<Val>) {
-        let Walk { wrong, depth, globals } = walk;
+        let Walk { wrong, constructs, within, names, room } = walk;
+        let depth = within.len() as u32 - 1;
         let missed = |pc: usize| program.natives.functions.state.borrow().missed.get(&(pc as u32)).map_or(0, |&(_, level)| level);
         let mut inlines = Vec::new();
         let mut directs = Vec::new();
@@ -477,7 +517,7 @@ impl Vm {
                         }
                     }
                 }
-                Op::Call { callee, args, count, spread: false, .. } if depth < DEEP && here == 0 => {
+                Op::Call { callee, args, count, spread: false, .. } if here == 0 => {
                     let (method, called, this) = match callee {
                         Callee::Method { object, site, .. } => {
                             let object = value(&seen, object);
@@ -490,29 +530,29 @@ impl Vm {
                             (found.map(|(found, _)| found), found.map(|(_, called)| called), object)
                         }
                         Callee::Slot(slot) => (None, value(&seen, slot), Some(Val::UNDEFINED)),
+                        Callee::On { callee, this, .. } => (None, value(&seen, callee), value(&seen, this)),
                         Callee::Known(at) => (None, region.values.get(at as usize).map(|&bits| Val::from_raw(bits)), Some(Val::UNDEFINED)),
                         _ => (None, None, None),
                     };
                     let given = region.lists.get(args as usize..args as usize + usize::from(count)).unwrap_or_default();
                     let given: Vec<Option<Val>> = given.iter().map(|&slot| value(&seen, slot)).collect();
                     let like = called.and_then(|called| self.like_of(called)).filter(|&like| {
-                        like != Like::Push && !like.of_string() && !like.of_view() && like.takes(count.into()) && given.iter().all(|value| value.is_some_and(|value| hint(value).is_some_and(|hint| hint != Hint::Bool)))
+                        like != Like::Push && !like.of_string() && !like.of_view() && like.takes(count.into()) && !matches!(callee, Callee::On { .. }) && given.iter().all(|value| value.is_some_and(|value| hint(value).is_some_and(|hint| hint != Hint::Bool)))
                     });
                     if like.is_some() {
                         guess.like = like;
                         guess.found = method;
                         gives = Some(Val::num(0.5));
                     }
-                    let walk = Walk { wrong, depth: depth + 1, globals: &mut *globals };
-                    let inline = called.filter(|_| like.is_none()).and_then(|called| self.inline(program, called, method, this, &given, walk));
+                    let walk = Walk { wrong, constructs, within, names: &mut *names, room: &mut *room };
+                    let inline = called.filter(|_| like.is_none() && depth < DEEP).and_then(|called| self.inline(program, called, method, this, &given, walk));
                     if let Some((inline, gave)) = inline {
                         gives = gave;
                         guess.result = gave.and_then(hint);
                         guess.inline = Some(inlines.len() as u32);
                         inlines.push(inline);
                     }
-                    // Only the outermost function's own calls can stay calls.
-                    if depth == 0 && like.is_none() && guess.inline.is_none() {
+                    if like.is_none() && guess.inline.is_none() {
                         guess.direct = called.and_then(|called| self.direct_of(program, called, method)).map(|mut direct| {
                             // For tests: one that is never the one called. No call's callee is a
                             // hole, while other bits close to these may be another function's.
@@ -556,7 +596,8 @@ impl Vm {
                     let object = value(&seen, object);
                     let found = site.and_then(|site| self.cache_of(site.ic, object, read));
                     if let Some((ic, value)) = found {
-                        gives = value;
+                        // Of an object that is not known, what its prototype has for all.
+                        gives = value.or_else(|| self.heap.inherited_cached(ic).filter(|_| read));
                         if here == 0 {
                             let shape = if wrong { u32::MAX >> 1 } else { ic.shape };
                             guess.found = Some(Found { shape, ..place_of(ic) });
@@ -594,14 +635,20 @@ impl Vm {
                 _ => {}
             }
             guess.result = spoil(after(guess.result, next));
-            if let Some(dst) = step.op.dst()
-                && let Some(slot) = seen.get_mut(usize::from(dst))
-            {
-                *slot = gives;
+            // A call's too, and nothing when what it gives is not known.
+            let written = match step.op {
+                Op::Call { dst, .. } => [Some(dst), None, None],
+                Op::New { dst, result, made, .. } => [Some(dst), Some(result), Some(made)],
+                op => [op.dst(), None, None],
+            };
+            for dst in written.into_iter().flatten() {
+                if let Some(slot) = seen.get_mut(usize::from(dst)) {
+                    *slot = gives;
+                }
             }
             steps.push(guess);
         }
-        (Guesses { world: self.heap.world(), params, steps, inlines, directs }, returns)
+        (Guesses { world: self.heap.world(), params, steps, inlines, directs, constructs: constructs && depth > 0 }, returns)
     }
 
     /// The function `called` as one whose code a call goes to itself, if it is a plain one.
@@ -632,7 +679,10 @@ impl Vm {
         }
         let functions = &program.natives.functions;
         let declined = |pc: usize| Some(functions.state.borrow().declined.contains_key(&(pc as u32)));
-        let region = Region::of_function(program, &self.sites, info, declined).filter(|region| region.steps.len() <= SMALL)?;
+        if walk.within.contains(&info.entry) {
+            return None;
+        }
+        let region = Region::of_function(program, &self.sites, info, declined).filter(|region| region.steps.len() <= (*walk.room).min(SMALL))?;
         // Forward only, and on `this` only as it is given: an object is the same in any mode.
         let object = this.is_some_and(|this| this.as_object().is_some());
         let fits = |step: &Step| moved(step.op, 0).is_some() && step.op.targets().all(|to| to > step.from) && (object || method.is_some() || !matches!(step.op, Op::This { .. }));
@@ -647,34 +697,31 @@ impl Vm {
         }
         let cells: Vec<u64> = captures.iter().map(|cell| cell.raw_bits()).collect();
         let example = Example { info, args, this, captures };
-        let (wrong, depth) = (walk.wrong, walk.depth);
-        // What it and what is put in it load, its own first.
-        let mut own = Vec::new();
-        own.extend_from_slice(&region.globals);
-        let (mut guesses, returns) = self.guesses(program, &region, &example, Walk { wrong, depth, globals: &mut own });
-        let writes = region.steps.iter().zip(&guesses.steps).any(|(step, guess)| {
-            matches!(step.op, Op::Store { .. } | Op::SetProperty { .. } | Op::SetElement { .. }) || guess.inline.is_some_and(|at| guesses.inlines[at as usize].writes)
+        let (wrong, constructs, depth) = (walk.wrong, walk.constructs, walk.within.len());
+        let within: Vec<u32> = walk.within.iter().copied().chain([info.entry]).collect();
+        // What it and what is put in it name, its own first.
+        let mut own = Named::of(&region);
+        let mut room = *walk.room - region.steps.len();
+        let (mut guesses, returns) = self.guesses(program, &region, &example, Walk { wrong, constructs, within: &within, names: &mut own, room: &mut room });
+        let writes = region.steps.iter().zip(&guesses.steps).any(|(step, guess)| match step.op {
+            Op::Store { .. } | Op::SetProperty { .. } | Op::SetElement { .. } => true,
+            // What is called may.
+            Op::Call { .. } => guess.like.is_none() && guess.inline.is_none_or(|at| guesses.inlines[at as usize].writes),
+            _ => false,
         });
-        // Where it reads, writes or calls, it has to be known what: there is nothing else to do it by.
+        // There is no code here for arithmetic of other values than numbers: past a write, it leaves
+        // inside the function.
         let known = |(step, guess): (&Step, &Guess)| match step.op {
-            // Unless it was never got to with the example, as on a branch not taken: the code
-            // leaves there, and one that does so often is not put here again.
-            Op::Property { .. } | Op::SetProperty { .. } => guess.found.is_some() || functions.state.borrow().missed.get(&info.entry.wrapping_add_signed(step.from)).is_none(),
-            Op::Element { .. } | Op::SetElement { .. } | Op::Length { .. } => guess.plain,
-            // Past a write, a step for which there is no code here leaves inside the function.
             Op::Arith { .. } | Op::Bitwise { .. } => !writes || guess.operands.is_some(),
-            // Nor has it the values of [Region::values].
-            Op::Call { callee: Callee::Known(_), .. } => false,
-            Op::Call { .. } => guess.inline.is_some() || guess.like.is_some(),
             _ => true,
         };
         if !region.steps.iter().zip(&guesses.steps).all(known) {
             return None;
         }
         let mut steps = region.steps.clone();
-        // Where the outermost has what is loaded.
-        rebase(&mut steps, &mut guesses.inlines, walk.globals.len() as u32);
-        walk.globals.extend(own);
+        // Where the outermost has what is named.
+        walk.names.take(own, &mut steps, &mut guesses.inlines);
+        *walk.room = room;
         // For tests: one that is never the one called, as no call's callee is a hole.
         let callee = if wrong && depth % 2 == 1 { bits::HOLE } else { called.raw_bits() };
         // One that has left often where it was put is not put there again.
@@ -687,6 +734,8 @@ impl Vm {
         if rec.is_some() {
             self.heap.held.push(called);
         }
+        let closures = guesses.directs.iter().filter(|direct| direct.identity != 0 && direct.callee != bits::HOLE).map(|direct| Val::from_raw(direct.callee));
+        self.heap.held.extend(closures);
         Some((Inline { callee, entry: info.entry, identity, writes, method, captures: cells, params: info.params, cleared: info.cleared, slots: info.frame, steps, labels: region.labels, lists: region.lists, guesses }, returns))
     }
 
