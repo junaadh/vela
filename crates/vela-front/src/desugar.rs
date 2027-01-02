@@ -1368,8 +1368,9 @@ fn hoist_parameter_functions(statements: &mut Vec<ast::Stmt>, names: &[String]) 
         .filter_map(|statement| {
             let ast::Stmt::Decl(ast::Decl::Fn(ast::FnDecl { ident, function, .. })) = statement else { return None };
             let span = function.span;
-            let left = ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(ast::BindingIdent::from(ident.clone())));
-            let right = Box::new(ast::Expr::Fn(ast::FnExpr { ident: Some(ident), function }));
+            let left = ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(ast::BindingIdent::from(ident)));
+            // Without a name of its own, which would hide the parameter in it: the assignment gives it that.
+            let right = Box::new(ast::Expr::Fn(ast::FnExpr { ident: None, function }));
             let expr = Box::new(ast::Expr::Assign(ast::AssignExpr { span, op: ast::AssignOp::Assign, left, right }));
             Some(ast::Stmt::Expr(ast::ExprStmt { span, expr }))
         })

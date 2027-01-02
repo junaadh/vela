@@ -256,6 +256,7 @@ fn arguments_objects_are_bound_as_declared() {
     agree_with_file("arguments_binding.cjs");
     agree_with_file("arguments_mapped_pattern.cjs");
     agree_with_file("arguments_mapped_function.cjs");
+    agree_with_file("arguments_own_name.cjs");
 }
 
 #[test]
