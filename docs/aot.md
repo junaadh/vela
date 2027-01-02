@@ -160,12 +160,14 @@ What makes the three work together in a first run, where most of what code calls
 - **Entries rest** (`Functions::rest`). The way into code and back costs as much as tens of instructions, and code leaves
   at each call of a function that has none: parsing with TypeScript went in 660,000 times in the first round, for three
   steps each. An entry that took fewer than 8 steps each of 8 times is the interpreter's for 2^18 steps, and twice as
-  long each time after, and what it left for is compiled. Calls from code to code are as before. It goes in 13,000 to
+  long each time after up to 2^22, and what it left for is compiled. Calls from code to code are as before. It goes in 13,000 to
   60,000 times now.
 - **Up to three threads compile**, where the machine has six processors or more: another one starts when four functions
-  wait for each there is. The first round took 185 ms before these two, and the second 63 and now 55.
-- The first round of Prettier is still slower than without the JIT, by a third, and that of PostCSS by 7%. Why is not
-  known.
+  wait for each there is, and a function goes to the one with the fewest steps to compile, as some take 40 ms. It is no
+  more processor time than with one. The first round took 185 ms before these two, and the second 63 and now 55.
+- The first round of Prettier takes 266 ms with the JIT and 257 without (median of 13 on a quiet machine, the second
+  169 and 231), but 348 and 280 while other programs were busy: the threads that compile take the four fast processors from
+  the one that runs the program.
 
 ## Not there yet
 

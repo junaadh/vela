@@ -28,8 +28,10 @@ const WAIT: usize = 4;
 
 struct Thread {
     asks: Sender<Ask>,
-    /// How many it was asked for and has not given.
+    /// How many it was asked for and has not given, and how many steps those have: some take as long as a
+    /// hundred others.
     waiting: usize,
+    steps: usize,
 }
 
 pub(crate) struct Worker {
@@ -93,7 +95,7 @@ impl Worker {
         };
         std::thread::Builder::new().name("vela-jit".into()).spawn(work).ok()?;
         let most = std::thread::available_parallelism().map_or(1, |all| all.get() / 2).clamp(1, THREADS);
-        Some(Self { threads: vec![Thread { asks, waiting: 0 }], most, give, gives, stubs, made: Vec::new(), keeper })
+        Some(Self { threads: vec![Thread { asks, waiting: 0, steps: 0 }], most, give, gives, stubs, made: Vec::new(), keeper })
     }
 
     /// One more thread, which only compiles.
@@ -117,7 +119,7 @@ impl Worker {
             }
         };
         std::thread::Builder::new().name("vela-jit".into()).spawn(work).ok()?;
-        self.threads.push(Thread { asks, waiting: 0 });
+        self.threads.push(Thread { asks, waiting: 0, steps: 0 });
         Some(())
     }
 
@@ -125,9 +127,11 @@ impl Worker {
         if self.threads.len() < self.most && self.threads.iter().all(|thread| thread.waiting >= WAIT) && self.add().is_none() {
             self.most = self.threads.len();
         }
-        let Some(thread) = self.threads.iter_mut().min_by_key(|thread| thread.waiting) else { return };
+        let Some(thread) = self.threads.iter_mut().min_by_key(|thread| thread.steps) else { return };
+        let steps = region.steps.len();
         if thread.asks.send(Ask::Make(Box::new((asked, region)))).is_ok() {
             thread.waiting += 1;
+            thread.steps += steps;
         }
     }
 
@@ -141,7 +145,9 @@ impl Worker {
         loop {
             match self.gives.try_recv() {
                 Ok(made) => {
-                    self.threads[made.0].waiting -= 1;
+                    let thread = &mut self.threads[made.0];
+                    thread.waiting -= 1;
+                    thread.steps -= made.2.steps.len();
                     self.made.push(made);
                 }
                 // This has a way to give itself, so it is never that all are gone.

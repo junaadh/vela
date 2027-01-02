@@ -59,9 +59,10 @@ const REMADE: u32 = 6;
 const LOOKED_AT: usize = 1 << 12;
 const TRIED: u32 = 8;
 const EARNS: u64 = 8;
-/// How many steps an entry rests that was not, and how often that is twice as long.
+/// How many steps an entry rests that was not, and how often that is twice as long: to some 50 ms, which the few
+/// times that it is tried are nothing beside.
 const RESTS: u64 = 1 << 18;
-const LONGEST: u32 = 10;
+const LONGEST: u32 = 4;
 /// The most entries of a program.
 const ENTRIES: usize = 1 << 20;
 
@@ -3045,4 +3046,51 @@ pub mod layout_of_calls {
         TARGETS, TARGET, TARGET_CALLEE, TARGET_IDENTITY, TARGET_ENTRY, TARGET_CAPTURES, TARGET_FRAME, FRAME, FRAME_CLOSURE, FRAME_RETURN, FRAME_BASE,
         FRAME_TOP, FRAME_DST, FRAME_REALM, CHAIN, CHAIN_COUNT,
     ];
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn is_entry(cell: &Cell<Insn>) -> Option<u32> {
+        if let Insn::Loop { at } = cell.get() { Some(at) } else { None }
+    }
+
+    /// An entry that rests is back after that, unless its code is gone, or was made again with an entry of its own.
+    #[test]
+    fn an_entry_that_rests_comes_back_to_the_code_there_is() {
+        let functions = Functions::default();
+        let code: Vec<Cell<Insn>> = (0..4).map(|slot| Cell::new(Insn::Return { src: slot })).collect();
+        let original = |at: usize| matches!(code[at].get(), Insn::Return { src } if src as usize == at);
+        let ways = functions.ways.get_or_init(|| no_ways(code.len())).as_ref().unwrap();
+        for (cell, way) in code.iter().zip(ways) {
+            assert!(functions.patch(cell, 0));
+            way.set(Way { code: 1, constants: std::ptr::null() });
+        }
+        let entries: Vec<_> = code.iter().map(is_entry).collect();
+        let left = 1 << 40;
+        (0..3).for_each(|at| functions.rest(&code, at, left));
+        assert!((0..3).all(original) && is_entry(&code[3]) == entries[3]);
+        // The code of the second is gone, and that of the third made again.
+        ways[1].set(NOWHERE);
+        assert!(functions.patch(&code[2], 0));
+        let again = is_entry(&code[2]);
+        assert!(again.is_some() && again != entries[2]);
+
+        functions.wake(&code, left - RESTS + 1);
+        assert!(original(0), "not yet");
+        assert!(functions.wakes.get() == left - RESTS);
+        functions.wake(&code, left - RESTS);
+        assert_eq!(is_entry(&code[0]), entries[0]);
+        assert!(original(1) && is_entry(&code[2]) == again);
+        assert_eq!(functions.wakes.get(), 0);
+
+        // The next time it is twice as long, and never longer than the longest.
+        for times in [1, 2, 3, 4, 4, 4] {
+            functions.rest(&code, 0, left);
+            assert_eq!(functions.wakes.get(), left - (RESTS << times));
+            functions.wake(&code, 0);
+            assert_eq!(is_entry(&code[0]), entries[0]);
+        }
+    }
 }
