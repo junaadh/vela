@@ -1360,6 +1360,23 @@ fn bind_from_rest(params: Vec<ast::Pat>, name: &str, span: Span) -> (ast::Pat, a
     (rest, prologue)
 }
 
+/// Moves each `function a() {}` of a body where `a` is one of the parameters `names` to its
+/// start, as `a = function a() {};`: where the parameters are bound by statements, it comes after.
+fn hoist_parameter_functions(statements: &mut Vec<ast::Stmt>, names: &[String]) {
+    let hoisted: Vec<ast::Stmt> = statements
+        .extract_if(.., |statement| matches!(statement, ast::Stmt::Decl(ast::Decl::Fn(made)) if names.iter().any(|name| *name == *made.ident.sym)))
+        .filter_map(|statement| {
+            let ast::Stmt::Decl(ast::Decl::Fn(ast::FnDecl { ident, function, .. })) = statement else { return None };
+            let span = function.span;
+            let left = ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(ast::BindingIdent::from(ident.clone())));
+            let right = Box::new(ast::Expr::Fn(ast::FnExpr { ident: Some(ident), function }));
+            let expr = Box::new(ast::Expr::Assign(ast::AssignExpr { span, op: ast::AssignOp::Assign, left, right }));
+            Some(ast::Stmt::Expr(ast::ExprStmt { span, expr }))
+        })
+        .collect();
+    statements.splice(0..0, hoisted);
+}
+
 /// Whether `body` reads `arguments` itself or through an arrow function, as what an `eval` is
 /// given does (see [crate::eval]); other functions have their own.
 pub(crate) fn uses_arguments(body: &impl VisitWith<ArgumentsFinder>) -> bool {
@@ -1987,6 +2004,9 @@ impl Desugar<'_> {
             return true;
         }
         let name = self.fresh("params");
+        // A function declared by a parameter's name is that parameter from the start, in
+        // `arguments` too: it is a write of it, ahead of the body.
+        hoist_parameter_functions(&mut body.stmts, &names);
         let unique = names.iter().enumerate().all(|(i, name)| !names[..i].contains(name));
         let aliased = !names.is_empty()
             && unique
@@ -2109,6 +2129,7 @@ impl Desugar<'_> {
                 );
                 let params = std::mem::take(&mut function.params);
                 self.apart_from_params(&params.iter().map(|param| &param.pat).collect::<Vec<_>>(), false, &mut body.stmts);
+                hoist_parameter_functions(&mut body.stmts, &param_names(params.iter().map(|param| &param.pat)));
                 let span = params.first().map_or(DUMMY_SP, |param| param.span);
                 let (slots, prologue) = self.bind_parameters(
                     params.into_iter().map(|param| param.pat).collect(), &name, span, arguments.is_some() || kept,
@@ -2521,6 +2542,13 @@ fn aliasing(body: &ast::FunctionBody, names: &[String]) -> Aliasing {
         fn visit_update_expr(&mut self, update: &ast::UpdateExpr) {
             self.written(&update.arg);
             update.visit_children_with(self);
+        }
+        // A target of a pattern that is no name: `[arguments[0]] = [5]`.
+        fn visit_pat(&mut self, pat: &ast::Pat) {
+            if let ast::Pat::Expr(target) = pat {
+                self.written(target);
+            }
+            pat.visit_children_with(self);
         }
         fn visit_unary_expr(&mut self, unary: &ast::UnaryExpr) {
             if unary.op == ast::UnaryOp::Delete {

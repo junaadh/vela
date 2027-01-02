@@ -254,6 +254,8 @@ fn functions_compiled_late_find_renamed_names() {
 #[test]
 fn arguments_objects_are_bound_as_declared() {
     agree_with_file("arguments_binding.cjs");
+    agree_with_file("arguments_mapped_pattern.cjs");
+    agree_with_file("arguments_mapped_function.cjs");
 }
 
 #[test]
