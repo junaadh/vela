@@ -149,12 +149,23 @@ the last:
 
 | | First run | Second run | Without the JIT | Node |
 | --- | --- | --- | --- | --- |
-| parse 400 KB with TypeScript | 180, 64 | 75, 58 | 121, 111 | 44, 14 |
-| parse 230 KB with acorn | 80, 37 | 49, 36 | 71, 62 | 19, 6 |
+| parse 400 KB with TypeScript | 108, 51 | 75, 58 | 119, 98 | 44, 14 |
+| parse 240 KB with acorn | 64, 33 | 49, 36 | 67, 56 | 19, 6 |
 
 It is 1.3 MB for the first, where all functions of TypeScript are 69 MB and take 15 s. Code that is hot is as fast as
-before, which is still far from Node. A first run is slower than one without the JIT: going between the
-interpreter and machine code costs more there than the code gains.
+before, which is still far from Node.
+
+What makes the three work together in a first run, where most of what code calls has none yet:
+
+- **Entries rest** (`Functions::rest`). The way into code and back costs as much as tens of instructions, and code leaves
+  at each call of a function that has none: parsing with TypeScript went in 660,000 times in the first round, for three
+  steps each. An entry that took fewer than 8 steps each of 8 times is the interpreter's for 2^18 steps, and twice as
+  long each time after, and what it left for is compiled. Calls from code to code are as before. It goes in 13,000 to
+  60,000 times now.
+- **Up to three threads compile**, where the machine has six processors or more: another one starts when four functions
+  wait for each there is. The first round took 185 ms before these two, and the second 63 and now 55.
+- The first round of Prettier is still slower than without the JIT, by a third, and that of PostCSS by 7%. Why is not
+  known.
 
 ## Not there yet
 

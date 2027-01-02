@@ -54,6 +54,14 @@ const OFTEN: u64 = 8;
 const CALLED: u32 = 16;
 /// How often code is made again.
 const REMADE: u32 = 6;
+/// Of how many entries it is known what they were good for lately, after how often that is looked at, and how
+/// many steps are worth one.
+const LOOKED_AT: usize = 1 << 12;
+const TRIED: u32 = 8;
+const EARNS: u64 = 8;
+/// How many steps an entry rests that was not, and how often that is twice as long.
+const RESTS: u64 = 1 << 18;
+const LONGEST: u32 = 10;
 /// The most entries of a program.
 const ENTRIES: usize = 1 << 20;
 
@@ -2045,6 +2053,9 @@ struct State {
     hot: FastMap<u32, examples::Hot>,
     missed: FastMap<u32, (u8, u8)>,
     dropped: Vec<examples::Tight>,
+    resting: Vec<Rest>,
+    /// How often each entry rested.
+    rested: FastMap<u32, u32>,
 }
 
 /// The functions of a program that have code.
@@ -2059,7 +2070,18 @@ pub(crate) struct Functions {
     /// The instructions left at lately, and how often: those the code could not do, and calls.
     refused: Lately,
     calls: Lately,
+    /// What was done at the entries that the interpreter came by lately.
+    earned: OnceCell<Box<[Cell<(u32, u32, u64)>]>>,
+    /// When the first of those that rest is to be tried again, in steps left; 0 when none rests.
+    wakes: Cell<u64>,
     state: RefCell<State>,
+}
+
+/// An entry that the interpreter passes by for now: its `Insn::Loop`, and when it is there again.
+struct Rest {
+    pc: u32,
+    entry: Insn,
+    until: u64,
 }
 
 /// How often each of a few instructions was met, of those met lately.
@@ -2093,6 +2115,8 @@ impl Default for Functions {
             originals: OnceCell::new(),
             refused: Lately::default(),
             calls: Lately::default(),
+            earned: OnceCell::new(),
+            wakes: Cell::new(0),
             state: RefCell::default(),
         }
     }
@@ -2201,6 +2225,50 @@ impl Functions {
     /// The way into the code there is at `pc`.
     fn way(&self, pc: usize) -> Way {
         self.ways.get().and_then(Option::as_ref).and_then(|ways| ways.get(pc)).map_or(NOWHERE, Cell::get)
+    }
+
+    /// Counts that the interpreter went into the code at `pc`, which then took `spent` steps: whether that
+    /// is too little for the way there and back, as it is where the code calls functions that have none yet.
+    #[inline]
+    fn too_little(&self, pc: usize, spent: u64) -> bool {
+        let slot = &self.earned.get_or_init(|| vec![Cell::new((0, 0, 0)); LOOKED_AT].into())[pc % LOOKED_AT];
+        let (known, count, all) = slot.get();
+        let (count, all) = if known == pc as u32 { (count + 1, all + spent) } else { (1, spent) };
+        let enough = count == TRIED;
+        slot.set((pc as u32, if enough { 0 } else { count }, if enough { 0 } else { all }));
+        enough && all < u64::from(TRIED) * EARNS
+    }
+
+    /// Has the interpreter pass by the entry at `pc`, with `left` steps left, each time for longer. Code
+    /// that calls the function, or returns to it, goes on in its code as before.
+    #[cold]
+    #[inline(never)]
+    fn rest(&self, code: &[Cell<Insn>], pc: usize, left: u64) {
+        let entry = code[pc].get();
+        let Insn::Loop { at } = entry else { return };
+        let Some(original) = self.original(at & !ENTRY).filter(|_| at & ENTRY != 0 && at & FIRST == 0) else { return };
+        code[pc].set(original);
+        let mut state = self.state.borrow_mut();
+        let times = state.rested.entry(pc as u32).or_default();
+        let until = left.saturating_sub(RESTS << *times);
+        *times = (*times + 1).min(LONGEST);
+        state.resting.push(Rest { pc: pc as u32, entry, until });
+        self.wakes.set(self.wakes.get().max(until));
+    }
+
+    /// Puts the entries back that have rested enough.
+    #[cold]
+    #[inline(never)]
+    fn wake(&self, code: &[Cell<Insn>], left: u64) {
+        let state = &mut *self.state.borrow_mut();
+        for Rest { pc, entry, .. } in state.resting.extract_if(.., |rest| rest.until >= left) {
+            let cell = &code[pc as usize];
+            // Its code can be gone, or have been made again, which put its own entry there.
+            if self.way(pc as usize).code != 0 && !matches!(cell.get(), Insn::Loop { .. }) {
+                cell.set(entry);
+            }
+        }
+        self.wakes.set(state.resting.iter().map(|rest| rest.until).max().unwrap_or(0));
     }
 
     fn remove(&self, code: &[Cell<Insn>], entry: u32) {
@@ -2386,6 +2454,16 @@ impl Vm {
             self.first_run(program, entry as usize);
         }
         Ok(())
+    }
+
+    /// The same, for the entries that the interpreter passes by: those are tried again that rested enough.
+    #[inline]
+    pub(crate) fn wake_functions(&self, program: &Program, steps: u64) {
+        let functions = &program.natives.functions;
+        let left = self.heap.steps.saturating_add(steps);
+        if functions.wakes.get() >= left {
+            functions.wake(&program.code, left);
+        }
     }
 
     /// A run at `pc` has just taken more steps: what was compiled since is put in place, and
@@ -2878,6 +2956,7 @@ impl Vm {
             }
         };
         let stands = !crossed && context.steps == *steps && context.depth == depth as u64;
+        let spent = steps.saturating_sub(context.steps);
         *steps = context.steps;
         // SAFETY: the code leaves with a frame in the registers.
         let left_in = unsafe { context.frame.offset_from(context.regs) } as usize;
@@ -2888,6 +2967,11 @@ impl Vm {
             return Some(Out::NoSteps { from: (how - left::NO_STEPS) as usize, to });
         }
         let all = self.heap.steps + *steps;
+        if functions.too_little(pc, spent) && self.tier.as_ref().is_some_and(|tier| tier.when == When::Hot) {
+            functions.rest(&program.code, pc, all);
+            // What it goes to has none: then there is less to come back from.
+            self.warm_here(program, to);
+        }
         match how {
             left::GUESSED => self.guess_failed(program, to, context.guesser),
             left::REFUSED if functions.refused.count(to, all, REFUSED).is_some_and(|steps| steps < u64::from(REFUSED) * OFTEN) => self.decline(program, to),

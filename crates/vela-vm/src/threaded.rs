@@ -2178,6 +2178,7 @@ handler! {
         cx.steps += 1;
         refresh!();
         cx.vm.warm_functions(cx.program, pc, cx.base, cx.steps);
+        cx.vm.wake_functions(cx.program, cx.steps);
         next!(pc)
     }
 }
@@ -2286,6 +2287,7 @@ handler! {
         refresh!();
         cx.vm.warm(cx.program, pc, cx.base..cx.top, cx.steps);
         cx.vm.warm_functions(cx.program, pc, cx.base, cx.steps);
+        cx.vm.wake_functions(cx.program, cx.steps);
         next!(pc)
     }
 }

@@ -1,17 +1,19 @@
-//! The thread that compiles functions while the program goes on.
+//! The threads that compile functions while the program goes on.
 
 use crate::again::{Kept, lasting};
 use crate::{Codegen, Processor};
-use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use vela_vm::tier::{Asked, Region};
 
-type Made = (Asked, Region, Option<Vec<u8>>);
+/// The thread that made it is the first.
+type Made = (usize, Asked, Region, Option<Vec<u8>>);
 
-/// What the thread is asked.
+/// What a thread is asked.
 pub(crate) enum Ask {
     Make(Box<(Asked, Region)>),
-    /// To keep this code, by its [crate::name_of], for another run.
+    /// To keep this code, by its [crate::name_of], for another run: the first thread alone.
     Keep([u8; 16], Vec<u8>),
     /// To write what it keeps. Who waits for that is told.
     Save(Option<Sender<()>>),
@@ -19,25 +21,40 @@ pub(crate) enum Ask {
 
 /// How many are put where they can run at once: each time costs the program a little.
 const MANY: usize = 32;
+/// How many threads there are at most, and how many functions wait for one before there is another. A
+/// program gets hot in many places at once, and is slow until they are made.
+const THREADS: usize = 3;
+const WAIT: usize = 4;
 
-pub(crate) struct Worker {
+struct Thread {
     asks: Sender<Ask>,
-    gives: Receiver<Made>,
-    /// What functions share, given before the first of them.
-    stubs: Receiver<Option<Vec<u8>>>,
     /// How many it was asked for and has not given.
     waiting: usize,
+}
+
+pub(crate) struct Worker {
+    threads: Vec<Thread>,
+    /// How many there can be on this machine.
+    most: usize,
+    give: Sender<Made>,
+    gives: Receiver<Made>,
+    /// What functions share, given by the first thread before the first of them.
+    stubs: Receiver<Option<Vec<u8>>>,
     made: Vec<Made>,
+    /// Where the other threads have what they make kept, and whether the program is over.
+    keeper: Option<(Sender<Ask>, Arc<AtomicBool>)>,
 }
 
 impl Worker {
-    /// `None` when there can be no thread. It ends when this is dropped, and `kept`, where what it
-    /// makes is kept for another run.
+    /// `None` when there can be no thread. They end when this is dropped, and `kept`, where what they
+    /// make is kept for another run.
     pub(crate) fn new(kept: Option<&Kept>) -> Option<Self> {
         let (asks, asked) = channel::<Ask>();
         let (give, gives) = channel();
         let (give_stubs, stubs) = channel();
         let (mut keeps, over) = kept.map(|kept| kept.keeps(asks.clone())).unzip();
+        let keeper = over.clone().map(|over| (asks.clone(), over));
+        let gives_made = give.clone();
         let work = move || {
             let mut codegen = Codegen::new(Processor::This);
             let shared = codegen.as_mut().and_then(Codegen::stubs);
@@ -48,16 +65,13 @@ impl Worker {
             for ask in asked {
                 match ask {
                     // Nobody waits for these any more, and the program is to end.
-                    Ask::Make(_) if over.as_ref().is_some_and(|over| over.load(Ordering::Relaxed)) => {}
+                    Ask::Make(_) if is_over(over.as_ref()) => {}
                     Ask::Make(one) => {
-                        let (asked, region) = *one;
-                        let code = codegen.as_mut().and_then(|codegen| codegen.compile(&region, None));
-                        if let (Some(keeps), Some(code)) = (&mut keeps, &code)
-                            && let Some(name) = lasting(&region)
-                        {
+                        let (made, name) = make(0, codegen.as_mut(), *one, keeps.is_some());
+                        if let (Some(keeps), Some(name), Some(code)) = (&mut keeps, name, &made.3) {
                             keeps.add(name, code.clone());
                         }
-                        if give.send((asked, region, code)).is_err() {
+                        if gives_made.send(made).is_err() {
                             return;
                         }
                     }
@@ -78,12 +92,42 @@ impl Worker {
             }
         };
         std::thread::Builder::new().name("vela-jit".into()).spawn(work).ok()?;
-        Some(Self { asks, gives, stubs, waiting: 0, made: Vec::new() })
+        let most = std::thread::available_parallelism().map_or(1, |all| all.get() / 2).clamp(1, THREADS);
+        Some(Self { threads: vec![Thread { asks, waiting: 0 }], most, give, gives, stubs, made: Vec::new(), keeper })
+    }
+
+    /// One more thread, which only compiles.
+    fn add(&mut self) -> Option<()> {
+        let (asks, asked) = channel::<Ask>();
+        let (at, give, keeper) = (self.threads.len(), self.give.clone(), self.keeper.clone());
+        let work = move || {
+            let mut codegen = Codegen::new(Processor::This);
+            for ask in asked {
+                let Ask::Make(one) = ask else { continue };
+                if is_over(keeper.as_ref().map(|(_, over)| over)) {
+                    continue;
+                }
+                let (made, name) = make(at, codegen.as_mut(), *one, keeper.is_some());
+                if let (Some((first, _)), Some(name), Some(code)) = (&keeper, name, &made.3) {
+                    let _ = first.send(Ask::Keep(name, code.clone()));
+                }
+                if give.send(made).is_err() {
+                    return;
+                }
+            }
+        };
+        std::thread::Builder::new().name("vela-jit".into()).spawn(work).ok()?;
+        self.threads.push(Thread { asks, waiting: 0 });
+        Some(())
     }
 
     pub(crate) fn ask(&mut self, asked: Asked, region: Region) {
-        if self.asks.send(Ask::Make(Box::new((asked, region)))).is_ok() {
-            self.waiting += 1;
+        if self.threads.len() < self.most && self.threads.iter().all(|thread| thread.waiting >= WAIT) && self.add().is_none() {
+            self.most = self.threads.len();
+        }
+        let Some(thread) = self.threads.iter_mut().min_by_key(|thread| thread.waiting) else { return };
+        if thread.asks.send(Ask::Make(Box::new((asked, region)))).is_ok() {
+            thread.waiting += 1;
         }
     }
 
@@ -93,21 +137,30 @@ impl Worker {
     }
 
     /// Those that are made, when they are many or all there are.
-    pub(crate) fn made(&mut self) -> Option<Vec<Made>> {
+    pub(crate) fn made(&mut self) -> Option<Vec<(Asked, Region, Option<Vec<u8>>)>> {
         loop {
             match self.gives.try_recv() {
                 Ok(made) => {
-                    self.waiting -= 1;
+                    self.threads[made.0].waiting -= 1;
                     self.made.push(made);
                 }
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => {
-                    self.waiting = 0;
-                    break;
-                }
+                // This has a way to give itself, so it is never that all are gone.
+                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
             }
         }
-        let give = !self.made.is_empty() && (self.waiting == 0 || self.made.len() >= MANY);
-        give.then(|| std::mem::take(&mut self.made))
+        let give = !self.made.is_empty() && (self.made.len() >= MANY || self.threads.iter().all(|thread| thread.waiting == 0));
+        give.then(|| self.made.drain(..).map(|(_, asked, region, code)| (asked, region, code)).collect())
     }
+}
+
+fn is_over(over: Option<&Arc<AtomicBool>>) -> bool {
+    over.is_some_and(|over| over.load(Ordering::Relaxed))
+}
+
+/// The code of a region, made by the thread `at`, and what another run finds it by, if it `keeps` that and one
+/// can have it.
+fn make(at: usize, codegen: Option<&mut Codegen>, (asked, region): (Asked, Region), keeps: bool) -> (Made, Option<[u8; 16]>) {
+    let code = codegen.and_then(|codegen| codegen.compile(&region, None));
+    let name = code.as_ref().filter(|_| keeps).and_then(|_| lasting(&region));
+    ((at, asked, region, code), name)
 }
