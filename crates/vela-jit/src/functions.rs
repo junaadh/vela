@@ -1122,7 +1122,7 @@ impl<'a> Lower<'a> {
         let region = self.own().region;
         let given = &region.lists[args..args + usize::from(count)];
         // A `DataView`'s and a string's arguments are as they are; `Math`'s are numbers.
-        let first = match like.of_view() || like.of_string() {
+        let first = match like.of_view() || like.of_string() || like == Like::IsArray {
             true => self.get(given[0]),
             false => self.numeric(Operand::Slot(given[0])),
         };

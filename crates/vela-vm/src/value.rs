@@ -79,7 +79,9 @@ pub(crate) const ROUND: u32 = 51;
 pub(crate) const SIGN: u32 = 52;
 /// The first of the functions of [crate::tier::MATH], in their order.
 pub(crate) const MATH_NAMES: u32 = 53;
-pub(crate) const ATOM_NAMES: [&str; 75] = [
+/// `Array.isArray`'s, which code does itself.
+pub(crate) const IS_ARRAY: u32 = MATH_NAMES + 22;
+pub(crate) const ATOM_NAMES: [&str; 76] = [
     "length",
     "push",
     "pop",
@@ -155,6 +157,7 @@ pub(crate) const ATOM_NAMES: [&str; 75] = [
     "tan",
     "tanh",
     "hypot",
+    "isArray",
 ];
 
 /// The largest number bits. Arithmetic on canonical NaNs only makes canonical NaNs (on

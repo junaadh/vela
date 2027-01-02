@@ -119,7 +119,7 @@ impl Kinds {
             Op::Free { .. } => Some(Kind::Other),
             Op::Math { like, a, b, .. } => match like {
                 Like::Get(kind) => Some(of_element(kind)),
-                Like::Set(_) => Some(Kind::Other),
+                Like::Set(_) | Like::IsArray => Some(Kind::Other),
                 Like::Imul | Like::Clz32 | Like::CharCodeAt | Like::CodePointAt => Some(Kind::Int),
                 Like::Floor | Like::Ceil | Like::Trunc | Like::Min | Like::Max => match (slot(a), slot(b)) {
                     (Some(Kind::Int), Some(Kind::Int)) => Some(Kind::Int),

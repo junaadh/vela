@@ -22,6 +22,7 @@ pub(crate) fn like_of(direct: Direct) -> Option<Like> {
         Direct::Math(id::TRUNC) => Like::Trunc,
         Direct::MathOfNumbers(id::MIN) => Like::Min,
         Direct::MathOfNumbers(id::MAX) => Like::Max,
+        Direct::ArrayIsArray => Like::IsArray,
         Direct::CharCodeAt => Like::CharCodeAt,
         Direct::CodePointAt => Like::CodePointAt,
         Direct::Math(id::IMUL) => Like::Imul,

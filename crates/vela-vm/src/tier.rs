@@ -471,6 +471,8 @@ pub enum Like {
     /// A function of `Math` that code calls in the runtime, numbers in and a number out: its
     /// place in [MATH].
     Math(u8),
+    /// `Array.isArray`, which the value's bits tell but for an object.
+    IsArray,
 }
 
 /// The functions of [Like::Math]: the native's id and how many numbers it takes.
@@ -485,7 +487,7 @@ pub const MATH_POW: u8 = 16;
 const _: () = assert!(MATH[MATH_POW as usize].0 == crate::native::id::POW);
 
 impl Like {
-    pub const COUNT: usize = 11 + 2 * 12 + 4 + MATH.len();
+    pub const COUNT: usize = 12 + 2 * 12 + 4 + MATH.len();
 
     /// As a number below [Like::COUNT].
     pub fn code(self) -> usize {
@@ -508,6 +510,7 @@ impl Like {
             Self::Round => 37,
             Self::Sign => 38,
             Self::Math(at) => 39 + at as usize,
+            Self::IsArray => 39 + MATH.len(),
         }
     }
 
@@ -530,6 +533,7 @@ impl Like {
             CODE_POINT_AT => Self::CodePointAt,
             crate::value::ROUND => Self::Round,
             crate::value::SIGN => Self::Sign,
+            crate::value::IS_ARRAY => Self::IsArray,
             _ if atom >= MATH_NAMES => {
                 let at = atom - MATH_NAMES;
                 Self::Math(u8::try_from(at).ok().filter(|&at| usize::from(at) < MATH.len())?)
