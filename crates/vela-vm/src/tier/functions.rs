@@ -515,6 +515,15 @@ extern "C" fn set_property(context: *mut Context, target: u64, site: u64, value:
 
 extern "C" fn operate(context: *mut Context, a: u64, b: u64, what: u64) -> u64 {
     use crate::heap::bigint::Arith as Op;
+    // A text with a number or another text after it, which is most of what comes here.
+    if what == 0 && matches!(Val::from_raw(a).unpack(), V::Str(_)) && matches!(Val::from_raw(b).unpack(), V::Str(_) | V::Num(_)) {
+        // SAFETY: as in `unit_at`.
+        let (heap, program) = unsafe { (heap(context), program(context)) };
+        let value = heap.concat(program.pool(), Val::from_raw(a), Val::from_raw(b));
+        // SAFETY: as in `property`.
+        unsafe { made(context, heap) };
+        return value.map_or(bits::HOLE, Val::raw_bits);
+    }
     const BITS: [Op; 6] = [Op::BitAnd, Op::BitOr, Op::BitXor, Op::Shl, Op::Shr, Op::UShr];
     const OPS: [Op; 7] = [Op::Add, Op::Sub, Op::Mul, Op::Div, Op::Rem, Op::Inc, Op::Pow];
     let op = match what.checked_sub(helpers::BITWISE) {
