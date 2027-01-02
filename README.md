@@ -31,7 +31,7 @@ WRITE THE README!
 ```
 
 > [!NOTE]
-> Vela is experimental, at version 0.1.0. It runs real tools and servers, but it is not a drop-in replacement for Node.js yet, and Node is still several times faster on long computations: see [Compatibility](#compatibility) and [Performance](#performance).
+> Vela is experimental, at version 0.1.0. It runs real tools and servers, but it is not a drop-in replacement for Node.js yet. Beating Node on speed is in progress: Vela starts faster, and code built without a runtime can already be faster, while Node still leads on long computations. See [Compatibility](#compatibility) and [Performance](#performance).
 
 **Contents:** [The idea](#the-idea) · [Why Vela](#why-vela) · [Install](#install) · [Run programs](#run-programs) · [Examples](#examples) · [Errors and lints](#errors-and-lints) · [Single executables](#single-executables) · [Build files](#build-files) · [Without a runtime](#without-a-runtime) · [REPL](#repl) · [Embed in Rust](#embed-in-rust) · [Compatibility](#compatibility) · [Performance](#performance) · [How it works](#how-it-works) · [Development](#development) · [Documentation](#documentation)
 
@@ -838,7 +838,9 @@ The [language guide](docs/language.md) lists each feature with its status and di
 
 ## Performance
 
-Vela starts every program in its interpreter at once. Functions and loops that get hot become machine code while the program runs, and the hottest are compiled a second time, with the types they really had. That makes Vela quick to start and light on short programs. Node is well ahead on long, hot computations, and closing that gap is what most of the work goes into now.
+Vela starts every program in its interpreter at once. Functions and loops that get hot become machine code while the program runs, and the hottest are compiled a second time, with the types they really had. That makes Vela quick to start and light on short programs.
+
+**Beating Node is the goal, and in progress.** Vela is ahead in starting programs, and in the numeric loop below that is built without a runtime. Node is still ahead on long, hot computations, by 3.5 to 10 times in the real programs below. The machine code is new, from the last days of 2026, and already takes 30 to 75% off the interpreter's time. Most of the work goes into this now.
 
 Measured on 2027-01-02 on Apple silicon, against Node 26.15.1, where nothing else is said.
 
