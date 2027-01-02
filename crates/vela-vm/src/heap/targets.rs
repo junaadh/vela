@@ -132,13 +132,15 @@ pub(crate) struct Targets {
     built_ins: Box<[(Val, Option<Leaf>); BUILT_INS]>,
     /// The built-ins that compiled code does itself, by [Like], of those called.
     likes: Box<[Val; Like::COUNT]>,
+    /// `Function.prototype.call` and `hasOwnProperty`, once one was called on the other.
+    own: (Val, Val),
     /// The address of the program they are of; 0 before any.
     program: usize,
 }
 
 impl Default for Targets {
     fn default() -> Self {
-        Self { slots: Box::new([Target::NONE; SLOTS]), built_ins: Box::new([(Val::UNINIT, None); BUILT_INS]), likes: Box::new([Val::UNINIT; Like::COUNT]), program: 0 }
+        Self { slots: Box::new([Target::NONE; SLOTS]), built_ins: Box::new([(Val::UNINIT, None); BUILT_INS]), likes: Box::new([Val::UNINIT; Like::COUNT]), own: (Val::UNINIT, Val::UNINIT), program: 0 }
     }
 }
 
@@ -180,6 +182,16 @@ impl Targets {
         self.built_ins[callee.low() as usize % BUILT_INS] = (callee, Some(leaf));
     }
 
+    /// Whether this call is `hasOwnProperty.call`.
+    #[inline(always)]
+    pub(crate) fn is_own_call(&self, callee: Val, this: Val) -> bool {
+        self.own == (callee, this)
+    }
+
+    pub(crate) fn remember_own_call(&mut self, callee: Val, this: Val) {
+        self.own = (callee, this);
+    }
+
     /// Where they are, for [crate::tier::Context::likes].
     pub(crate) fn likes(&self) -> *const Val {
         self.likes.as_ptr()
@@ -194,6 +206,7 @@ impl Targets {
         self.likes.fill(Val::UNINIT);
         self.slots.fill(Target::NONE);
         self.built_ins.fill((Val::UNINIT, None));
+        self.own = (Val::UNINIT, Val::UNINIT);
     }
 
     /// From here on calls are made by the code of the program at `program`; gives the one

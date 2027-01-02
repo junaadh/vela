@@ -3505,7 +3505,7 @@ impl Heap {
     /// The atom of `key`, if it is a string `key` met before: on its block when whole,
     /// else in `key_atoms` since the last collection.
     #[inline(always)]
-    fn known_key(&self, key: Val) -> Option<u32> {
+    pub(crate) fn known_key(&self, key: Val) -> Option<u32> {
         if let V::Str(S::Heap { block, len }) = key.unpack()
             && len != LONG_STR
             && let Some(rec) = self.blocks.get(block)

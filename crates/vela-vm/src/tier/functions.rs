@@ -1400,6 +1400,15 @@ extern "C" fn call_other(context: *mut Context, callee: u64, this: u64, args: u6
         // SAFETY: the code's own.
         return call_leaf(context, leaf, Val::from_raw(this), unsafe { arguments(args) });
     }
+    if heap.targets.is_own_call(Val::from_raw(callee), Val::from_raw(this))
+        // SAFETY: the code's own.
+        && let [target, key] = unsafe { arguments(args) }
+        && let Some(has) = heap.has_own_plain(*target, *key)
+    {
+        // SAFETY: the context is the running code's own.
+        unsafe { (*context).steps -= 1 };
+        return Val::bool(has).raw_bits();
+    }
     call_new(context, callee, this, args)
 }
 
@@ -1439,6 +1448,12 @@ fn call_new(context: *mut Context, callee: u64, this: u64, args: u64) -> u64 {
     let room = unsafe { std::slice::from_raw_parts_mut(room, ABOVE.max(given)) };
     if let Some((callee, receiver, count)) = direct.and_then(|entry| redirect(heap, entry.direct, callee, this, given, room)) {
         let args = &mut room[..count];
+        if direct.is_some_and(|entry| entry.direct == Direct::Call)
+            && heap.targets.built_in(callee).is_some()
+            && matches!(callee.unpack(), V::Closure(index) if heap.closure(index).and_then(|rec| heap.direct(rec.func)).is_some_and(|entry| entry.direct == Direct::HasOwnProperty))
+        {
+            heap.targets.remember_own_call(Val::from_raw(name), this);
+        }
         // What does that one is mostly known already.
         if let Some(leaf) = heap.targets.built_in(callee) {
             return call_leaf(context, leaf, receiver, args);

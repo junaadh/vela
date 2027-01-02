@@ -3353,7 +3353,21 @@ impl Heap {
         Some(())
     }
 
+    /// [`has_own`](Self::has_own) where the structure says it at once: an object with nothing of
+    /// the host's, that is no proxy, and a name looked up before.
+    #[inline]
+    pub(crate) fn has_own_plain(&mut self, target: Val, key: Val) -> Option<bool> {
+        let (V::Object(index), V::Str(_)) = (target.unpack(), key.unpack()) else { return None };
+        let rec = self.objects.get(index).filter(|rec| !rec.is_host() && !rec.is_proxy())?;
+        let shape = rec.shape;
+        let atom = self.known_key(key)?;
+        Some(self.shapes.property(shape, atom).is_some())
+    }
+
     fn has_own(&mut self, pool: Pool<'_>, target: Val, key: Val) -> Result<Option<Val>, RunError> {
+        if let Some(has) = self.has_own_plain(target, key) {
+            return Ok(Some(Val::bool(has)));
+        }
         let plain = matches!(target.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_))
             && matches!(key.unpack(), V::Str(_) | V::Symbol(_) | V::Num(_))
             && self.proxy_id(target).is_none();
