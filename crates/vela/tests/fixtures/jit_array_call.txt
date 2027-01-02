@@ -1,0 +1,24 @@
+[null,null,null] 3 true false true;[] 0 true false true;[] 0 true false true;[1,2] 2 true true true;["3"] 1 true true true;[null,null] 2 true false true;[null,null] 2 true false true;[1,2,3] 3 true true true;[null,null] 2 true false true;[null,null,null] 3 true false false;[null,null] 2 true false false;[null,null] 2 true false true;[null,null,null] 3 true false true
+RangeError Invalid array length
+RangeError Invalid array length
+RangeError Invalid array length
+RangeError Invalid array length
+0
+20000
+2147483648
+[null,null,null] 3 true false true;[] 0 true false true;[] 0 true false true;[1,2] 2 true true true;["3"] 1 true true true;[null,null] 2 true false true;[null,null] 2 true false true;[1,2,3] 3 true true true;[null,null] 2 true false true;[null,null,null] 3 true false false;[null,null] 2 true false false;[null,null] 2 true false true;[null,null,null] 3 true false true
+RangeError Invalid array length
+RangeError Invalid array length
+RangeError Invalid array length
+RangeError Invalid array length
+0
+20000
+2147483648
+[null,null,null] 3 true false true;[] 0 true false true;[] 0 true false true;[1,2] 2 true true true;["3"] 1 true true true;[null,null] 2 true false true;[null,null] 2 true false true;[1,2,3] 3 true true true;[null,null] 2 true false true;[null,null,null] 3 true false false;[null,null] 2 true false false;[null,null] 2 true false true;[null,null,null] 3 true false true
+RangeError Invalid array length
+RangeError Invalid array length
+RangeError Invalid array length
+RangeError Invalid array length
+0
+20000
+2147483648

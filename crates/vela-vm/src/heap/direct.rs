@@ -1170,6 +1170,8 @@ impl Heap {
                 .then(|| self.buffer_len(target))
                 .flatten()
                 .map(|len| Val::num(len as f64)),
+            // `Array(n)` without `new`, which has no receiver. `new` is not done here.
+            Direct::NewArray if target == Val::UNDEFINED && !self.construct_call && self.constructing.is_none() => self.array_of(args)?,
             Direct::NewArray | Direct::NewRegExp | Direct::NewDate | Direct::NewPromise | Direct::NewProxy | Direct::NewMap | Direct::NewSet | Direct::NewWeakMap | Direct::NewWeakSet | Direct::NewWeakRef | Direct::NewTyped(_) => None,
             // `Vm::make_call` does these.
             Direct::Call
@@ -2247,6 +2249,12 @@ impl Heap {
         if self.prototype_of(pool, this)? != self.intrinsics[ARRAY_PROTO] {
             return Ok(None);
         }
+        self.array_of(args)
+    }
+
+    /// The plain array `Array` makes of `args`. None for a length that is none, which the
+    /// prelude throws for.
+    fn array_of(&mut self, args: &[Val]) -> Result<Option<Val>, RunError> {
         let &[length] = args else { return self.new_array(args.iter().copied()).map(Some) };
         let Some(length) = length.as_num() else { return self.new_array(args.iter().copied()).map(Some) };
         if !(0.0..=f64::from(super::sparse::GAP)).contains(&length) || length.fract() != 0.0 {
