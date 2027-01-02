@@ -104,6 +104,13 @@ impl Codegen {
     }
 
     fn bytes(&mut self) -> Option<Vec<u8>> {
+        // For tests: code that is made wrongly is told of, and not run.
+        if std::env::var_os("VELA_JIT_VERIFY").is_some()
+            && let Err(errors) = self.context.verify(&*self.isa)
+        {
+            eprintln!("VELA_JIT_VERIFY: {errors}");
+            return None;
+        }
         let code = self.context.compile(&*self.isa, &mut ControlPlane::default()).ok()?;
         // It would not run just anywhere.
         code.buffer.relocs().is_empty().then(|| code.buffer.data().to_vec())

@@ -286,7 +286,10 @@ fn random_programs_give_what_node_gives() {
         // The last: without the dispatch loop, which ends the process where that is needed.
         for mode in ["0", "hot", "always", "only-strict"] {
             let mut vela = std::process::Command::new(env!("CARGO_BIN_EXE_vela"));
-            let output = vela.args([fixture, "2", count]).env("VELA_JIT", mode).env("VELA_ERRORS", "node").output().unwrap();
+            // Cranelift looks at each function it is given: one that is made wrongly may still give what it should.
+            let output = vela.args([fixture, "2", count]).env("VELA_JIT", mode).env("VELA_ERRORS", "node").env("VELA_JIT_VERIFY", "1").output().unwrap();
+            let errors = String::from_utf8_lossy(&output.stderr);
+            assert!(!errors.contains("VELA_JIT_VERIFY"), "{fixture} {mode}: {errors}");
             // The system's `pow`, which Node asks too, has other last bits elsewhere than on the Mac the
             // file is of: there the other ways to run have to give what the interpreter does.
             if mode == "0" && fixture.contains("math") && !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
