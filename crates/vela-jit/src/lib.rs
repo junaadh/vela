@@ -7,6 +7,8 @@
 //! program needs whose code was all made ahead. Without the feature `compile` there is no more than
 //! that, and no Cranelift.
 
+#[cfg(feature = "compile")]
+mod again;
 mod ahead;
 mod archive;
 #[cfg(feature = "compile")]
@@ -32,6 +34,8 @@ mod worker;
 mod webs;
 
 pub use archive::{Archive, Part, list_of, name_of, stamp};
+#[cfg(feature = "compile")]
+pub use again::Kept;
 #[cfg(feature = "compile")]
 pub use kept::{compile, library};
 pub use library::Functions;
@@ -133,6 +137,14 @@ impl Codegen {
     }
 }
 
+/// What tells this processor from others that code could be for: all that the compiler makes use of.
+#[cfg(feature = "compile")]
+pub(crate) fn processor() -> Option<String> {
+    let isa = cranelift_native::builder().ok()?.finish(settings::Flags::new(settings::builder())).ok()?;
+    let can: Vec<String> = isa.isa_flags().iter().map(ToString::to_string).collect();
+    Some(format!("{} {}", isa.triple(), can.join(" ")))
+}
+
 /// At what multiples code may start.
 #[cfg(feature = "compile")]
 const ALIGNED: usize = 16;
@@ -152,12 +164,18 @@ pub struct Jit {
     worker: Option<worker::Worker>,
     /// Those that are made.
     done: VecDeque<(Asked, Region, Option<Native>)>,
+    /// Where what is made here is kept for the next run.
+    kept: Option<Rc<Kept>>,
 }
 
 #[cfg(feature = "compile")]
 impl Jit {
     /// One that looks in `archive` first.
     pub fn new(archive: Option<Rc<Archive>>) -> Self {
+        Self::with(archive)
+    }
+
+    pub(crate) fn with(archive: Option<Rc<Archive>>) -> Self {
         Self { ahead: Ahead::new(archive), ..Self::default() }
     }
 
@@ -188,7 +206,11 @@ impl Jit {
         if self.codegen.is_none() {
             self.codegen = Codegen::new(Processor::This);
         }
-        Executable::new(&self.codegen.as_mut()?.compile(region, Some(seen))?).ok()
+        let code = self.codegen.as_mut()?.compile(region, Some(seen))?;
+        if let Some(kept) = &self.kept {
+            kept.add(region, &code);
+        }
+        Executable::new(&code).ok()
     }
 }
 
@@ -232,7 +254,7 @@ impl Compiler for Jit {
             return self.place(vec![(asked, region, code)]);
         }
         if self.worker.is_none() {
-            self.worker = worker::Worker::new();
+            self.worker = worker::Worker::new(self.kept.as_deref());
         }
         if let Some(worker) = &mut self.worker {
             worker.ask(asked, region);

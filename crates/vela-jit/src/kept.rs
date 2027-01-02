@@ -94,7 +94,7 @@ fn hashers() -> [impl Hasher; 2] {
     [0x4b45_5054, 0x434f_4445].map(|seed| foldhash::quality::FixedState::with_seed(seed).build_hasher())
 }
 
-fn hash(content: &[u8]) -> [u8; HASH] {
+pub(crate) fn hash(content: &[u8]) -> [u8; HASH] {
     let [a, b] = hashers().map(|mut hasher| {
         hasher.write(content);
         hasher.finish().to_le_bytes()

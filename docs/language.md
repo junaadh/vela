@@ -215,6 +215,7 @@ Since 2026-12-19 the `vela` command keeps the compiled code of the files a progr
 - One file for each main file, in `~/Library/Caches/vela/code` on macOS and `$XDG_CACHE_HOME/vela/code` or `~/.cache/vela/code` elsewhere, readable by its user only. `VELA_CODE_CACHE` names another directory, and `VELA_CODE_CACHE=0` or Node's `NODE_DISABLE_COMPILE_CACHE=1` turns it off.
 - Code is used only for the same path, text and build of Vela, and that of a module only while its `package.json`, `tsconfig.json` and declaration file say the same and what it imports is of the same kind. A damaged file, or one that cannot be read or written, is ignored.
 - A program with less than 64 KiB of compiled code leaves no file.
+- Since 2027-01-02 the machine code of functions and loops that got hot is kept too, in a file beside the first (`.machine`), so that the next run has it from the start ([aot.md](aot.md#a-plain-run)).
 - It cleans up after itself, at most once a day for each program and whenever it writes: files no program used for 14 days go, then those used longest ago while all take more than 512 MiB. Code of source files that are gone is dropped when a program's file is next written.
 - Not kept: files of 2 KiB or more that are loaded with `require` and have an `import()`, what a run with lints on compiles, `data:` modules, and `eval`. Programs that embed Vela turn it on with `Rt::cache_code`.
 

@@ -135,20 +135,30 @@ impl Archive {
         for (found_by, code) in codegen.calls(signatures) {
             index.insert(named(&found_by), append(&mut all, &code)?);
         }
-        let mut out = MAGIC.to_vec();
-        let stamp = stamp();
-        for number in [stamp.len(), index.len()] {
-            out.extend((number as u32).to_le_bytes());
+        Some((written(&index, &all), count))
+    }
+
+    /// The archive of `parts` alone, each one there once, which [Codegen::compile] gave in this build of
+    /// Vela with the `stubs` of the same processor.
+    #[cfg(feature = "compile")]
+    pub(crate) fn of_code(stubs: &[u8], parts: &[Part]) -> Option<Vec<u8>> {
+        let mut all = stubs.to_vec();
+        let mut index = BTreeMap::from([(SHARED, (0, all.len() as u32))]);
+        for (found_by, code) in parts {
+            index.insert(named(found_by), append(&mut all, code)?);
         }
-        out.extend(stamp.as_bytes());
-        for ([a, b], (start, len)) in &index {
-            out.extend(a.to_le_bytes());
-            out.extend(b.to_le_bytes());
-            out.extend(start.to_le_bytes());
-            out.extend(len.to_le_bytes());
-        }
-        out.extend(all);
-        Some((out, count))
+        Some(written(&index, &all))
+    }
+
+    /// The parts that [Archive::of_code] was given.
+    #[cfg(feature = "compile")]
+    pub(crate) fn parts(&self) -> impl Iterator<Item = Part<'_>> {
+        let (index, all): (&'static [u8], &'static [u8]) = if let Codes::Read { index, code, .. } = &self.0 { (index, code) } else { (&[], &[]) };
+        index.as_chunks::<ENTRY>().0.iter().filter_map(|entry| {
+            let found_by = *entry.first_chunk()?;
+            let code = all.get(find(entry, named(&found_by))?)?;
+            (named(&found_by) != SHARED).then_some((found_by, Cow::Borrowed(code)))
+        })
     }
 
     /// What [Archive::build] made. `None` for bytes that are no archive, or one for another
@@ -258,6 +268,25 @@ impl Archive {
             Codes::Linked { functions, .. } => Some((functions.get(&name)?.as_ptr(), None)),
         }
     }
+}
+
+/// An archive: where `index` says each part is in `all`, and that.
+#[cfg(feature = "compile")]
+fn written(index: &BTreeMap<Name, (u32, u32)>, all: &[u8]) -> Vec<u8> {
+    let mut out = MAGIC.to_vec();
+    let stamp = stamp();
+    for number in [stamp.len(), index.len()] {
+        out.extend((number as u32).to_le_bytes());
+    }
+    out.extend(stamp.as_bytes());
+    for ([a, b], (start, len)) in index {
+        out.extend(a.to_le_bytes());
+        out.extend(b.to_le_bytes());
+        out.extend(start.to_le_bytes());
+        out.extend(len.to_le_bytes());
+    }
+    out.extend(all);
+    out
 }
 
 /// Puts `code` after `all`, in one [PIECE] if it fits in one: where it is, and its length.

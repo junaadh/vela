@@ -128,6 +128,34 @@ An executable of `--native=only --link-whole` can be without Cranelift.
   `cargo build --release -p vela-runtime --no-default-features --target-dir target/only`.
   `--native=only --link-whole` takes it when it is there, and the full one otherwise.
 
+## A plain run
+
+`vela file.ts` has all three since 2027-01-02. A function is interpreted first, compiled once it is hot, and the code is kept
+for the next run of the same program, which then has it at the first call. So a program is fast from the start on its
+second run, and nothing is built for that.
+
+- The file is beside the program's bytecode, in Vela's cache folder, and ends in `.machine` (`vela-jit/src/again.rs`).
+- Code is found by what it was made of (`Region::key`), as in an executable. Of a program that changed, the functions
+  that did not change still have theirs, and nothing has to be thrown away.
+- It is for one build of Vela and one kind of processor, as it uses all that this one can do. Its content is hashed. It is
+  read only from a folder that nobody else can write to, as it is run as it is.
+- What the second compiler makes is not kept: it takes for granted what was seen in one run.
+- The thread that compiles also writes the file: at the end of a run, where a program waits for that 50 ms at most, and
+  every 10 s or more in one that goes on. A program of which little is new writes nothing.
+- `VELA_JIT` set to anything, `--jitless`, `--permission`, `NODE_COMPILE_CACHE` and `VELA_CODE_CACHE=0` do without.
+
+Measured on Apple silicon on 2027-01-02, the same work again and again in one process; ms for the first round and
+the last:
+
+| | First run | Second run | Without the JIT | Node |
+| --- | --- | --- | --- | --- |
+| parse 400 KB with TypeScript | 180, 64 | 75, 58 | 121, 111 | 44, 14 |
+| parse 230 KB with acorn | 80, 37 | 49, 36 | 71, 62 | 19, 6 |
+
+It is 1.3 MB for the first, where all functions of TypeScript are 69 MB and take 15 s. Code that is hot is as fast as
+before, which is still far from Node. A first run is slower than one without the JIT: going between the
+interpreter and machine code costs more there than the code gains.
+
 ## Not there yet
 
 - Functions have no names to give: `Program::regions` does not say which function a region is.

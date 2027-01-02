@@ -122,6 +122,9 @@ pub struct Rt {
     exit_code: std::cell::Cell<Option<i32>>,
     /// The thread writing compiled code, or removing what is old (see [Rt::cache_code]).
     writing: RefCell<Option<std::thread::JoinHandle<()>>>,
+    /// The machine code of earlier runs, and of this one for the next.
+    #[cfg(feature = "compile")]
+    machine_code: Option<std::rc::Rc<vela_jit::Kept>>,
     /// The code made ahead of time, which `vela:foreign` calls C functions with.
     #[cfg(feature = "ffi")]
     calls: foreign::Calls,
@@ -726,6 +729,8 @@ impl Rt {
             sources: RefCell::default(),
             exit_code: std::cell::Cell::new(None),
             writing: RefCell::default(),
+            #[cfg(feature = "compile")]
+            machine_code: None,
             #[cfg(feature = "ffi")]
             calls: Default::default(),
         };
@@ -1501,6 +1506,22 @@ impl Rt {
         let code = self.code();
         code.open(dir, main);
         *self.writing.borrow_mut() = code.sweep();
+        #[cfg(feature = "compile")]
+        self.keep_machine_code();
+    }
+
+    /// Begins with the machine code that an earlier run of the program made, and keeps what this one
+    /// makes. Only for one that runs as programs do: the other ways are for tests and for comparing.
+    #[cfg(feature = "compile")]
+    fn keep_machine_code(&mut self) {
+        if Jit::asked() != Jit::Hot {
+            return;
+        }
+        let Some((pack, build)) = self.code().pack() else { return };
+        self.machine_code = vela_jit::Kept::open(pack.with_extension(vela_front::lint::repl::cache::MACHINE), build);
+        if let Some(kept) = &self.machine_code {
+            self.vm.borrow_mut().set_compiler(Some(Box::new(kept.jit())), vela_vm::tier::When::Hot);
+        }
     }
 
     /// Uses the compiled code in `pack`, which [Rt::embeddable_code] made.
@@ -1562,11 +1583,19 @@ impl Rt {
         if last && let Some(thread) = writing.take() {
             let _ = thread.join();
         }
-        let Some(pack) = code.save(last) else { return };
-        if last {
-            let _ = pack.write();
-        } else {
-            *writing = std::thread::Builder::new().name("code cache".into()).spawn(move || drop(pack.write())).ok();
+        // The thread that makes machine code writes that, meanwhile.
+        #[cfg(feature = "compile")]
+        let machine = self.machine_code.as_ref().and_then(|kept| kept.save(last));
+        if let Some(pack) = code.save(last) {
+            if last {
+                let _ = pack.write();
+            } else {
+                *writing = std::thread::Builder::new().name("code cache".into()).spawn(move || drop(pack.write())).ok();
+            }
+        }
+        #[cfg(feature = "compile")]
+        if let Some(machine) = machine {
+            machine.wait();
         }
     }
 

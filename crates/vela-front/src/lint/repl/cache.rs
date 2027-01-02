@@ -33,6 +33,8 @@ const SMALLEST: usize = 64 * 1024;
 /// What all packs may take together; the ones used longest ago go first.
 const MOST: u64 = 512 * 1024 * 1024;
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+/// How the file of a program's machine code ends, which is named as its pack.
+pub const MACHINE: &str = "machine";
 /// A pack no program used for this long goes.
 const UNUSED: Duration = DAY.saturating_mul(14);
 /// Between writes of a program that goes on, unless its code doubled.
@@ -212,6 +214,11 @@ impl Cache {
         let file = dir.join(format!("{:016x}.pack", hash(main.as_os_str().as_encoded_bytes())));
         self.state.replace(std::fs::read(&file).ok().and_then(|bytes| read(Bytes::Read(bytes), Some(build))).unwrap_or_default());
         self.pack.replace(Some(file));
+    }
+
+    /// The pack, and what tells this build of Vela from others.
+    pub fn pack(&self) -> Option<(PathBuf, u64)> {
+        self.pack.borrow().clone().zip(self.build())
     }
 
     /// Uses `pack`, which [embeddable](Self::embeddable) made in this build of Vela; an empty one
@@ -603,9 +610,17 @@ fn sweep(kept: &Path) {
         let (path, Ok(meta)) = (file.path(), file.metadata()) else { continue };
         let Ok(changed) = meta.modified() else { continue };
         match path.extension().and_then(|extension| extension.to_str()) {
-            Some("pack") if path == kept || !older(changed, UNUSED) => packs.push((changed, meta.len(), path)),
+            // With the machine code of the same program, which is beside it.
+            Some("pack") if path == kept || !older(changed, UNUSED) => {
+                let machine = path.with_extension(MACHINE).metadata().map_or(0, |meta| meta.len());
+                packs.push((changed, meta.len() + machine, path));
+            }
+            Some(MACHINE) if !path.with_extension("pack").exists() && older(changed, DAY) => {
+                let _ = std::fs::remove_file(path);
+            }
             Some("part") if !older(changed, DAY) => {}
             Some("pack" | "part") => {
+                let _ = std::fs::remove_file(path.with_extension(MACHINE));
                 let _ = std::fs::remove_file(path);
             }
             _ => {}
@@ -614,7 +629,8 @@ fn sweep(kept: &Path) {
     packs.sort();
     let mut total: u64 = packs.iter().map(|(_, size, _)| size).sum();
     for (_, size, path) in packs {
-        if total > MOST && path != kept && std::fs::remove_file(path).is_ok() {
+        if total > MOST && path != kept && std::fs::remove_file(&path).is_ok() {
+            let _ = std::fs::remove_file(path.with_extension(MACHINE));
             total -= size;
         }
     }

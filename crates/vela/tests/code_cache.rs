@@ -84,7 +84,9 @@ new Point(7).later().then((x) => { out.push(x); console.log(out.join('\\n')); if
     }
 
     fn pack(&self) -> PathBuf {
-        let files: Vec<_> = std::fs::read_dir(self.cache()).unwrap().map(|file| file.unwrap().path()).collect();
+        let files = std::fs::read_dir(self.cache()).unwrap().map(|file| file.unwrap().path());
+        // The machine code beside it is not looked at here.
+        let files: Vec<_> = files.filter(|file| file.extension().is_none_or(|extension| extension != "machine")).collect();
         assert_eq!(files.len(), 1, "{files:?}");
         files.into_iter().next().unwrap()
     }
@@ -444,4 +446,111 @@ fn a_kept_function_makes_new_functions_at_each_call() {
         ("main.mjs", "import './pad.mjs';\nconst m = await import(['./make.mjs'][0]);\nconst [a, b, c, d] = [m.make(1), m.make(2), m.arrow(3), m.arrow(4)];\nconsole.log(a.x, b.x, c.x, d.x);"),
     ]);
     assert_eq!(program.same("main.mjs"), "Some(0)\n1 2 3 4\n");
+}
+
+/// A program whose argument says how long it works: `VELA_JIT_COUNT` tells how many functions had machine code.
+struct Hot {
+    dir: PathBuf,
+}
+
+impl Drop for Hot {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl Hot {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("vela-machine-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let hot = Self { dir };
+        hot.write("i + 1");
+        hot
+    }
+
+    fn write(&self, step: &str) {
+        let functions: String = (0..40).map(|i| format!("function f{i}(a, b) {{ let t = {i}; for (let i = 0; i < a.length; i++) t = (t * 31 + a[i] + b) | 0; return g{i}(t) + b; }}\nfunction g{i}(x) {{ return x > 0 ? x - {i} : -x; }}\n")).collect();
+        let calls: String = (0..40).map(|i| format!("  sum = (sum + f{i}(list, round)) | 0;\n")).collect();
+        std::fs::write(self.dir.join("main.cjs"), format!("{functions}const list = Array.from({{ length: 50 }}, (_, i) => {step});\nlet sum = 0;\nfor (let round = 0; round < Number(process.argv[2]); round++) {{\n{calls}}}\nconsole.log(sum);\n")).unwrap();
+    }
+
+    fn cache(&self) -> PathBuf {
+        self.dir.join("cache")
+    }
+
+    /// What it prints, and how many functions and loops had machine code.
+    fn run(&self, rounds: u32, jit: &str) -> (String, usize) {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_vela"));
+        command.arg(self.dir.join("main.cjs")).arg(rounds.to_string()).env_remove("NODE_DISABLE_COMPILE_CACHE").env("VELA_CODE_CACHE", self.cache()).env("VELA_JIT_COUNT", "1");
+        if jit.is_empty() { command.env_remove("VELA_JIT") } else { command.env("VELA_JIT", jit) };
+        let out = command.output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{said}");
+        let count = said.lines().find_map(|line| line.strip_prefix("vela: ")?.strip_suffix(" functions and loops had machine code")?.parse().ok());
+        (String::from_utf8_lossy(&out.stdout).into_owned(), count.unwrap_or_else(|| panic!("{said}")))
+    }
+
+    fn file(&self) -> Option<PathBuf> {
+        std::fs::read_dir(self.cache()).ok()?.map(|file| file.unwrap().path()).find(|file| file.extension().is_some_and(|extension| extension == "machine"))
+    }
+}
+
+/// The first run makes machine code, and the next begins with it.
+#[test]
+fn machine_code_is_there_for_the_next_run() {
+    let hot = Hot::new("next");
+    let short = hot.run(1, "0").0;
+    assert_eq!(hot.run(1, ""), (short.clone(), 0), "it is over before anything is hot");
+    assert!(hot.file().is_none());
+    let long = hot.run(3000, "0").0;
+    let (said, made) = hot.run(3000, "");
+    assert!(said == long && made > 40, "{made}");
+    let file = hot.file().expect("it is kept");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o077, 0);
+    }
+    let (said, had) = hot.run(1, "");
+    assert!(said == short && had > 40, "{had}");
+    assert_eq!(hot.run(3000, "").0, long);
+    // Another way to run uses none of it, and keeps none.
+    let before = std::fs::read(&file).unwrap();
+    assert_eq!(hot.run(1, "0"), (short.clone(), 0));
+    assert_eq!(hot.run(50, "always").0, hot.run(50, "0").0);
+    assert!(std::fs::read(&file).unwrap() == before);
+    // Of a program that changed, the functions that are as they were still have theirs.
+    hot.write("i * 2 - 7");
+    let (said, had) = hot.run(1, "");
+    assert!(said == hot.run(1, "0").0 && said != short && had > 40, "{had}");
+}
+
+/// Code is run as it is, so a file that is not what was written there is not used.
+#[test]
+fn machine_code_that_was_changed_is_not_run() {
+    let hot = Hot::new("changed");
+    let short = hot.run(1, "0").0;
+    hot.run(3000, "");
+    let file = hot.file().unwrap();
+    let good = std::fs::read(&file).unwrap();
+    let with = |change: &dyn Fn(&mut Vec<u8>)| {
+        let mut content = good.clone();
+        change(&mut content);
+        std::fs::write(&file, content).unwrap();
+        hot.run(1, "")
+    };
+    assert!(with(&|_| {}).1 > 40);
+    for at in [0, 15, 16, 31, 32, 40, good.len() / 2, good.len() - 1] {
+        assert_eq!(with(&|content| content[at] ^= 1), (short.clone(), 0), "byte {at}");
+    }
+    for length in [0, 1, 16, 32, good.len() - 1] {
+        assert_eq!(with(&|content| content.truncate(length)), (short.clone(), 0), "{length} bytes");
+    }
+    assert_eq!(with(&|content| content.extend(b"more")), (short.clone(), 0));
+    // Where others can write, nothing is run. A longer run is right all the same.
+    std::fs::write(&file, &good).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(hot.cache(), std::fs::Permissions::from_mode(0o777)).unwrap();
+    assert_eq!(hot.run(1, ""), (short, 0));
+    assert_eq!(hot.run(3000, "").0, hot.run(3000, "0").0);
+    assert!(std::fs::read(&file).unwrap() == good);
 }
