@@ -1098,9 +1098,6 @@ impl Heap {
         self.cells.get(method).copied()
     }
 
-    /// `target.f(...args)` for the function `direct` stands for. `None`, with nothing
-    /// done, when only the prelude's function can tell.
-    #[inline(always)]
     /// [`direct_call`](Self::direct_call) of the built-ins that are called most: inlined, so that
     /// each of their leaves is that built-in and nothing else.
     #[inline(always)]
@@ -1168,6 +1165,9 @@ impl Heap {
         })
     }
 
+    /// `target.f(...args)` for the function `direct` stands for. `None`, with nothing
+    /// done, when only the prelude's function can tell.
+    #[inline(always)]
     fn direct_call(&mut self, pool: Pool<'_>, direct: Direct, target: Val, args: &[Val]) -> Result<Option<Val>, RunError> {
         let arg = |i: usize| args.get(i).copied().unwrap_or(Val::UNDEFINED);
         Ok(match direct {
