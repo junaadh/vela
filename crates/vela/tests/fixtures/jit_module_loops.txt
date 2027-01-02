@@ -1,0 +1,9 @@
+sum -1127226208 750000.5
+crc 4077790315
+kinds x,2350000 x
+big 2150000000
+throws TypeError 2400000 305942400
+valueOf 3004000 3000000
+swapped 2600000
+tdz ReferenceError
+later 1

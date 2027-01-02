@@ -1020,6 +1020,10 @@ pub struct Region {
     /// For the second compiler: what it takes for granted. Code made with it is of this run
     /// alone, and its [Region::key] does not tell it from other code.
     pub guesses: Option<Box<Guesses>>,
+    /// For the second compiler: the one loop, from and to, that the code is of; it leaves for the
+    /// rest of the function, which may be long and says nothing of the loop. The steps are all
+    /// of the function's still, for what is read after it.
+    pub only: Option<(i32, i32)>,
 }
 
 impl Region {
@@ -1031,13 +1035,15 @@ impl Region {
     /// Where a running function may go over into the second compiler's code: the places that jumps
     /// back go to, which are entries already, by their number in [Region::entries]. Not those
     /// after which `this` or the function itself is still read: a call hands them to the code.
-    /// Nor loops that read or write the module's variables, as the loops of a module's body do:
-    /// that code keeps those boxed in their cells, and a loop's own code is quicker.
     pub fn heads(&self) -> Vec<(usize, i32)> {
         let late = |place: i32| self.steps.iter().any(|step| step.from >= place && matches!(step.op, Op::This { .. } | Op::Callee { .. }));
-        let shared = |first: i32, last: i32| self.steps.iter().any(|step| (first..=last).contains(&step.from) && matches!(step.op, Op::Load { from: Variable::Global(_), .. } | Op::Store { to: Variable::Global(_), .. }));
         // Not where the function begins: calls get its code by that place, and take it from its start.
-        self.entries.iter().copied().enumerate().filter(|&(_, place)| place != 0 && self.loop_end(place).is_some_and(|last| !shared(place, last)) && !late(place)).collect()
+        self.entries.iter().copied().enumerate().filter(|&(_, place)| place != 0 && self.written(place) && self.loop_end(place).is_some() && !late(place)).collect()
+    }
+
+    /// Whether the code of `place` is to be written: all is, or one loop ([Region::only]).
+    pub fn written(&self, place: i32) -> bool {
+        self.only.is_none_or(|(first, last)| (first..=last).contains(&place))
     }
 }
 

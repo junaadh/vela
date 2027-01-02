@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::mem::offset_of;
 use vela_vm::ElementKind;
 use vela_vm::tier::orders::{EQUAL, GREATER, LESS, LOOSE, STRICT};
-use vela_vm::tier::{Arith, Bitwise, Callee, Context, Straight, Found, Guess, Guesses, Hint, Inline, Kind, Like, Op, Operand, Region, Step, Way, bits, moved, layout, layout_of_calls as calls, leaves, left, ways};
+use vela_vm::tier::{Arith, Bitwise, Callee, Context, Straight, Found, Guess, Guesses, Hint, Inline, Kind, Like, Op, Operand, Region, Step, Variable, Way, bits, moved, layout, layout_of_calls as calls, leaves, left, ways};
 
 /// The passes after which a function is given up: each widens what some slot is held as.
 const PASSES: usize = 24;
@@ -218,6 +218,10 @@ pub(crate) struct Regs {
     cells: Vec<Option<u32>>,
     /// Whether slots are in the registers: off where wide code's own steps are written.
     pub(crate) on: bool,
+    /// The module's variables that a loop of a running function keeps in registers, as slots
+    /// after the frame's, by their place in [Region::globals]: their home is their cell.
+    globals: Vec<u32>,
+    frame: u16,
     /// Where the code leaves: the block that stores what is dirty, where it goes then with what,
     /// and that.
     leaves: Vec<(Block, Block, Option<(u64, Value)>, Vec<(u16, Side)>)>,
@@ -351,9 +355,35 @@ impl Lower<'_> {
         }
     }
 
-    /// Reads `slot` from the frame, which is then the register's too.
+    /// Where the value of `slot` is outside the registers.
+    fn home(&mut self, slot: u16) -> (Value, i32) {
+        let regs = self.regs();
+        match regs.globals.get(usize::from(slot.wrapping_sub(regs.frame))) {
+            Some(&global) if slot >= regs.frame => {
+                // There is a cell, as its place in the code says.
+                let never = self.b.create_block();
+                let place = self.variable(Variable::Global(global), never);
+                let on = self.b.current_block().expect("code is being written");
+                self.b.switch_to_block(never);
+                self.b.ins().trap(TrapCode::user(2).expect("not 0"));
+                self.b.switch_to_block(on);
+                (place, 0)
+            }
+            _ => (self.frame, offset(slot)),
+        }
+    }
+
+    /// The register of the module's variable that is kept in one.
+    fn registered(&mut self, variable: Variable) -> Option<u16> {
+        let Variable::Global(global) = variable else { return None };
+        let regs = self.tight.as_ref()?;
+        regs.globals.iter().position(|&kept| kept == global).map(|at| regs.frame + at as u16)
+    }
+
+    /// Reads `slot` from its home, which then has what the register has.
     fn reload(&mut self, slot: u16) {
-        let value = self.b.ins().load(I64, MemFlagsData::trusted(), self.frame, offset(slot));
+        let (base, at) = self.home(slot);
+        let value = self.b.ins().load(I64, MemFlagsData::trusted(), base, at);
         self.define(slot, Side::Boxed(value));
         self.regs().slots[usize::from(slot)].dirty = false;
     }
@@ -734,6 +764,7 @@ fn reads(op: Op, lists: &[u16]) -> Option<Vec<u16>> {
         | Op::Element { .. }
         | Op::SetElement { .. }
         | Op::ArrayLength { .. }
+        | Op::Length { .. }
         | Op::Order { .. }
         | Op::JumpOrder { .. }
         | Op::Truthy { .. }
@@ -854,16 +885,92 @@ fn called_by(callee: Callee) -> [Option<u16>; 2] {
     }
 }
 
+/// The module's variables that the loop of `region` keeps in registers, by their place in
+/// [Region::globals]: all it uses, when none of its steps calls what may see them but wide code's,
+/// which has them in their cells first. A call, a return and a variable's first value are left as
+/// they are.
+fn kept(region: &Region, guesses: &Guesses) -> Vec<u32> {
+    if guesses.over.is_none() {
+        return Vec::new();
+    }
+    let mut all = Vec::new();
+    for (step, guess) in region.steps.iter().zip(&guesses.steps).filter(|(step, _)| region.written(step.from)) {
+        let plain = match step.op {
+            Op::Const { .. }
+            | Op::Move { .. }
+            | Op::Read { .. }
+            | Op::Write { .. }
+            | Op::Arith { .. }
+            | Op::Bitwise { .. }
+            | Op::Negate { .. }
+            | Op::Number { .. }
+            | Op::Order { .. }
+            | Op::Truthy { .. }
+            | Op::Jump { .. }
+            | Op::JumpOrder { .. }
+            | Op::JumpTruthy { .. }
+            | Op::JumpIs { .. }
+            | Op::JumpNumber { .. }
+            | Op::Leave => true,
+            Op::Element { .. } | Op::SetElement { .. } | Op::ArrayLength { .. } | Op::Length { .. } => guess.typed.is_some() || guess.plain,
+            Op::Property { .. } | Op::SetProperty { .. } => guess.found.is_some(),
+            Op::Call { .. } => guess.typed.is_some() || guess.like.is_some(),
+            Op::Load { from: variable, .. } => {
+                if let Variable::Global(global) = variable {
+                    all.push(global);
+                }
+                true
+            }
+            Op::Store { first, to, .. } => {
+                if let Variable::Global(global) = to {
+                    all.push(global);
+                }
+                !first
+            }
+            _ => false,
+        };
+        if !plain {
+            return Vec::new();
+        }
+    }
+    all.sort_unstable();
+    all.dedup();
+    all
+}
+
 /// Whether there is code for it here at all.
 fn can(op: Op) -> bool {
     !matches!(op, Op::TryEnter { .. } | Op::TryExit { .. } | Op::StepInto { .. } | Op::Yield { .. } | Op::Cross { .. } | Op::Switch { .. } | Op::SwitchText { .. } | Op::Mode { .. })
 }
 
 pub(crate) fn lower(region: &Region, guesses: &Guesses, isa: &dyn TargetIsa, func: &mut Function) -> Option<()> {
-    if region.function.is_none() || !region.steps.iter().all(|step| can(step.op)) {
+    if region.function.is_none() || !region.steps.iter().filter(|step| region.written(step.from)).all(|step| can(step.op)) {
         return None;
     }
     let mut assumed = BTreeMap::new();
+    // No way leads to a loop that is compiled by itself but those that a running function comes
+    // in by: what its first block begins with is what the frame had.
+    if let (Some(hints), Some((head, _)), Some(function)) = (&guesses.over, region.only, region.function) {
+        let live = live(region, function.slots as usize, function.params as usize);
+        let state = (0..function.slots as usize + kept(region, guesses).len()).map(|slot| {
+            if live.get(&head).is_some_and(|live| live.get(slot) == Some(&false)) {
+                return DEAD;
+            }
+            // Of one kept in a register, the hints have that of its cell after the slots'.
+            let hint = match slot.checked_sub(function.slots as usize) {
+                Some(at) => hints.get(function.slots as usize + kept(region, guesses)[at] as usize),
+                None => hints.get(slot),
+            };
+            let form = match hint.copied().flatten() {
+                Some(Hint::Int) => Form::Int,
+                Some(Hint::Number) => Form::Float,
+                Some(Hint::Bool) => Form::Bool,
+                None => Form::Boxed,
+            };
+            Slot { form, fact: Fact::None, range: FULL, dirty: false }
+        });
+        assumed.insert(head, state.collect::<State>());
+    }
     for _ in 0..PASSES {
         func.clear();
         let mut context = FunctionBuilderContext::new();
@@ -933,8 +1040,10 @@ fn pass(region: &Region, guesses: &Guesses, isa: &dyn TargetIsa, func: &mut Func
     b.switch_to_block(entry);
     let &[given, frame, at, constants, way, callee, this] = b.block_params(entry) else { return None };
     let whole = Whole::new(region, function, constants, isa, &mut b);
-    let blocks: HashMap<i32, Block> = region.labels.iter().map(|&(place, _)| (place, b.create_block())).collect();
-    let vars: Vec<[Var; 4]> = (0..function.slots).map(|_| [I32, F64, I8, I64].map(|ty| b.declare_var(ty))).collect();
+    let blocks: HashMap<i32, Block> = region.labels.iter().filter(|&&(place, _)| region.written(place)).map(|&(place, _)| (place, b.create_block())).collect();
+    let globals = kept(region, guesses);
+    let all = function.slots as usize + globals.len();
+    let vars: Vec<[Var; 4]> = (0..all).map(|_| [I32, F64, I8, I64].map(|ty| b.declare_var(ty))).collect();
     // Along every way each register has something.
     let (int, float, byte, word) = (b.ins().iconst(I32, 0), b.ins().f64const(0.0), b.ins().iconst(I8, 0), b.ins().iconst(I64, 0));
     for all in &vars {
@@ -944,7 +1053,7 @@ fn pass(region: &Region, guesses: &Guesses, isa: &dyn TargetIsa, func: &mut Func
     }
     let (this_var, callee_var) = (b.declare_var(I64), b.declare_var(I64));
     let mut lower = Lower::whole_function(b, &webs, &kinds, given, frame, whole, blocks);
-    lower.tight = Some(Regs { vars, slots: vec![UNKNOWN; function.slots as usize], cells: vec![None; function.slots as usize], on: false, leaves: Vec::new(), undo: None, levels: Vec::new(), spent: None, written: 0, placed: 0, called: false, kept: Vec::new(), insides: Vec::new() });
+    lower.tight = Some(Regs { vars, slots: vec![UNKNOWN; all], globals, frame: function.slots as u16, cells: vec![None; all], on: false, leaves: Vec::new(), undo: None, levels: Vec::new(), spent: None, written: 0, placed: 0, called: false, kept: Vec::new(), insides: Vec::new() });
     let mut pass = Pass { steps: &region.steps, labels: &region.labels, lists: &region.lists, notes: &guesses.steps, inlines: &guesses.inlines, directs: &guesses.directs, constructs: false, body: None, edges: Vec::new(), found: BTreeMap::new(), live: live(region, function.slots as usize, function.params as usize), this: this_var, callee: callee_var };
 
     // The two ways in.
@@ -986,7 +1095,7 @@ fn pass(region: &Region, guesses: &Guesses, isa: &dyn TargetIsa, func: &mut Func
         }
     }
     // A function that runs comes in at a loop's head, with the frame as it is by then.
-    let all = if guesses.over { region.heads() } else { Vec::new() };
+    let all = if guesses.over.is_some() { region.heads() } else { Vec::new() };
     let heads: Vec<(i32, Block)> = all.iter().map(|&(_, place)| (place, lower.b.create_block())).collect();
     let mut ways = cranelift_frontend::Switch::new();
     for (&(number, _), &(_, block)) in all.iter().zip(&heads) {
@@ -997,25 +1106,41 @@ fn pass(region: &Region, guesses: &Guesses, isa: &dyn TargetIsa, func: &mut Func
     lower.b.switch_to_block(first);
     // The structures it knows are those of one heap.
     let miss = lower.missed(0);
-    lower.same_world(guesses.world, miss);
-    // Those that no step reads cost nothing.
-    for slot in 0..function.slots as u16 {
-        lower.reload(slot);
-    }
-    for (slot, &hint) in guesses.params.iter().enumerate().take(function.slots as usize) {
-        if let Some(hint) = hint {
-            let miss = lower.missed(0);
-            lower.expect(slot as u16, hint, miss);
+    match guesses.over {
+        // Of one loop: a call does not come here.
+        Some(_) => {
+            lower.b.ins().jump(miss, &[]);
+        }
+        None => {
+            lower.same_world(guesses.world, miss);
+            // Those that no step reads cost nothing.
+            for slot in 0..function.slots as u16 {
+                lower.reload(slot);
+            }
+            for (slot, &hint) in guesses.params.iter().enumerate().take(function.slots as usize) {
+                if let Some(hint) = hint {
+                    let miss = lower.missed(0);
+                    lower.expect(slot as u16, hint, miss);
+                }
+            }
+            let to = pass.edge(&mut lower, 0, false);
+            lower.b.ins().jump(to, &[]);
         }
     }
-    let to = pass.edge(&mut lower, 0, false);
-    lower.b.ins().jump(to, &[]);
 
     let mut used: BTreeMap<i32, State> = BTreeMap::new();
-    let starts: HashMap<u32, i32> = region.labels.iter().map(|&(place, at)| (at, place)).collect();
+    let starts: HashMap<u32, i32> = region.labels.iter().filter(|&&(place, _)| region.written(place)).map(|&(place, at)| (at, place)).collect();
     // Whether the step before goes on to this one.
     let mut open = false;
     for (at, step) in region.steps.iter().enumerate() {
+        if !region.written(step.from) {
+            // On after the loop.
+            if std::mem::take(&mut open) {
+                let out = lower.leaves_as(step.from, left::PLANNED);
+                lower.b.ins().jump(out, &[]);
+            }
+            continue;
+        }
         if let Some(&place) = starts.get(&(at as u32)) {
             if open {
                 let to = pass.edge(&mut lower, place, false);
@@ -1069,9 +1194,10 @@ fn pass(region: &Region, guesses: &Guesses, isa: &dyn TargetIsa, func: &mut Func
 
     // The ways in at loops: only what the code there holds its slots as, looked at once. Nothing
     // that was found out on the way there is taken for granted.
+    let state_len = lower.regs().slots.len();
     for (place, block) in heads {
         lower.b.switch_to_block(block);
-        lower.regs().slots = vec![UNKNOWN; function.slots as usize];
+        lower.regs().slots = vec![UNKNOWN; state_len];
         let back = lower.b.ins().iadd_imm_s(at, -i64::from(place));
         let start = lower.own().start;
         lower.b.def_var(start, back);
@@ -1081,8 +1207,18 @@ fn pass(region: &Region, guesses: &Guesses, isa: &dyn TargetIsa, func: &mut Func
             continue;
         };
         lower.same_world(guesses.world, miss);
-        for (slot, (&wanted, _)) in state.iter().zip(live).enumerate().filter(|(_, (_, live))| **live) {
+        for (slot, &wanted) in state.iter().enumerate().filter(|&(slot, _)| live.get(slot) != Some(&false)) {
             lower.take_as(slot as u16, wanted, miss);
+            if slot >= function.slots as usize {
+                // Before its declaration, which the interpreter throws for.
+                let side = lower.register(slot as u16);
+                if let Side::Boxed(value) = side {
+                    let unset = lower.is(value, bits::UNINIT);
+                    let next = lower.b.create_block();
+                    lower.b.ins().brif(unset, miss, &[], next, &[]);
+                    lower.b.switch_to_block(next);
+                }
+            }
         }
         lower.b.ins().jump(lower.blocks[&place], &[]);
     }
@@ -1122,7 +1258,8 @@ fn pass(region: &Region, guesses: &Guesses, isa: &dyn TargetIsa, func: &mut Func
         lower.b.switch_to_block(block);
         for (slot, side) in dirty {
             let value = lower.stored(side);
-            lower.b.ins().store(MemFlagsData::trusted(), value, frame, offset(slot));
+            let (base, at) = lower.home(slot);
+            lower.b.ins().store(MemFlagsData::trusted(), value, base, at);
         }
         let with = with.map(|(gives, spent)| [BlockArg::Value(lower.bits(gives)), BlockArg::Value(spent)]);
         lower.b.ins().jump(to, with.as_ref().map_or(&[][..], |with| &with[..]));
@@ -1252,7 +1389,40 @@ impl Pass<'_> {
                 }
                 return;
             }
-            (Op::ArrayLength { dst, array: object }, Some(_)) => {
+            // Those of arrays, where the example had one: none is a call. What is more than the
+            // usual leaves, and is done as anything is when that happens often.
+            (Op::Element { dst, array, key }, None) if guess.plain => {
+                let miss = lower.missed(step.leave);
+                let record = lower.record(array, false, miss);
+                let index = lower.index(key, miss);
+                let len = lower.field(record, layout::ARRAY_LEN);
+                let has = lower.b.ins().icmp(IntCC::UnsignedLessThan, index, len);
+                lower.go_on_if(has, miss);
+                let start = lower.field(record, layout::ARRAY_START);
+                let place = lower.value_at(start, index);
+                lower.read(dst, place, bits::HOLE, miss);
+                return self.result(lower, from, dst, guess, alone);
+            }
+            (Op::SetElement { array, key, src }, None) if guess.plain => {
+                let miss = lower.missed(step.leave);
+                lower.set_element(array, key, src, miss);
+                if self.body.is_some() {
+                    lower.regs().undo = None;
+                }
+                return;
+            }
+            (Op::Length { dst, object: array, .. } | Op::ArrayLength { dst, array }, None) if guess.plain => {
+                let miss = lower.missed(step.leave);
+                let record = lower.record(array, false, miss);
+                let len = lower.field(record, layout::ARRAY_LEN);
+                // None: it may be sparse. More than an `i32` has: no `i32`.
+                let less = lower.b.ins().iadd_imm_s(len, -1);
+                let usual = lower.b.ins().icmp_imm_u(IntCC::UnsignedLessThan, less, i64::from(i32::MAX));
+                lower.go_on_if(usual, miss);
+                let len = lower.b.ins().ireduce(I32, len);
+                return lower.define(dst, Side::Int(len));
+            }
+            (Op::ArrayLength { dst, array: object } | Op::Length { dst, object, .. }, Some(_)) => {
                 let miss = lower.missed(step.leave);
                 self.typed_cache(lower, at);
                 lower.typed_array_length(dst, object, miss);
@@ -1296,6 +1466,9 @@ impl Pass<'_> {
                 lower.initialized(old, first, leave);
                 self.moves(lower, dst, src);
             }
+            // One that is in a register: that it has a value was looked at on the way in.
+            Op::Load { dst, from } if let Some(global) = lower.registered(from) => self.moves(lower, dst, global),
+            Op::Store { first: false, to, src } if let Some(global) = lower.registered(to) => self.moves(lower, global, src),
             Op::Load { dst, from: variable } => {
                 let leave = lower.exit(leaves(step.leave));
                 let place = lower.variable(variable, leave);
@@ -2028,7 +2201,8 @@ impl Pass<'_> {
             if lower.slot(slot).dirty {
                 let side = lower.register(slot);
                 let value = lower.stored(side);
-                lower.b.ins().store(MemFlagsData::trusted(), value, lower.frame, offset(slot));
+                let (base, at) = lower.home(slot);
+                lower.b.ins().store(MemFlagsData::trusted(), value, base, at);
             }
             lower.regs().slots[usize::from(slot)].dirty = false;
         }
@@ -2156,11 +2330,14 @@ impl Pass<'_> {
         let step = self.steps[at];
         let (from, op) = (step.from, step.op);
         let guess = self.notes[at];
-        let writes: Vec<u16> = match op {
+        let mut writes: Vec<u16> = match op {
             Op::Call { dst, .. } => vec![dst],
             Op::New { dst, result, made, .. } => vec![dst, result, made],
             op => op.dst().into_iter().collect(),
         };
+        // What runs may read and write the module's variables, whose homes have them by now.
+        let regs = lower.tight.as_ref().expect("the code of the second compiler");
+        writes.extend((0..regs.globals.len()).map(|at| regs.frame + at as u16));
         // All of them: what the instruction reads is not all in the step.
         self.store_dirty(lower);
         lower.forget_shapes();

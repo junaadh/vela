@@ -1957,6 +1957,7 @@ impl Region {
         }
         let function = Frame { params: info.params, captures: info.captures, cleared: info.cleared, slots: info.frame, counting: info.counting };
         Some(Self {
+            only: None,
             steps: all,
             labels,
             slots: info.frame,
@@ -2031,11 +2032,11 @@ struct Made {
     constants: Box<[u64]>,
     /// Of how many steps.
     steps: u32,
-    /// A running function may go over into other code at one of its loops.
-    loops: bool,
+    /// Where a running function may go over into other code: its loops, from and to.
+    loops: Vec<(i32, i32)>,
     /// What the second compiler made of it: for calls, and for one that runs a loop.
     tight: Option<examples::Tight>,
-    over: Option<examples::Tight>,
+    over: Vec<examples::Tight>,
     /// The instructions its entries took the place of.
     patched: Vec<(u32, Insn)>,
     /// Where [Functions::ways] has it.
@@ -2208,8 +2209,8 @@ impl Functions {
         self.stubs.set(stubs);
         let start = asked.entry as usize;
         let constants = constants(region);
-        let loops = !region.heads().is_empty();
-        let mut made = Made { _native: native, constants, steps: region.steps.len() as u32, loops, tight: None, over: None, patched: Vec::new(), ways: Vec::new() };
+        let loops = region.heads().into_iter().filter_map(|(_, head)| Some((head, region.loop_end(head)?))).collect();
+        let mut made = Made { _native: native, constants, steps: region.steps.len() as u32, loops, tight: None, over: Vec::new(), patched: Vec::new(), ways: Vec::new() };
         // A `new` without a frame reads the instructions of one that only stores.
         let is_read = code.get(start).is_some_and(|cell| only_stores(cell.get()));
         let all = region.entries.iter().enumerate().map(|(at, &to)| (to, ways::ENTRIES + at as u64));
@@ -2281,7 +2282,8 @@ impl Functions {
         let Some(made) = state.made.remove(&entry) else { return };
         // The second compiler's code goes with it, and is made again of the new.
         if let Some(hot) = state.hot.get_mut(&entry) {
-            (hot.asked, hot.asked_over) = (false, false);
+            hot.asked = false;
+            hot.over.clear();
         }
         for &(pc, original) in &made.patched {
             // Not where a loop's own code took its place since.
