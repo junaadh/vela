@@ -254,6 +254,7 @@ fn random_programs_give_what_node_gives() {
         ("tests/fixtures/jit_bigint.cjs", include_str!("fixtures/jit_bigint.txt")),
         ("tests/fixtures/jit_host_runs.cjs", include_str!("fixtures/jit_host_runs.txt")),
         ("tests/fixtures/jit_tight.cjs", include_str!("fixtures/jit_tight.txt")),
+        ("tests/fixtures/jit_direct.cjs", include_str!("fixtures/jit_direct.txt")),
         ("tests/fixtures/jit_typed.cjs", include_str!("fixtures/jit_typed.txt")),
         ("tests/fixtures/jit_classes.cjs", include_str!("fixtures/jit_classes.txt")),
         ("tests/fixtures/jit_inline.cjs", include_str!("fixtures/jit_inline.txt")),

@@ -27,7 +27,7 @@ use vela_ir::AsyncOp;
 
 #[path = "examples.rs"]
 mod examples;
-pub use examples::{Found, Guess, Guesses, Hint, Inline, moved};
+pub use examples::{Straight, Found, Guess, Guesses, Hint, Inline, moved};
 
 /// How many registers there are above every frame that code runs in: room for a call's arguments,
 /// so that they are put there before anything is asked.

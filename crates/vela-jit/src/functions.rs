@@ -344,7 +344,7 @@ impl<'a> Lower<'a> {
     }
 
     /// Returns these, by the one place where the code does.
-    fn returns(&mut self, how: Value, value: Value) {
+    pub(crate) fn returns(&mut self, how: Value, value: Value) {
         let block = match self.own().returns {
             Some(block) => block,
             None => {

@@ -43,6 +43,26 @@ pub struct Guess {
     pub inline: Option<u32>,
     /// Of a call: the function of `Math` that the example calls, which code does itself.
     pub like: Option<Like>,
+    /// Of a call that stays one: which of [Guesses::directs] the example calls.
+    pub direct: Option<u32>,
+}
+
+/// A function whose code a call goes to without looking it up: what [Stub::Enter] would find in
+/// the targets is known, and all of it holds for as long as the function's value is the same.
+#[derive(Clone, Copy, Debug)]
+pub struct Straight {
+    /// The function's value, as the call has to find it.
+    pub callee: u64,
+    /// Where its instructions begin, which is where its code is looked up when the call runs: it
+    /// may have been given up or made again since.
+    pub entry: u32,
+    /// What a record of its call has as the closure.
+    pub identity: u64,
+    /// Where its captured cells are, and the slots of its frame.
+    pub captures: u32,
+    pub frame: u32,
+    /// For a call of a property: where that is.
+    pub method: Option<Found>,
 }
 
 /// A function that is done where it is called. Until it has changed something but its own slots,
@@ -83,6 +103,7 @@ pub struct Guesses {
     /// Of each of [Region::steps].
     pub steps: Vec<Guess>,
     pub inlines: Vec<Inline>,
+    pub directs: Vec<Straight>,
 }
 
 /// How often a function with code is met before the second compiler is asked for it: its code
@@ -378,6 +399,7 @@ impl Vm {
         // costs more than in wide code, which has everything in the frame already, as does coming in.
         let (gains, costs) = region.steps.iter().zip(&guesses.0.steps).fold((0, ENTRY), |(gains, costs), (step, guess)| match step.op {
             Op::Call { .. } if guess.inline.is_some() || guess.like.is_some() => (gains + CALLED, costs),
+            Op::Call { .. } if guess.direct.is_some() => (gains, costs),
             Op::Call { .. } | Op::New { .. } => (gains, costs + KEPT),
             Op::Arith { .. } | Op::Bitwise { .. } | Op::Negate { .. } | Op::Order { .. } | Op::JumpOrder { .. } if guess.operands.is_some() => (gains + 1, costs),
             Op::Property { .. } | Op::SetProperty { .. } if guess.found.is_some() => (gains + 1, costs),
@@ -386,6 +408,11 @@ impl Vm {
         if gains <= costs && !always {
             return;
         }
+        // The closures that calls compare with: none's place is another's while code that looks
+        // for it may run. Its captured cells stay where they are for as long: the code has that
+        // place built in, and a chunk in [Heap::captured] moves only by being freed.
+        let closures = guesses.0.directs.iter().filter(|direct| direct.identity != 0 && direct.callee != bits::HOLE).map(|direct| Val::from_raw(direct.callee));
+        self.heap.held.extend(closures);
         region.globals = globals;
         region.guesses = Some(Box::new(guesses.0));
         let Some(tier) = &mut self.tier else { return };
@@ -398,6 +425,7 @@ impl Vm {
         let Walk { wrong, depth, globals } = walk;
         let missed = |pc: usize| program.natives.functions.state.borrow().missed.get(&(pc as u32)).map_or(0, |&(_, level)| level);
         let mut inlines = Vec::new();
+        let mut directs = Vec::new();
         let mut returns = None;
         let start = example.info.entry as usize;
         let spoil = |hint: Option<Hint>| match hint {
@@ -468,6 +496,18 @@ impl Vm {
                         guess.inline = Some(inlines.len() as u32);
                         inlines.push(inline);
                     }
+                    // Only the outermost function's own calls can stay calls.
+                    if depth == 0 && like.is_none() && guess.inline.is_none() {
+                        guess.direct = called.and_then(|called| self.direct_of(program, called, method)).map(|mut direct| {
+                            // For tests: one that is never the one called. No call's callee is a
+                            // hole, while other bits close to these may be another function's.
+                            if wrong {
+                                direct.callee = bits::HOLE;
+                            }
+                            directs.push(direct);
+                            directs.len() as u32 - 1
+                        });
+                    }
                 }
                 Op::Const { bits, .. } => gives = Some(Val::from_raw(bits)),
                 Op::Move { src, .. } | Op::Read { src, .. } | Op::Write { src, .. } => gives = value(&seen, src),
@@ -532,7 +572,22 @@ impl Vm {
             }
             steps.push(guess);
         }
-        (Guesses { world: self.heap.world(), params, steps, inlines }, returns)
+        (Guesses { world: self.heap.world(), params, steps, inlines, directs }, returns)
+    }
+
+    /// The function `called` as one whose code a call goes to itself, if it is a plain one.
+    fn direct_of(&mut self, program: &Program, called: Val, method: Option<Found>) -> Option<Straight> {
+        let (func, rec) = self.function(called)?;
+        if self.heap.direct(func).is_some() || rec.is_some_and(|rec| rec.realm != Val::UNDEFINED) {
+            return None;
+        }
+        let info = program.funcs.get(program.is_local_func(func)? as usize)?.get();
+        // A rest parameter is made by the call.
+        if info.rest && !info.counting || info.entry == FuncInfo::LATER {
+            return None;
+        }
+        let (identity, captures) = rec.map_or((0, 0), |rec| (rec.identity, rec.caps_start));
+        Some(Straight { callee: called.raw_bits(), entry: info.entry, identity, captures, frame: info.frame, method })
     }
 
     /// The function `called` as one to put where it is called with `this` and `given`, if it is
@@ -591,8 +646,8 @@ impl Vm {
         // Where the outermost has what is loaded.
         rebase(&mut steps, &mut guesses.inlines, walk.globals.len() as u32);
         walk.globals.extend(own);
-        // For tests: one that is never the one called.
-        let callee = called.raw_bits() ^ u64::from(wrong && depth % 2 == 1);
+        // For tests: one that is never the one called, as no call's callee is a hole.
+        let callee = if wrong && depth % 2 == 1 { bits::HOLE } else { called.raw_bits() };
         // One that has left often where it was put is not put there again.
         let often = |step: &Step| functions.state.borrow().missed.get(&(info.entry.wrapping_add_signed(step.from))).is_some_and(|&(_, level)| level >= 2);
         if writes && region.steps.iter().any(often) {

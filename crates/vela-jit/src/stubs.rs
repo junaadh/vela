@@ -171,6 +171,16 @@ impl Called {
     }
 }
 
+/// What the record of a call is made of: the caller's frame and its slots, the function's
+/// identity, the instruction to go on at, and where the result goes.
+pub(crate) struct Record {
+    pub frame: Value,
+    pub identity: Value,
+    pub back: Value,
+    pub slots: Value,
+    pub dst: Value,
+}
+
 /// Why [Stub::Enter] entered nothing.
 pub(crate) mod entered {
     /// The call is the interpreter's.
@@ -323,23 +333,9 @@ impl Lower<'_> {
 
         let steps = self.b.ins().iadd_imm_s(steps, -1);
         self.store(steps, given, offset_of!(Context, steps));
-        let frames = self.field_of_context(offset_of!(Context, frames));
-        let record = self.item(frames, depth, calls::FRAME);
         let identity = self.load(target, calls::TARGET_IDENTITY);
-        self.store(identity, record, calls::FRAME_CLOSURE);
-        let undefined = self.bits(bits::UNDEFINED);
-        self.store(undefined, record, calls::FRAME_REALM);
-        self.store_low(back, record, calls::FRAME_RETURN);
-        let regs = self.field_of_context(offset_of!(Context, regs));
-        let base = self.b.ins().isub(frame, regs);
-        let base = self.b.ins().ushr_imm_u(base, 3);
-        self.store_low(base, record, calls::FRAME_BASE);
-        let above = self.b.ins().iadd(base, slots);
-        self.store_low(above, record, calls::FRAME_TOP);
         let dst = self.b.ins().band_imm_u(call, 0xffff);
-        self.store_low(dst, record, calls::FRAME_DST);
-        let depth = self.b.ins().iadd_imm_s(depth, 1);
-        self.store(depth, given, offset_of!(Context, depth));
+        self.makes_record(depth, Record { frame, identity, back, slots, dst });
         let captures = self.field(target, calls::TARGET_CAPTURES);
         let captures = self.b.ins().ishl_imm_u(captures, 32);
         let count = self.part(call, Called::COUNT);
@@ -353,6 +349,28 @@ impl Lower<'_> {
         self.goes_to(Stub::EnterOther, args);
         self.b.switch_to_block(leave);
         self.enters_not(entered::NOT);
+    }
+
+    /// Writes the record of a call at `depth`, which is one more then. The caller has looked that
+    /// there is room for it.
+    pub(crate) fn makes_record(&mut self, depth: Value, call: Record) {
+        let Record { frame, identity, back, slots, dst } = call;
+        let given = self.given;
+        let frames = self.field_of_context(offset_of!(Context, frames));
+        let record = self.item(frames, depth, calls::FRAME);
+        self.store(identity, record, calls::FRAME_CLOSURE);
+        let undefined = self.bits(bits::UNDEFINED);
+        self.store(undefined, record, calls::FRAME_REALM);
+        self.store_low(back, record, calls::FRAME_RETURN);
+        let regs = self.field_of_context(offset_of!(Context, regs));
+        let base = self.b.ins().isub(frame, regs);
+        let base = self.b.ins().ushr_imm_u(base, 3);
+        self.store_low(base, record, calls::FRAME_BASE);
+        let above = self.b.ins().iadd(base, slots);
+        self.store_low(above, record, calls::FRAME_TOP);
+        self.store_low(dst, record, calls::FRAME_DST);
+        let depth = self.b.ins().iadd_imm_s(depth, 1);
+        self.store(depth, given, offset_of!(Context, depth));
     }
 
     fn goes_to(&mut self, stub: Stub, args: &[Value]) {

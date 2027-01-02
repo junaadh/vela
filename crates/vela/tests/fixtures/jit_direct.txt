@@ -1,0 +1,47 @@
+6765 260.5 13 -0 true null 34
+41 88046829527 -0 aaaa 0.5
+614 2000
+22
+5n6n
+9
+TypeError twice is not a function
+3001 1000 3101
+80 240 20
+-40 60
+20
+TypeError this.area is not a function
+1undefinedundefined11115 xundefinedundefined1xxx5
+16 q110q1
+1
+Error: at boom | at low (69:49) | at mid (70:46) | at high (71:27) | at Object.<anonymous> (73:53)
+caught at boom
+2
+Error: at boom | at low (69:49) | at mid (70:46) | at high (71:27) | at Object.<anonymous> (73:53)
+caught at boom
+TypeError bottom
+RangeError Maximum call stack size exceeded
+1000
+3273000
+60 70 0ababab 8589934592 60
+999 TypeError Class constructor NotCalled cannot be invoked without 'new'
+3001:3001:kept3001 
+1088890
+3003:3002:kept3002  3006:3003:kept3003 
+3011:3004:kept3004 
+1088890
+3013:3005:kept3005  3016:3006:kept3006 
+5:1:new171 5:1:new49991
+1088890
+7:2:new172 7:2:new49992 10:3:new173 10:3:new49993
+2004:2:fresh19992 1999015:2004:new49992004
+1088890
+2006:3:fresh19993 1999017:2005:new49992005 2009:4:fresh19994 1999020:2006:new49992006
+2014:5:fresh19995 1999025:2007:new49992007
+5015:3006:fresh19993006 2002026:5008:new49995008
+9:118:9:3001 ReferenceError:98:undefined:3002 2:104:undefined:3003 ReferenceError:94:undefined:3004
+3,103,set 3,7,set 3,103,set NaN/1 4/2 4/3
+4,104,undefined 4,7,undefined 4,104,undefined NaN/1 5/2 5/3
+ReferenceError:-5:undefined:3005 1,0,undefined 1,7,undefined 1,0,undefined NaN/1 2/2 2/3
+other 6 undefined -1 one 2undefined one 2undefined one 2undefined none 1 none 2 none 3
+4950
+later 42
